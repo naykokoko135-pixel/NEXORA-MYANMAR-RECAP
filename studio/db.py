@@ -100,6 +100,23 @@ MIGRATIONS = [
     CREATE INDEX syslog_ts ON syslog(ts);
     CREATE INDEX projects_pd ON projects(platform, date);
     """,
+    # 5: free-tier hardening: per-project script sections saved as they complete, AI call ledger (quota accounting), research cache
+    """
+    CREATE TABLE script_sections(
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        idx INTEGER NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'story',
+        items_json TEXT NOT NULL, created REAL NOT NULL,
+        PRIMARY KEY(project_id, idx)
+    );
+    CREATE TABLE ai_calls(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, provider TEXT NOT NULL, ts REAL NOT NULL, day TEXT NOT NULL,
+        ok INTEGER NOT NULL, status INTEGER NOT NULL DEFAULT 0, purpose TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX ai_calls_day ON ai_calls(provider, day);
+    CREATE TABLE research_cache(
+        key TEXT PRIMARY KEY, value_json TEXT NOT NULL, created REAL NOT NULL
+    );
+    """,
 ]
 
 

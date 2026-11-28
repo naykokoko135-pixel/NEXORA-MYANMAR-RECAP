@@ -382,3 +382,48 @@ def picks_for(date: str) -> list[dict]:
 
 def titles_used_on(date: str) -> list[str]:
     return [r["title"] for r in db.query("SELECT title FROM projects WHERE date=?", (date,))]
+
+
+# =============================================================== script sections (saved the moment each one is written)
+def put_script_section(project_id: int, idx: int, key: str, section: dict):
+    with db.tx() as c:
+        c.execute("""INSERT INTO script_sections(project_id,idx,key,title,kind,items_json,created) VALUES(?,?,?,?,?,?,?)
+                     ON CONFLICT(project_id,idx) DO UPDATE SET key=excluded.key,title=excluded.title,kind=excluded.kind,items_json=excluded.items_json,created=excluded.created""",
+                  (project_id, idx, key, section.get("title", ""), section.get("kind", "story"), json.dumps(section.get("items", []), ensure_ascii=False), time.time()))
+
+
+def get_script_section(project_id: int, idx: int, key: str) -> dict | None:
+    """A saved section is reused only when its key (work + focus + source facts + size + platform) still matches."""
+    r = db.one("SELECT * FROM script_sections WHERE project_id=? AND idx=? AND key=?", (project_id, idx, key))
+    if not r:
+        return None
+    return {"title": r["title"], "kind": r["kind"], "items": json.loads(r["items_json"])}
+
+
+def script_sections_count(project_id: int) -> int:
+    r = db.one("SELECT COUNT(*) n FROM script_sections WHERE project_id=?", (project_id,))
+    return r["n"] if r else 0
+
+
+def clear_script_sections(project_id: int):
+    with db.tx() as c:
+        c.execute("DELETE FROM script_sections WHERE project_id=?", (project_id,))
+
+
+# ---- research cache (free catalogs/Wikipedia; keeps repeated or retried research off the network)
+RESEARCH_TTL = 14 * 86400
+
+
+def cache_get_research(key: str) -> dict | None:
+    r = db.one("SELECT value_json,created FROM research_cache WHERE key=?", (key.lower().strip(),))
+    if r and time.time() - r["created"] < RESEARCH_TTL:
+        try:
+            return json.loads(r["value_json"])
+        except ValueError:
+            return None
+    return None
+
+
+def cache_put_research(key: str, data: dict):
+    with db.tx() as c:
+        c.execute("INSERT OR REPLACE INTO research_cache(key,value_json,created) VALUES(?,?,?)", (key.lower().strip(), json.dumps(data, ensure_ascii=False), time.time()))

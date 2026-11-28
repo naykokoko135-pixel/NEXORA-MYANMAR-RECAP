@@ -51,7 +51,7 @@ def platform_defaults(platform: str) -> dict:
     return {
         "enabled": True, "target_min": config.PLATFORMS[platform]["target"],
         "format": "vertical_9_16" if tk else "landscape_16_9", "resolution": "720p",
-        "voice": "story_female", "voice_profile": "", "srt_langs": ["en", "my"], "burn_subs": "en",
+        "voice": "story_female", "voice_profile": "", "srt_langs": ["en", "my"], "burn_subs": "my",
         "cta": default_cta(platform), "publish_mode": "draft", "export_wav": False, "use_assets": True,
     }
 
@@ -80,10 +80,10 @@ def validate_platform_config(platform: str, cfg: dict) -> dict:
     if not isinstance(langs, list) or not langs or any(x not in ("en", "my") for x in langs):
         raise ValueError("srt_langs must be a non-empty list containing 'en' and/or 'my'")
     c["srt_langs"] = sorted(set(langs), key=["en", "my"].index)
-    if c["burn_subs"] not in ("en", "none"):
-        raise ValueError("burn_subs must be 'en' or 'none'")
-    if c["burn_subs"] == "en" and "en" not in c["srt_langs"]:
-        raise ValueError("English subtitles must be generated to burn them in")
+    if c["burn_subs"] not in ("my", "en", "none"):
+        raise ValueError("burn_subs must be 'my', 'en' or 'none'")
+    if c["burn_subs"] in ("my", "en") and c["burn_subs"] not in c["srt_langs"]:
+        raise ValueError("The subtitle language you burn in must also be generated as an SRT")
     if c["publish_mode"] not in ("draft", "auto"):
         raise ValueError("publish_mode must be 'draft' or 'auto'")
     c["cta"] = str(c["cta"] or "").strip()[:1500]

@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from .base import config, render as base, research as research_mod, script as script_mod, subs
-from . import assets as assets_mod, core, notifier, publisher, qcx, renderer, settings, store, voice
+from . import db, assets as assets_mod, core, notifier, publisher, qcx, renderer, settings, store, voice
 from . import providers
 
 INDIA = {"hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "ur", "gu", "IN"}
@@ -27,6 +27,27 @@ class StageError(RuntimeError):
     def __init__(self, msg, recoverable=True):
         super().__init__(msg)
         self.recoverable = recoverable
+
+
+class StagePause(Exception):
+    """The stage cannot continue until ``until`` (AI quota). Progress is saved; the worker re-queues without using a retry attempt."""
+
+    def __init__(self, until: float, msg: str):
+        super().__init__(msg)
+        self.until = until
+
+
+class _SectionStore:
+    """Adapter so script.generate() saves every finished section immediately and reuses it on any retry."""
+
+    def __init__(self, pid):
+        self.pid = pid
+
+    def get(self, idx, key):
+        return store.get_script_section(self.pid, idx, key)
+
+    def put(self, idx, key, section):
+        store.put_script_section(self.pid, idx, key, section)
 
 
 class Cancelled(Exception):
@@ -60,6 +81,8 @@ def validate_source(src: dict, platform: str) -> list[dict]:
     cat, country = src.get("category") or "", str(src.get("country") or "")
     genres = [str(g).lower() for g in (src.get("genres") or [])]
     animated = "16" in genres or "animation" in genres or src.get("hint") == "anime" or src.get("catalog") in ("AniList", "Jikan/MyAnimeList", "Blender Open Movies")
+    if src.get("catalog") == "TVmaze":
+        animated = "anime" in genres
     checks = [
         {"name": "not an Indian title", "ok": country not in INDIA, "detail": f"origin: {country or 'unknown'}"},
         {"name": "category is allowed", "ok": cat in core.CATEGORIES, "detail": cat or "missing"},
@@ -74,6 +97,10 @@ def validate_source(src: dict, platform: str) -> list[dict]:
         checks.append({"name": "Anime is Japanese-origin", "ok": country in ("JP", "ja"), "detail": country})
     if cat in ("3D Animation", "Cartoon", "Anime", "Donghua"):
         checks.append({"name": "animated work (not live-action)", "ok": animated, "detail": "genre/catalog says animation" if animated else "no animation genre"})
+    if cat in ("Drama", "TV Series"):
+        checks.append({"name": "live-action series category excludes animation", "ok": not animated, "detail": ""})
+    if cat == "Drama" and genres and src.get("catalog") == "TVmaze":
+        checks.append({"name": "Drama has the Drama genre", "ok": "drama" in genres, "detail": ", ".join(genres)})
     if cat == "International Movies":
         checks.append({"name": "live-action category excludes animation", "ok": "16" not in genres and "animation" not in genres, "detail": ""})
     return checks
@@ -96,10 +123,17 @@ def stage_research(ctx: Ctx):
     src = store.research_of(ctx.pid)
     if not src or not src.get("plot"):
         ctx.log(f"Resolving '{ctx.row['title']}' against catalogs + Wikipedia")
-        try:
-            src = research_mod.resolve_title(ctx.row["title"], ctx.platform, ctx.log)
-        except Exception as e:
-            raise StageError(f"Research failed: {e}", recoverable=_is_network(e))
+        ckey = f"resolve|{ctx.row['title']}|{ctx.row['category'] or ''}"
+        src = store.cache_get_research(ckey)
+        if src:
+            ctx.log("Research served from the local cache (no network requests)")
+        else:
+            try:
+                src = research_mod.resolve_title(ctx.row["title"], ctx.platform, ctx.log)
+            except Exception as e:
+                raise StageError(f"Research failed: {e}", recoverable=_is_network(e))
+            if src.get("plot"):
+                store.cache_put_research(ckey, src)
         if ctx.row["category"]:
             src["category"] = ctx.row["category"]
     ctx.check_cancel()
@@ -169,7 +203,10 @@ def stage_script(ctx: Ctx):
     providers.install_script_hook()
     ctx.log(f"Generating Burmese script (~{ctx.cfg['target_min']} min) with AI provider router")
     try:
-        sections = script_mod.generate(src, ctx.platform, ctx.cfg["target_min"], ctx.log)
+        sections = script_mod.generate(src, ctx.platform, ctx.cfg["target_min"], ctx.log, store=_SectionStore(ctx.pid))
+    except providers.QuotaPause as e:
+        n = store.script_sections_count(ctx.pid)
+        raise StagePause(e.until, f"AI quota reached; {n} script section(s) saved, resuming {core.fmt_bkk(e.until)}")
     except providers.ProviderError as e:
         raise StageError(str(e), recoverable=e.kind != "not_configured" and e.kind != "auth")
     except Exception as e:
@@ -181,6 +218,7 @@ def stage_script(ctx: Ctx):
     st = providers.stats()
     last = max(st.items(), key=lambda kv: kv[1].get("last_ok") or 0)[0] if st else None
     save_script(ctx.pid, sections, provider=last)
+    store.clear_script_sections(ctx.pid)  # the finished script is the source of truth now
     ctx.log(f"Script saved: {q['sentences']} sentences" + (f"; warnings: {'; '.join(q['warnings'])}" if q["warnings"] else ""))
     ctx.progress(1.0, "script saved")
 
@@ -226,7 +264,10 @@ def stage_voice(ctx: Ctx):
             added = 0
             try:
                 providers.install_script_hook()
-                added = script_mod.extend(src, ctx.platform, sections, need, ctx.log) if src else 0
+                added = script_mod.extend(src, ctx.platform, sections, need, ctx.log,
+                                          on_section=lambda secs: save_script(ctx.pid, secs, provider=doc.get("provider"), edited=doc.get("edited", False))) if src else 0
+            except providers.QuotaPause as e:
+                raise StagePause(e.until, f"AI quota reached while extending the script; progress saved, resuming {core.fmt_bkk(e.until)}")
             except Exception as e:
                 ctx.log(f"Could not extend script: {str(e)[:150]}", "warn")
             if not added:
@@ -277,8 +318,9 @@ def stage_srt(ctx: Ctx):
     if not cd:
         raise StageError("No narration timing available for subtitles", recoverable=False)
     langs = [l for l in ctx.cfg.get("srt_langs", ["en", "my"]) if l in ("en", "my")] or ["en"]
-    if "en" not in langs and ctx.cfg.get("burn_subs") == "en":
-        langs.append("en")
+    b = ctx.cfg.get("burn_subs")
+    if b in ("en", "my") and b not in langs:
+        langs.append(b)
     rep = write_srts(ctx.pid, cd["cues"], langs)
     q = qcx.check_subtitles({l: store.file_path(ctx.pid, f"srt_{l}") for l in langs}, cd["duration"])
     if not q["ok"]:
@@ -351,30 +393,36 @@ def stage_render(ctx: Ctx):
     if not (tl and tl.get("scenes") and cd and mp3):
         raise StageError("Missing timeline/narration for rendering", recoverable=False)
     W, H = core.output_size(ctx.cfg["format"], ctx.cfg["resolution"])
-    burn = ctx.cfg.get("burn_subs") == "en" and srt is not None
-    wd = core.work_dir(ctx.pid) / "render"
-    shutil.rmtree(wd, ignore_errors=True)
+    mode = ctx.cfg.get("burn_subs")
+    burn = (mode == "my") or (mode == "en" and srt is not None)
+    cues = cd["cues"] if mode == "my" else None
+    end_card = None
+    if ctx.platform == "tiktok":  # short-form is a trailer that sends viewers to the full recaps (never the same file as the long videos)
+        end_card = ["Full recap on YouTube:", "youtube.com/@ze.recab.channel", "Facebook:", "facebook.com/share/1CSZfXHwPd"]
+    wd = core.work_dir(ctx.pid) / "render"  # kept between attempts: verified segments are reused (renderer checks a signature of the inputs)
     out = store.project_path(ctx.pid) / f"{ctx.platform}_{re.sub(r'[^a-z0-9]+', '-', ctx.row['title'].lower()).strip('-')[:40] or 'video'}_{ctx.row['date']}.mp4"
-    if burn:
-        wd.mkdir(parents=True, exist_ok=True)
+    wd.mkdir(parents=True, exist_ok=True)
+    if mode == "en" and srt:
         shutil.copy(srt, wd / "subs.srt")
-    ctx.log(f"Rendering {W}x{H} H.264/AAC MP4 ({len(tl['scenes'])} scenes); waiting for render slot")
+    ctx.log(f"Rendering {W}x{H} H.264/AAC MP4 ({len(tl['scenes'])} scenes, low-memory segments); waiting for render slot")
     from . import worker
     with worker.render_slot:
         ctx.check_cancel()
         ctx.log("Render slot acquired")
         try:
-            meta = renderer.render(tl["scenes"], mp3, (wd / "subs.srt") if burn else None, out, title=ctx.row["title"], channel=config.CHANNEL_NAME, W=W, H=H, workdir=wd,
-                                   burn_subs=burn, assets=_asset_map(ctx.pid), progress=lambda f, s="": ctx.progress(f, s or "rendering"),
-                                   run=worker.cancellable_run(ctx), cancel=ctx.check_cancel, workers=2, log=ctx.log)
+            meta = renderer.render(tl["scenes"], mp3, (wd / "subs.srt") if mode == "en" and srt else None, out, title=ctx.row["title"], channel=config.CHANNEL_NAME, W=W, H=H,
+                                   workdir=wd, burn_subs=burn, assets=_asset_map(ctx.pid), progress=lambda f, s="": ctx.progress(f, s or "rendering"),
+                                   run=worker.cancellable_run(ctx), cancel=ctx.check_cancel, workers=1, log=ctx.log, cues=cues, end_card=end_card)
         except Cancelled:
             raise
         except Exception as e:
             out.unlink(missing_ok=True)
             raise StageError(f"Render failed: {e}", recoverable=True)
+    if not out.exists() or out.stat().st_size < 10000:
+        raise StageError("Render finished but the MP4 file is missing or empty", recoverable=True)
     shutil.rmtree(wd, ignore_errors=True)
     store.save_file(ctx.pid, "video", out, core.ffprobe_duration(out))
-    ctx.log(f"Rendered {out.name}: {out.stat().st_size / 1e6:.1f} MB in {meta['seconds']}s")
+    ctx.log(f"Rendered {out.name}: {out.stat().st_size / 1e6:.1f} MB in {meta['seconds']}s ({meta['segments']} segment(s)); QC verifies it next")
 
 
 def stage_qc(ctx: Ctx):
@@ -395,6 +443,23 @@ def stage_qc(ctx: Ctx):
 
 
 # ------------------------------------------------------------------------------------------------ publish / notify
+def _no_duplicate_upload(ctx: Ctx, path):
+    """The same video file must never be used for two platforms (each platform gets its own script, narration and edit)."""
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for blk in iter(lambda: f.read(1 << 20), b""):
+            h.update(blk)
+    d = h.hexdigest()
+    seen = db.kv_get("video_hashes", {}) or {}
+    other = seen.get(d)
+    if other and (other["platform"] != ctx.platform or other["project"] != ctx.pid):
+        raise StageError(f"This exact video file was already prepared for {other['platform']} (project {other['project']}); the same video is never reused on another platform. "
+                         "Regenerate the script/narration for this platform.", recoverable=False)
+    seen[d] = {"platform": ctx.platform, "project": ctx.pid}
+    db.kv_set("video_hashes", seen)
+
+
 def stage_publish(ctx: Ctx):
     v = store.file_path(ctx.pid, "video")
     if not v:
@@ -403,8 +468,12 @@ def stage_publish(ctx: Ctx):
     credits = [a for a in assets_mod.list_assets(ctx.pid) if a["verified"]]
     used = {s["asset_id"] for s in (store.read_json_file(ctx.pid, "scenes") or {}).get("scenes", []) if s.get("asset_id")}
     credits = [a for a in credits if a["id"] in used]
+    _no_duplicate_upload(ctx, v)
     meta = publisher.build_metadata(project, store.research_of(ctx.pid), credits, ctx.cfg)
     mode = settings.effective_publish_mode(ctx.cfg.get("publish_mode", "draft"))
+    if (script_doc(ctx.pid) or {}).get("provider") == "mock":
+        mode = "draft"  # placeholder narration from the offline mock provider must never be uploaded
+        ctx.log("Script was produced by the offline mock AI provider: publishing is forced to draft", "warn")
     res = publisher.publish(project, v, meta, mode, ctx.log)
     store.write_json_file(ctx.pid, "metadata", "publish.json", res)
     store.write_json_file(ctx.pid, "credits", "credits.json", {"credits": credits})

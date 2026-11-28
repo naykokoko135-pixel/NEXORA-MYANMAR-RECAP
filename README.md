@@ -639,3 +639,14 @@ Configure these values without posting secrets in chat:
 - Existing GitHub Actions secret `TELEGRAM_BOT_TOKEN` remains required for the research report.
 
 If the trigger URL/token/chat ID is missing, the workflow still sends the research report but skips production and emits a warning. The internal trigger uses constant-time token comparison, rejects invalid chat IDs, and prevents a second run while one is active. The GitHub workflow monitors the job for up to 60 minutes; Render restarts/deploys can still interrupt an in-memory background task. Render Free has ephemeral storage, so download finished MP4s promptly.
+
+## Free-tier operation (Gemini Free + Render Free)
+
+- **Quota guard** (`studio/quota.py`): every AI request is counted per Pacific quota-day. The first HTTP 429 pauses that provider until the time it reports (or the next 00:00 Pacific); no request is sent while paused. Jobs become *paused*, keep all saved progress, do not use a retry attempt, and resume automatically at the reset. The dashboard's **AI quota** card shows used/estimated remaining requests, reset countdown, pending requests and extra days needed.
+- **Saved progress**: each finished script section is stored immediately (keyed by its content); retries and resumes never regenerate it. Research results are cached for 14 days. Identical concurrent AI requests are sent once. The outro is fixed text and the fact-check is local, so ≈1 request per section.
+- **Honest budget**: a 46–60 min script needs ~10–16 requests, so on Gemini Free (≈20/day) a day's three videos take several days; the pipeline pauses and resumes by itself.
+- **Low-memory rendering**: ~5-minute verified segments (`NEXORA_SEGMENT_S`), frame-exact, resumable after a restart, one audio mix, stream-copy mux. Works in 512 MB RAM. Render Free's ~0.1 CPU makes a 46–60 min render slow (hours); that is a hosting limit, not a failure. QC fully decodes videos ≤10 min and decodes 20 s windows across longer ones (the report says which).
+- **Not solved by code**: Render Free's disk is ephemeral and the instance sleeps after 15 min; attach a persistent disk (`DATA_DIR`) to keep projects/progress across restarts.
+- **Subtitles**: Burmese yellow, time-synced ASS burned in (bundled Noto Sans Myanmar, OFL). Vertical videos use the reference layout (black bars, picture band, caption box). TikTok ends with a card pointing to the YouTube and Facebook links.
+- **Categories**: Anime, Donghua, Cartoon, 3D Animation, International Movies, **Drama, TV Series** (key-less TVmaze + Wikipedia; Wikidata lookup for films without a TMDB key).
+- **Tests never use real AI**: CI blanks the keys and the test suite blocks requests to `generativelanguage.googleapis.com` / `api.openai.com`. `python serve_acceptance.py --mock-ai` runs the real pipeline with a labelled mock provider (output is forced to draft).

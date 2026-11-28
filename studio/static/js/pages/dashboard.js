@@ -19,6 +19,27 @@ function providerRow(p) {
     h('div', { class: 'row' }, p.primary ? badge('Primary', 'gold') : null, badge(p.configured ? 'Configured' : 'Not configured', p.configured ? 'ok' : 'err')));
 }
 
+function quotaCard(q) {
+  if (!q) return null;
+  const name = (id) => (id === 'openai' ? 'OpenAI' : 'Gemini');
+  const stateBadge = { ok: badge('Quota OK', 'ok'), exhausted: badge('Daily quota used up', 'warn'), paused: badge('Paused until reset', 'warn'), not_configured: badge('No AI key', 'err') }[q.state] || badge(q.state, 'muted');
+  const rows = (q.providers || []).filter((p) => p.configured).map((p) => {
+    const pct = p.daily_limit ? Math.min(100, (p.used_today / p.daily_limit) * 100) : null;
+    return h('div', { class: 'stack sm' },
+      h('div', { class: 'row between' }, h('b', {}, name(p.id)), p.paused ? badge(`paused · ${p.pause_kind}`, 'warn') : badge('available', 'ok')),
+      pct == null ? h('p', { class: 'muted sm' }, `${p.used_today} requests today · no fixed daily limit known`)
+        : gauge(pct, { label: 'Used today', value: `${p.used_today} of ${p.daily_limit} · about ${p.remaining_est} left` }),
+      h('p', { class: 'muted sm' }, p.paused ? `Resumes ${fmtDateTime(p.paused_until)} (${fmtRel(p.paused_until)}).` : `${p.window}; next reset ${fmtDateTime(p.reset_at)}`));
+  });
+  const need = q.pending_calls
+    ? h('p', { class: 'sm' }, `${q.pending_calls} request(s) still needed for ${q.pending_projects} unfinished script(s)`,
+      q.extra_days_needed ? ` — about ${q.extra_days_needed} extra day(s) of free quota. Jobs pause and resume on their own; saved sections are never regenerated.` : '.')
+    : h('p', { class: 'muted sm' }, 'No unfinished scripts are waiting for AI requests.');
+  return card('AI quota (free tier)', h('div', { class: 'stack' }, h('div', { class: 'row' }, stateBadge), rows.length ? rows : h('p', { class: 'muted sm' }, 'Set GEMINI_API_KEY or OPENAI_API_KEY on the server.'), need,
+    q.resume_at ? h('p', { class: 'sm' }, `All providers resume ${fmtDateTime(q.resume_at)} (${fmtRel(q.resume_at)}).`) : null,
+    h('p', { class: 'faint sm' }, 'Remaining requests are an estimate from this server’s own request counter; Google’s limits can differ by model.')));
+}
+
 function render(d, ctx, reload) {
   const r = d.resources || {}, a = d.automation || {}, t = d.telegram || {};
   const diskUsed = r.disk_total_gb ? ((r.disk_total_gb - r.disk_free_gb) / r.disk_total_gb) * 100 : null;
@@ -39,6 +60,8 @@ function render(d, ctx, reload) {
       kv('Pending updates', t.pending_updates ?? '—'), t.error ? h('p', { class: 'txt-err sm pad' }, t.error) : null)),
     card('AI providers', h('div', {}, (d.providers || []).map(providerRow)), { actions: h('a', { class: 'btn sm ghost', href: '#/settings' }, 'Configure') })));
 
+  const qc = quotaCard(d.quota);
+  if (qc) out.append(qc);
   const pickList = a.today?.picks?.length ? h('div', { class: 'stack sm' }, a.today.picks.map((p) => h('div', { class: 'pick' }, h('div', { class: 'row between' }, platformBadge(p.platform), badge(p.category, 'muted')),
     h('b', {}, p.title), p.project_id ? h('a', { class: 'sm', href: `#/renderer?project=${p.project_id}` }, `Project #${p.project_id} →`) : h('span', { class: 'muted sm' }, 'Project not created yet'))))
     : emptyState({ icon: 'star', title: 'No picks for today', text: 'Picks appear once automation selects three titles.' });

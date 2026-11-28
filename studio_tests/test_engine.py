@@ -24,7 +24,7 @@ def wait_for(cond, timeout=60, step=0.2):
 def clean_db():
     db.migrate()
     with db.tx() as c:
-        for t in ("job_logs", "jobs", "project_files", "source_assets", "projects", "sessions", "kv", "daily_picks", "audit", "syslog"):
+        for t in ("job_logs", "jobs", "project_files", "source_assets", "projects", "sessions", "kv", "daily_picks", "audit", "syslog", "ai_calls", "script_sections", "research_cache"):
             c.execute(f"DELETE FROM {t}")
 
 

@@ -54,7 +54,7 @@ export function configForm({ platform, env, config, withEnabled = false, onChang
     sel('format', Object.entries(FORMATS).map(([value, label]) => ({ value, label })), 'Format'), resField,
     sel('voice', voiceOpts, 'Voice'), sel('voice_profile', profOpts, 'Voice profile', { hint: env.clone?.mode === 'reference_conditioned_synthesis' ? null : 'Voice cloning is not available: profiles are stored samples only.' }),
     langBox,
-    sel('burn_subs', [{ value: 'en', label: 'Burn English subtitles' }, { value: 'none', label: 'No burned-in subtitles' }], 'Burn subtitles'),
+    sel('burn_subs', [{ value: 'my', label: 'Burn Burmese yellow subtitles' }, { value: 'en', label: 'Burn English subtitles' }, { value: 'none', label: 'No burned-in subtitles' }], 'Burn subtitles'),
     sel('publish_mode', [{ value: 'draft', label: 'Draft (manual publish)' }, { value: 'auto', label: 'Auto publish (API)' }], 'Publish mode'),
     h('div', { class: 'field' }, h('span', { class: 'lbl-s' }, 'Options'), h('div', { class: 'stack sm' }, toggle(c.export_wav, (v) => { c.export_wav = v; ch(); }, 'Export WAV narration'), toggle(c.use_assets, (v) => { c.use_assets = v; ch(); }, 'Use licensed visual assets'))),
     ctaField);

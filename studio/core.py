@@ -65,6 +65,10 @@ def bkk_date(ts: float | None = None) -> str:
     return (dt.datetime.fromtimestamp(ts, TZ) if ts else bkk_now()).strftime("%Y-%m-%d")
 
 
+def fmt_bkk(ts: float) -> str:
+    return dt.datetime.fromtimestamp(ts, TZ).strftime("%Y-%m-%d %H:%M") + " (Bangkok)"
+
+
 def parse_hhmm(text: str) -> tuple[int, int]:
     m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", str(text or "").strip())
     if not m:
@@ -231,7 +235,7 @@ def disk() -> dict:
 
 
 def resolution_support(total_mb, cpus) -> list[dict]:
-    needs = {"720p": (1024, 1), "1080p": (2048, 2), "1440p": (4096, 2), "2160p": (6144, 4)}
+    needs = {"720p": (384, 1), "1080p": (2048, 2), "1440p": (4096, 2), "2160p": (6144, 4)}
     out = []
     for rid, (mem, cpu) in needs.items():
         reason = None
@@ -263,8 +267,8 @@ def system_info() -> dict:
         reasons.append("ffmpeg is not installed on this host (use the Docker image / render.studio.yaml).")
     if not shutil.which("ffprobe"):
         reasons.append("ffprobe is not installed on this host.")
-    if total_mb is not None and total_mb < 1024:
-        reasons.append(f"Only {total_mb} MB RAM available; rendering needs ≥ 1024 MB (Render Free has 512 MB).")
+    if total_mb is not None and total_mb < 384:
+        reasons.append(f"Only {total_mb} MB RAM available; segmented low-memory rendering needs ≥ 384 MB (Render Free has 512 MB).")
     if dk["free_gb"] < min_free:
         reasons.append(f"Only {dk['free_gb']} GB free disk; at least {min_free} GB is required.")
     env_catalog = [

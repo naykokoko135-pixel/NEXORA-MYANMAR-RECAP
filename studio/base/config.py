@@ -20,7 +20,7 @@ TG_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TG_CHAT = os.getenv("TELEGRAM_CHAT_ID", "")
 CHARS_PER_SEC = float(os.getenv("CHARS_PER_SEC", "10"))  # initial estimate only; real length is measured
 
-CATEGORIES = ["Anime", "Donghua", "Cartoon", "3D Animation", "International Movies"]
+CATEGORIES = ["Anime", "Donghua", "Cartoon", "3D Animation", "International Movies", "Drama", "TV Series"]
 
 PLATFORMS = {
     "youtube": dict(min=46, max=60, target=49, w=1280, h=720, min_source=5000),
