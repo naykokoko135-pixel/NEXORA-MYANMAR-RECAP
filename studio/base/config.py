@@ -23,8 +23,10 @@ CHARS_PER_SEC = float(os.getenv("CHARS_PER_SEC", "10"))  # initial estimate only
 CATEGORIES = ["Anime", "Donghua", "Cartoon", "3D Animation", "International Movies", "Drama", "TV Series"]
 
 PLATFORMS = {
-    "youtube": dict(min=46, max=60, target=49, w=1280, h=720, min_source=5000),
-    "facebook": dict(min=46, max=60, target=49, w=1280, h=720, min_source=5000),
+    # Long-form targets are intentionally fixed at 25 minutes for the current
+    # free-tier production profile; TikTok remains a 4–7 minute vertical cut.
+    "youtube": dict(min=25, max=25, target=25, w=1280, h=720, min_source=2500),
+    "facebook": dict(min=25, max=25, target=25, w=1280, h=720, min_source=2500),
     "tiktok": dict(min=4, max=7, target=5, w=720, h=1280, min_source=1500),
 }
 PLATFORM_ORDER = ["youtube", "facebook", "tiktok"]
