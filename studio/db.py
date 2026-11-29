@@ -117,6 +117,10 @@ MIGRATIONS = [
         key TEXT PRIMARY KEY, value_json TEXT NOT NULL, created REAL NOT NULL
     );
     """,
+    # 6: persist the provider origin of every resumable script section
+    """
+    ALTER TABLE script_sections ADD COLUMN provider TEXT NOT NULL DEFAULT 'unknown';
+    """,
 ]
 
 
