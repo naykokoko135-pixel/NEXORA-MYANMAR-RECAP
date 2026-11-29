@@ -312,8 +312,12 @@ async def r_verify(req):
         except Exception as e:
             detail = str(e)[:200]
             low = detail.lower()
-            status = "insufficient_sources" if "wikipedia source" in low or "source text" in low else (
-                "not_found" if "တိတိကျကျ မတွေ့" in detail or "no verifiable title" in low else "provider_unavailable")
+            status = ("insufficient_sources" if "wikipedia source" in low or "source text" in low else
+                      "ambiguous" if "matches" in low and "different" in low else
+                      "excluded" if "india titles" in low else
+                      "mismatch" if "year mismatch" in low or "category mismatch" in low else
+                      "not_found" if "တိတိကျကျ မတွေ့" in detail or "no verifiable title" in low else
+                      "provider_unavailable")
             return {"verified": False, "status": status, "title": title, "original_title": title, "year": d.get("year"), "country": None, "category": d.get("category"), "genres": [],
                     "wiki_url": None, "plot_chars": 0, "sources": [], "views_30d": 0, "checks": [{"name": "title found in catalogs + Wikipedia", "ok": False, "detail": detail}], "source_id": ""}
         if d.get("category") in core.CATEGORIES:
