@@ -233,7 +233,7 @@ def generate(src, platform, target_min=None, log=print, store=None):
             reused += 1
             log(f"[script] {idx + 1}/{len(secs)} {focus[:40]} — reused from saved progress (no request)")
             if saved["items"]:
-                out.append({**saved, "_provider": saved.get("provider", "unknown")})
+                out.append({"title": saved["title"], "kind": saved["kind"], "items": saved["items"], "_provider": saved.get("provider", "unknown")})
                 prev = saved["items"][-1]["my"]
             continue
         log(f"[script] {idx + 1}/{len(secs)} {focus[:40]}")
