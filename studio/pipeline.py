@@ -451,13 +451,20 @@ def _no_duplicate_upload(ctx: Ctx, path):
         for blk in iter(lambda: f.read(1 << 20), b""):
             h.update(blk)
     d = h.hexdigest()
-    seen = db.kv_get("video_hashes", {}) or {}
-    other = seen.get(d)
-    if other and (other["platform"] != ctx.platform or other["project"] != ctx.pid):
-        raise StageError(f"This exact video file was already prepared for {other['platform']} (project {other['project']}); the same video is never reused on another platform. "
-                         "Regenerate the script/narration for this platform.", recoverable=False)
-    seen[d] = {"platform": ctx.platform, "project": ctx.pid}
-    db.kv_set("video_hashes", seen)
+    import json as _json, time as _time
+    with db.tx() as c:  # check + record in ONE serialised transaction: two lanes cannot both pass
+        r = c.execute("SELECT value FROM kv WHERE key='video_hashes'").fetchone()
+        try:
+            seen = _json.loads(r["value"]) if r else {}
+        except Exception:
+            seen = {}
+        other = seen.get(d)
+        if other and (other["platform"] != ctx.platform or other["project"] != ctx.pid):
+            raise StageError(f"This exact video file was already prepared for {other['platform']} (project {other['project']}); the same video is never reused on another platform. "
+                             "Regenerate the script/narration for this platform.", recoverable=False)
+        seen[d] = {"platform": ctx.platform, "project": ctx.pid}
+        c.execute("INSERT INTO kv(key,value,updated) VALUES('video_hashes',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated=excluded.updated",
+                  (_json.dumps(seen), _time.time()))
 
 
 def stage_publish(ctx: Ctx):

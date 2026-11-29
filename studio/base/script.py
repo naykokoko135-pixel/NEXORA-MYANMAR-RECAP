@@ -64,7 +64,7 @@ def llm(prompt, system="", json_mode=True, tries=5):
     raise RuntimeError(f"LLM failed: {last}")
 
 
-def parse_json(t):
+def parse_json(t, unwrap=True):
     t = re.sub(r"^```(?:json)?|```$", "", t.strip(), flags=re.M).strip()
     try:
         data = json.loads(t)
@@ -75,7 +75,7 @@ def parse_json(t):
             data = json.loads(t[: end + 1].rstrip(", \n") + "]")
         else:
             raise
-    if isinstance(data, dict):
+    if unwrap and isinstance(data, dict):  # section answers are sometimes wrapped as {"items":[...]}; other callers (fact-check) need the dict itself
         data = next((v for v in data.values() if isinstance(v, list)), data)
     return data
 
@@ -151,9 +151,15 @@ _LATIN = re.compile(r"[A-Za-z][A-Za-z'\u2019\-]{2,}")
 _NUM = re.compile(r"(?<![\w.])\d{2,4}(?![\w])")
 
 
+def _has_token(w, facts_l):
+    return bool(w) and re.search(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])", facts_l) is not None
+
+
 def _supported(word, facts_l):
+    """Whole-token match: 'Ann' is not supported by 'Joanna'. Possessive and plural forms of a name in the source still count."""
     w = word.lower().strip("'\u2019-")
-    return w in facts_l or (w.endswith("s") and w[:-1] in facts_l) or (w.endswith("'s") and w[:-2] in facts_l)
+    return (_has_token(w, facts_l) or (w.endswith("s") and _has_token(w[:-1], facts_l)) or (w.endswith("'s") and _has_token(w[:-2], facts_l))
+            or (w.endswith("\u2019s") and _has_token(w[:-2], facts_l)))
 
 
 def local_check(items, facts):
@@ -192,7 +198,7 @@ def llm_factcheck(items, facts):
 Return JSON {{"unsupported": [indexes]}} listing lines that state concrete facts (names, events, places, numbers)
 NOT supported by SOURCE. Opinion/mood lines are fine. If all fine return {{"unsupported": []}}."""
     try:
-        bad = set(parse_json(llm(prompt)).get("unsupported", []))
+        bad = set(parse_json(llm(prompt), unwrap=False).get("unsupported", []))
     except Exception as e:
         if type(e).__name__ in ("QuotaPause",) or getattr(e, "kind", "") == "quota_wait":
             raise  # never silently skip the check because the quota ran out

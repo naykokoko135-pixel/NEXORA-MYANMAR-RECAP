@@ -171,9 +171,12 @@ def _singleflight(key: str, fn):
             ent["ev"].set()
             with _sf_lock:
                 _sf.pop(key, None)
-    ent["ev"].wait(timeout=GEMINI_TIMEOUT * 3)
+    if not ent["ev"].wait(timeout=GEMINI_TIMEOUT * 3):
+        raise ProviderError("all", "server", "Timed out waiting for the identical in-flight AI request")
     if ent["err"] is not None:
         raise ent["err"]
+    if ent["out"] is None:
+        raise ProviderError("all", "server", "The identical in-flight AI request returned nothing")
     return ent["out"]
 
 
@@ -228,8 +231,8 @@ def _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose):
                     p = quota.on_http_429(prov, e.text or str(e), e.retry_after)
                     wait = p["until"] - time.time()
                     if p["kind"] == "rate" and wait <= SHORT_WAIT_MAX_S and attempt < retries:
-                        quota.clear_pause(prov)  # a per-minute limit: wait it out once, then try the same provider again
-                        time.sleep(max(1.0, wait))
+                        time.sleep(max(1.0, wait))  # per-minute limit: the pause stays recorded while we wait, so other lanes send nothing
+                        quota.clear_pause(prov)
                         continue
                     break  # daily limit / no credits: stay away until the reset, try the other provider now
                 if e.kind in ("auth", "bad_request"):

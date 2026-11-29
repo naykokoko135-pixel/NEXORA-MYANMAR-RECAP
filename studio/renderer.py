@@ -101,6 +101,28 @@ def plan_segments(scenes, fps, seg_s=None):
     return out
 
 
+def parse_srt(path) -> list:
+    """Minimal SRT reader -> [{start,end,my}] (project time), so English captions can use the same segment-relative ASS path."""
+    out, txt = [], Path(path).read_text("utf-8", errors="replace").replace("\r", "")
+    for blk in re.split(r"\n\s*\n", txt.strip()):
+        ln = [x for x in blk.split("\n") if x.strip()]
+        for i, x in enumerate(ln):
+            m = re.match(r"(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*(\d+):(\d+):(\d+)[,.](\d+)", x.strip())
+            if m:
+                g = [int(v) for v in m.groups()]
+                out.append({"start": g[0] * 3600 + g[1] * 60 + g[2] + g[3] / 1000, "end": g[4] * 3600 + g[5] * 60 + g[6] + g[7] / 1000, "my": " ".join(ln[i + 1:])})
+                break
+    return out
+
+
+def _file_id(p) -> str:
+    try:
+        st = Path(p).stat()
+        return f"{st.st_size}:{int(st.st_mtime)}"
+    except OSError:
+        return "-"
+
+
 def _signature(scenes, W, H, fps, crf, cues, end_card, extra="") -> str:
     raw = json.dumps([[round(s["start"], 3), round(s["end"], 3), s.get("section"), s.get("asset_id")] for s in scenes], separators=(",", ":"))
     raw += f"|{W}x{H}@{fps}|{crf}|{extra}|{json.dumps(end_card)}|" + json.dumps([[c.get("start"), c.get("end"), c.get("my")] for c in (cues or [])], ensure_ascii=False)
@@ -133,7 +155,10 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
     total_frames = round(scenes[-1]["end"] * fps)
     total = total_frames / fps
     segs = plan_segments(scenes, fps, segment_s)
-    sig = _signature(scenes, W, H, fps, crf, cues if burn_subs else None, end_card, extra="my" if cues else "en")
+    en_cues = parse_srt(srt_en) if (burn_subs and not cues and srt_en and Path(srt_en).exists()) else []
+    mode = "none" if not burn_subs else ("my" if cues else ("en" if en_cues else "none"))
+    sig = _signature(scenes, W, H, fps, crf, (cues if mode == "my" else en_cues) or None, end_card,
+                     extra=f"sub={mode}|audio={_file_id(audio)}|bgm={int(bool(bgm))}")
     mf = wd / "manifest.json"
     done = {}
     try:
@@ -174,17 +199,15 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
         if rc != 0:
             raise RuntimeError(f"segment {k + 1} concat failed: {err[-300:]}")
         vf, cwd = "null", None
-        if burn_subs and cues:
+        use = cues if mode == "my" else en_cues
+        if use or end_card:  # the end card is independent of the caption source ("none" only switches captions off)
             ass = wd / f"subs_{k:03d}.ass"
             mv = int((H - band_height(W, H)) / 2 + band_height(W, H) * 0.07) if H > W else None
             card_from = total - 8.0 if end_card else None
-            subtitles_ass.build_ass(cues, W, H, ass, offset=s_start, until=s_end, margin_v=mv, end_card=end_card, card_from=card_from, total=total)
+            subtitles_ass.build_ass(use or [], W, H, ass, offset=s_start, until=s_end, margin_v=mv, end_card=end_card, card_from=card_from, total=total,
+                                    style="My" if mode == "my" else "En")
             shutil.copy(subtitles_ass.FONT_DIR / "NotoSansMyanmar-Bold.ttf", wd / "NotoSansMyanmar-Bold.ttf")
             vf, cwd = f"subtitles={ass.name}:fontsdir=.", str(wd)
-        elif burn_subs and srt_en:
-            fs = 20 if W > H else 14
-            style = f"FontName=DejaVu Sans,FontSize={fs},Bold=1,Outline=2,Shadow=1,MarginV={int(H * 0.08)},MarginL=20,MarginR=20,Alignment=2"
-            vf, cwd = f"subtitles={Path(srt_en).name}:force_style='{style}'", str(Path(srt_en).parent)
         enc = ["ffmpeg", "-y", "-v", "error", "-threads", THREADS, "-i", str(raw.resolve()), "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-threads", THREADS, "-crf", str(crf),
                "-pix_fmt", "yuv420p", "-profile:v", "high", "-r", str(fps), "-an", str(seg.resolve())]
         if vf == "null":

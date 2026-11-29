@@ -79,7 +79,7 @@ def chars_per_line(W: int, H: int) -> int:
 
 
 def build_ass(cues, W: int, H: int, path, *, offset: float = 0.0, until: float | None = None, margin_v: int | None = None, end_card=None,
-              card_from: float | None = None, total: float | None = None) -> dict:
+              card_from: float | None = None, total: float | None = None, style: str = "My") -> dict:
     """Write an ASS file. ``cues`` = [{start,end,my}] in project time; ``offset``/``until`` cut out one render segment (times are made segment-relative)."""
     fs = max(20, int(W * (0.062 if H > W else 0.04)))
     mv = margin_v if margin_v is not None else int(H * 0.07)
@@ -87,6 +87,7 @@ def build_ass(cues, W: int, H: int, path, *, offset: float = 0.0, until: float |
             f"PlayResX: {W}\nPlayResY: {H}\n\n[V4+ Styles]\n"
             "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\n"
             f"Style: My,{FONT_NAME},{fs},{YELLOW},&H000000FF,&H8C000000,&H8C000000,-1,0,0,0,100,100,0,0,3,6,0,2,{int(W * 0.05)},{int(W * 0.05)},{mv},1\n"
+            f"Style: En,DejaVu Sans,{int(fs * 0.8)},&H00FFFFFF,&H000000FF,&H8C000000,&H8C000000,-1,0,0,0,100,100,0,0,3,4,0,2,{int(W * 0.05)},{int(W * 0.05)},{mv},1\n"
             f"Style: Card,{FONT_NAME},{int(fs * 0.8)},&H00FFFFFF,&H000000FF,&HB0000000,&HB0000000,-1,0,0,0,100,100,0,0,3,8,0,5,{int(W * 0.04)},{int(W * 0.04)},0,1\n"
             "\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n")
     width, n, ev = chars_per_line(W, H), 0, []
@@ -98,7 +99,7 @@ def build_ass(cues, W: int, H: int, path, *, offset: float = 0.0, until: float |
             a, b = max(a, offset), min(b, until if until is not None else b)
             if b - a < 0.05:
                 continue
-            ev.append(f"Dialogue: 0,{_ts(a - offset)},{_ts(b - offset)},My,,0,0,0,,{_esc(chr(10).join(g)).replace(chr(10), chr(92) + 'N')}")
+            ev.append(f"Dialogue: 0,{_ts(a - offset)},{_ts(b - offset)},{style},,0,0,0,,{_esc(chr(10).join(g)).replace(chr(10), chr(92) + 'N')}")
             n += 1
     if end_card and card_from is not None and total is not None:
         a, b = max(card_from, offset), min(total, until if until is not None else total)

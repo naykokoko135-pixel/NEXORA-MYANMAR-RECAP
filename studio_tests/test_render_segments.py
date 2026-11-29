@@ -159,3 +159,94 @@ class DuplicateVideoGuardTests(unittest.TestCase):
             pipeline._no_duplicate_upload(ctx(a), f)  # same project again (a retry) is fine
             with self.assertRaises(pipeline.StageError):
                 pipeline._no_duplicate_upload(ctx(b), f)
+
+
+class ReviewFixTests(unittest.TestCase):
+    def test_english_srt_is_segment_relative_on_later_segments(self):
+        with tempfile.TemporaryDirectory() as d:
+            srt = Path(d) / "en.srt"
+            srt.write_text("1\n00:00:00,000 --> 00:00:03,000\nFirst\n\n2\n00:00:09,000 --> 00:00:11,000\nLate cue\n", "utf-8")
+            cues = renderer.parse_srt(srt)
+            self.assertEqual([c["my"] for c in cues], ["First", "Late cue"])
+            ass = Path(d) / "s.ass"
+            sa.build_ass(cues, 360, 640, ass, offset=8.0, until=12.0, style="En")
+            txt = ass.read_text("utf-8")
+            self.assertIn("0:00:01.00,0:00:03.00,En,,0,0,0,,Late cue", txt)  # 9s..11s of the project == 1s..3s inside segment 3
+            self.assertNotIn("First", txt)
+
+    def test_signature_distinguishes_caption_modes_and_audio(self):
+        sc = scenes()
+        a = renderer._signature(sc, 360, 640, 24, 24, None, None, extra="sub=none|audio=1:1")
+        b = renderer._signature(sc, 360, 640, 24, 24, None, None, extra="sub=en|audio=1:1")
+        c = renderer._signature(sc, 360, 640, 24, 24, None, None, extra="sub=none|audio=2:1")
+        self.assertEqual(len({a, b, c}), 3)
+
+    def test_end_card_renders_without_captions(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, out = Path(d) / "a.mp3", Path(d) / "o.mp4"
+            make_audio(a, 12)
+            meta = renderer.render(scenes(), a, None, out, title="T", channel="Ze", W=360, H=640, workdir=Path(d) / "r", cues=None, bgm=False,
+                                   segment_s=4.0, fps=24, log=lambda *_: None, end_card=["YouTube", "Facebook"])
+            self.assertTrue(list((Path(d) / "r").glob("subs_*.ass")))
+            self.assertGreaterEqual(meta["segments"], 3)
+
+    def test_atomic_duplicate_guard_under_threads(self):
+        import threading
+        from studio import store
+        from studio_tests.test_engine import clean_db
+        clean_db()
+        ps = [store.create_project(pl, "X") for pl in ("youtube", "facebook", "tiktok", "youtube")]
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "v.mp4"
+            f.write_bytes(b"identical" * 500)
+            res = []
+
+            def go(p):
+                try:
+                    pipeline._no_duplicate_upload(mock.Mock(pid=p["id"], platform=p["platform"]), f)
+                    res.append("ok")
+                except pipeline.StageError:
+                    res.append("refused")
+            ts = [threading.Thread(target=go, args=(p,)) for p in ps]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+            self.assertEqual(res.count("ok"), 1)
+
+    def test_factcheck_dict_is_not_unwrapped_and_names_match_whole_tokens(self):
+        from studio.base import script
+        self.assertEqual(script.parse_json('{"unsupported":[0]}', unwrap=False), {"unsupported": [0]})
+        self.assertEqual(script.parse_json('{"items":[1,2]}'), [1, 2])
+        self.assertFalse(script._supported("Ann", "joanna met mark"))
+        self.assertTrue(script._supported("Ann's", "ann met mark"))
+
+    def test_singleflight_follower_times_out_instead_of_returning_none(self):
+        import threading
+        from studio import providers
+        with mock.patch.object(providers, "GEMINI_TIMEOUT", 0.01):
+            gate = threading.Event()
+            t = threading.Thread(target=lambda: providers._singleflight("k", lambda: (gate.wait(2), "x")[1]))
+            t.start()
+            while "k" not in providers._sf:
+                pass
+            with self.assertRaises(providers.ProviderError):
+                providers._singleflight("k", lambda: "never")
+            gate.set()
+            t.join()
+
+
+class TvmazeResolveTests(unittest.TestCase):
+    def run_with(self, shows):
+        from studio.base import research
+        with mock.patch.object(research, "get", return_value=[{"show": s} for s in shows]):
+            return research._tvmaze_resolve("Sherlock")
+
+    def test_ambiguous_exact_names_are_refused(self):
+        with self.assertRaises(RuntimeError):
+            self.run_with([{"name": "Sherlock", "type": "Scripted", "genres": []}, {"name": "Sherlock", "type": "Animation", "genres": []}])
+
+    def test_types_and_india(self):
+        self.assertEqual(self.run_with([{"id": 1, "name": "Sherlock", "type": "Scripted", "genres": ["Drama"], "premiered": "2010-01-01"}])["category"], "Drama")
+        self.assertEqual(self.run_with([{"id": 1, "name": "Sherlock", "type": "Animation", "genres": []}])["category"], "Cartoon")
+        with self.assertRaises(RuntimeError):
+            self.run_with([{"id": 1, "name": "Sherlock", "type": "Reality", "genres": []}])
+        self.assertIsNone(self.run_with([{"id": 1, "name": "Other", "type": "Scripted", "genres": []}]))

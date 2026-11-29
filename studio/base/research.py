@@ -246,6 +246,29 @@ def pick_daily(date=None, log=print):
     return picks
 
 
+def _tvmaze_resolve(title):
+    """Exactly one exact-name match, or an error. /search/shows is used (singlesearch returns an arbitrary show when names collide)."""
+    hits = [r["show"] for r in get("https://api.tvmaze.com/search/shows", params={"q": title}) if norm(r["show"].get("name")) == norm(title)]
+    if not hits:
+        return None
+    if len(hits) > 1:
+        raise RuntimeError(f"'{title}' matches {len(hits)} different TV shows; add the year or use the exact catalog title (no guessing)")
+    sh = hits[0]
+    if (sh.get("language") or "").lower() in INDIA_NAMES:
+        raise RuntimeError("India titles မလုပ်ရပါ")
+    g, typ = sh.get("genres") or [], sh.get("type")
+    c = _tvmaze_item(sh)
+    if "Anime" in g:
+        c["category"] = "Anime"
+    elif typ == "Animation":
+        c["category"] = "Cartoon"
+    elif typ in ("Scripted", None):
+        c["category"] = "Drama" if "Drama" in g else "TV Series"
+    else:
+        raise RuntimeError(f"'{title}' is a {typ} show; only scripted series, anime and cartoons are supported")
+    return c
+
+
 def resolve_title(title, platform, log=print):
     """User-supplied title: infer category from catalogs, then verify. No guessing on ambiguity."""
     c = None
@@ -265,14 +288,18 @@ def resolve_title(title, platform, log=print):
         for r in tmdb("/search/multi", query=title)["results"]:
             if r.get("media_type") in ("movie", "tv") and norm(r.get("title") or r.get("name")) == norm(title):
                 c = _tm(r, r["media_type"], "film" if r["media_type"] == "movie" else "TV series")
-                c["category"] = "Cartoon" if 16 in c["genres"] else "International Movies"
+                if 16 in c["genres"]:
+                    c["category"] = "Cartoon"
+                elif r["media_type"] == "movie":
+                    c["category"] = "International Movies"
+                else:  # live-action television goes to the series categories (TMDB genre 18 = Drama)
+                    c["category"] = "Drama" if 18 in c["genres"] else "TV Series"
                 break
     if not c:  # free fallbacks without any API key: TVmaze (series), Wikidata (films)
         try:
-            sh = get("https://api.tvmaze.com/singlesearch/shows", params={"q": title})
-            if sh and norm(sh.get("name")) == norm(title):
-                c = _tvmaze_item(sh)
-                c["category"] = "Anime" if "Anime" in c["genres"] else ("Drama" if "Drama" in c["genres"] else "TV Series")
+            c = _tvmaze_resolve(title)
+        except RuntimeError:
+            raise  # ambiguous / ineligible: never guess
         except Exception as e:
             log(f"[resolve] tvmaze: {e}")
     if not c:
