@@ -123,13 +123,13 @@ def stage_research(ctx: Ctx):
     src = store.research_of(ctx.pid)
     if not src or not src.get("plot"):
         ctx.log(f"Resolving '{ctx.row['title']}' against catalogs + Wikipedia")
-        ckey = f"resolve|{ctx.row['title']}|{ctx.row['category'] or ''}"
+        ckey = f"resolve|{ctx.row['title']}|{ctx.row.get('year') or ''}|{ctx.row['category'] or ''}"
         src = store.cache_get_research(ckey)
         if src:
             ctx.log("Research served from the local cache (no network requests)")
         else:
             try:
-                src = research_mod.resolve_title(ctx.row["title"], ctx.platform, ctx.log)
+                src = research_mod.resolve_title(ctx.row["title"], ctx.platform, ctx.log, year=ctx.row.get("year"), category=ctx.row.get("category") or None)
             except Exception as e:
                 raise StageError(f"Research failed: {e}", recoverable=_is_network(e))
             if src.get("plot"):
