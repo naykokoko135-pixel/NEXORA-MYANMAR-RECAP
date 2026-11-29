@@ -950,16 +950,26 @@ async def tg_action(req):
     return jr({"ok": True})
 
 
+def _render_env_url():
+    """Build this deployment's Render Environment URL from Render's runtime service ID."""
+    service_id = os.getenv("RENDER_SERVICE_ID", "").strip()
+    if not re.fullmatch(r"srv-[A-Za-z0-9]+", service_id):
+        return None
+    return f"https://dashboard.render.com/web/{service_id}/env"
+
+
 @routes.get("/ai")
 async def ai_get(req):
-    return jr(await th(providers.overview))
+    data = await th(providers.overview)
+    return jr({**data, "render_env_url": _render_env_url()})
 
 
 @routes.put("/ai")
 async def ai_put(req):
     await th(settings.update_ai, await body(req))
     await th(db.audit, "admin", "ai_settings")
-    return jr(await th(providers.overview))
+    data = await th(providers.overview)
+    return jr({**data, "render_env_url": _render_env_url()})
 
 
 @routes.post("/ai/test")
@@ -977,7 +987,9 @@ async def ai_test(req):
 async def st_get(req):
     def work():
         return {"audit": db.query("SELECT ts,actor,action,detail FROM audit ORDER BY id DESC LIMIT 50"), "env": core.system_info()["env"], "limits": {"max_upload_mb": security.MAX_UPLOAD_BYTES // 1024 // 1024}, "version": core.VERSION}
-    return jr(await th(work))
+    data = await th(work)
+    data["render_env_url"] = _render_env_url()
+    return jr(data)
 
 
 @routes.get("/storage")
