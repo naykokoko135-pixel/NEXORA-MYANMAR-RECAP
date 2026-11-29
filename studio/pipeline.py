@@ -20,7 +20,8 @@ INDIA = {"hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "ur", "gu", "IN"}
 NEXT_STAGE = {s: core.STAGES[i + 1] for i, s in enumerate(core.STAGES[:-1])}
 # outputs produced by a stage (used to invalidate downstream work when an earlier stage is re-run)
 STAGE_OUTPUTS = {"research": ["source"], "script": ["script", "script_txt"], "voice": ["audio_mp3", "audio_wav", "cues"], "srt": ["srt_en", "srt_my"],
-                 "timeline": ["scenes"], "render": ["video"], "qc": ["qc"], "publish": ["metadata", "credits"]}
+                 "timeline": ["scenes", "edit_timeline"], "render": ["video", "ass_my", "edit_csv", "capcut_package", "video_youtube", "video_facebook", "video_tiktok",
+                                                         "package_youtube", "package_facebook", "package_tiktok"], "qc": ["qc"], "publish": ["metadata", "credits"]}
 
 
 class StageError(RuntimeError):
@@ -31,6 +32,14 @@ class StageError(RuntimeError):
 
 class Cancelled(Exception):
     pass
+
+
+class StagePause(Exception):
+    """Not a failure: the stage ran out of its time slice or daily render quota. The worker re-queues the job to resume later (no attempt is spent)."""
+
+    def __init__(self, reason, resume_after_s, kind="slice"):
+        super().__init__(reason)
+        self.reason, self.resume_after_s, self.kind = reason, float(resume_after_s), kind
 
 
 class Ctx:
@@ -328,6 +337,9 @@ def stage_timeline(ctx: Ctx):
     store.write_json_file(ctx.pid, "scenes", "scenes.json", tl)
     ctx.log(f"Scene timeline: {len(tl['scenes'])} scenes over {tl['total'] / 60:.1f} min" +
             (f", {len({s['asset_id'] for s in tl['scenes'] if s['asset_id']})} authorised image(s)" if any(s["asset_id"] for s in tl["scenes"]) else ", self-generated graphics"))
+    if ctx.cfg.get("auto_edit", True):
+        from .autoedit import runner
+        runner.stage_timeline_edit(ctx)
     ctx.progress(1.0, "timeline ready")
 
 
@@ -341,6 +353,9 @@ def _asset_map(pid: int) -> dict:
 
 
 def stage_render(ctx: Ctx):
+    if ctx.cfg.get("auto_edit", True):  # NEXORA's own full editor: transitions, motion, animated text, Burmese captions, mixed audio, assets
+        from .autoedit import runner
+        return runner.stage_render_edit(ctx)
     existing = store.file_path(ctx.pid, "video")
     if existing:
         ctx.log("Video already rendered; keeping it")
@@ -386,6 +401,17 @@ def stage_qc(ctx: Ctx):
     q = qcx.check_video(v, ctx.platform, W, H, expect_duration=cd["duration"] if cd else None)
     sc = qcx.check_script((script_doc(ctx.pid) or {}).get("sections", []), ctx.platform)
     report = {"video": q, "script": sc, "checked": time.time()}
+    etl = store.read_json_file(ctx.pid, "edit_timeline") if ctx.cfg.get("auto_edit", True) else None
+    if etl and q["ok"]:  # inspect the real output: captions burned in, picture/sound lengths locked to the timeline
+        from .autoedit import verify
+        subs_chk, len_chk = verify.check_burned_subtitles(v, etl), verify.check_lengths(v, etl)
+        report["edit"] = {"burned_captions": subs_chk, "lengths": len_chk, "counts": etl.get("counts")}
+        if not subs_chk["ok"]:
+            q["ok"] = False
+            q["issues"].append(f"yellow Burmese captions not found in {subs_chk['checked'] - subs_chk['hits']} of {subs_chk['checked']} sampled frames")
+        if not len_chk["ok"]:
+            q["ok"] = False
+            q["issues"] += len_chk["issues"]
     store.write_json_file(ctx.pid, "qc", "qc.json", report)
     if not q["ok"]:
         store.invalidate_kinds(ctx.pid, ["video"])  # a failed video must not be left looking finished

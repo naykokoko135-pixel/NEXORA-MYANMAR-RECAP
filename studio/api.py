@@ -406,6 +406,46 @@ async def p_cancel(req):
     return jr({"ok": True, "cancelled_jobs": n})
 
 
+# ---- automatic editor: timeline summary, CapCut status, per-platform variants
+@routes.get("/projects/{id}/edit")
+async def p_edit(req):
+    from .autoedit import packaging
+    pid = pid_of(req)
+    tl = await th(store.read_json_file, pid, "edit_timeline")
+    summary = None
+    if tl:
+        summary = {k: tl[k] for k in ("title", "platform", "width", "height", "fps", "duration", "counts", "subtitles", "fingerprint")}
+        summary["profile"] = tl["profile"]["category"]
+    return jr({"timeline": summary, "capcut": packaging.capcut_status(), "variants": runner_status(pid)})
+
+
+def runner_status(pid):
+    from .autoedit import runner
+    return runner.variant_status(pid)
+
+
+@routes.get("/projects/{id}/variants")
+async def p_variants_get(req):
+    return jr(runner_status(pid_of(req)))
+
+
+@routes.post("/projects/{id}/variants")
+async def p_variants_post(req):
+    from .autoedit import runner
+    pid = pid_of(req)
+    d = await body(req) if req.can_read_body else {}
+    plats = d.get("platforms") or []
+    if not isinstance(plats, list) or not plats or any(x not in core.PLATFORMS for x in plats):
+        raise ApiError(400, "platforms must be a non-empty list of youtube/facebook/tiktok", "invalid")
+    if not await th(store.file_path, pid, "audio_mp3"):
+        raise ApiError(409, "Narration is not ready yet; run the project to the voice stage first", "not_ready")
+    try:
+        st = await th(runner.start_variants, pid, plats)
+    except ValueError as e:
+        raise ApiError(409, str(e), "busy")
+    return jr({"ok": True, "status": st}, 202)
+
+
 # ---- script
 def script_view(pid: int) -> dict:
     doc = pipeline.script_doc(pid)

@@ -161,6 +161,15 @@ class Engine:
                 store.update_project(pid, status="cancelled", error="")
             _clear_cancel(jid)
             return
+        except pipeline.StagePause as p:  # out of time slice / daily render quota: wait, then resume at the first unfinished segment
+            store.requeue_job(jid, p.reason, time.time() + p.resume_after_s)
+            with db.tx() as c:
+                c.execute("UPDATE jobs SET attempts=MAX(attempts-1,0) WHERE id=?", (jid,))
+            store.joblog(jid, "warn", f"Paused ({p.kind}): {p.reason} — resuming in {int(p.resume_after_s)}s")
+            if pid:
+                store.update_project(pid, status="paused", error=p.reason[:300], stage=stage)
+            _clear_cancel(jid)
+            return
         except Exception as e:
             self._on_failure(job, e)
             return

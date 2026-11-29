@@ -53,6 +53,8 @@ def platform_defaults(platform: str) -> dict:
         "format": "vertical_9_16" if tk else "landscape_16_9", "resolution": "720p",
         "voice": "story_female", "voice_profile": "", "srt_langs": ["en", "my"], "burn_subs": "en",
         "cta": default_cta(platform), "publish_mode": "draft", "export_wav": False, "use_assets": True,
+        # NEXORA automatic editor (studio/autoedit): own renderer; set auto_edit false for the legacy simple renderer
+        "auto_edit": True, "edit_subtitles": "my", "edit_style": "auto", "export_platforms": [],
     }
 
 
@@ -90,8 +92,24 @@ def validate_platform_config(platform: str, cfg: dict) -> dict:
     if platform == "tiktok":
         if "youtube.com/@ze.recab.channel" not in c["cta"] or "facebook.com/share/1CSZfXHwPd" not in c["cta"]:
             raise ValueError("TikTok CTA must contain both the YouTube and the Facebook channel links")
-    for k in ("enabled", "export_wav", "use_assets"):
+    for k in ("enabled", "export_wav", "use_assets", "auto_edit"):
         c[k] = bool(c[k])
+    if c["edit_subtitles"] not in ("my", "en", "both", "none"):
+        raise ValueError("edit_subtitles must be 'my', 'en', 'both' or 'none'")
+    if c["edit_subtitles"] in ("en", "both") and "en" not in c["srt_langs"]:
+        raise ValueError("English subtitles must be generated to burn them in")
+    if c["edit_subtitles"] in ("my", "both") and "my" not in c["srt_langs"]:
+        raise ValueError("Burmese subtitles must be generated to burn them in")
+    from .autoedit.timeline import ZOOM_BY_PROFILE  # noqa: F401  (import check only)
+    from auto_edit_profile import CATEGORY_PROFILES, ALIASES
+    st = str(c["edit_style"] or "auto").strip().casefold()
+    if st != "auto" and ALIASES.get(st, st) not in CATEGORY_PROFILES:
+        raise ValueError("edit_style must be 'auto' or one of: " + ", ".join(sorted(k for k in CATEGORY_PROFILES if k != "default")))
+    c["edit_style"] = st
+    ex = c["export_platforms"]
+    if not isinstance(ex, list) or any(x not in core.PLATFORMS for x in ex):
+        raise ValueError("export_platforms must be a list of youtube/facebook/tiktok")
+    c["export_platforms"] = [p for p in core.PLATFORMS if p in ex and p != platform]
     return c
 
 

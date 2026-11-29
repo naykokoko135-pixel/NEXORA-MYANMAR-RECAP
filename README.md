@@ -25,10 +25,20 @@ Indian titles excluded, idempotent jobs, state persisted in SQLite under `DATA_D
 - **Visuals:** only authorised sources (Wikimedia Commons, Internet Archive, Europeana public domain, user uploads) with license checks. No DRM bypass, no streaming-service footage.
 - **Publishing:** YouTube/Facebook only through official APIs (`AUTO_UPLOAD=1` + credentials), and "published" is reported only after the platform confirms; TikTok is always a draft.
 
+## Automatic video editing (`studio/autoedit`)
+Every studio project is now edited and exported by NEXORA's own ffmpeg engine, with no manual editing:
+- **Timeline** (`timeline_edit.json`, `timeline_cuesheet.csv`): scenes, transitions (fade/dissolve/slide/dip-to-black at chapters), zoom/pan motion, animated title, chapter and outro cards, sound cues. Style follows the project category.
+- **Text**: yellow Burmese captions split into readable chunks, plus animated cards, all drawn with libass using bundled OFL fonts (`studio/fonts`: Noto Sans Myanmar + Noto Sans).
+- **Audio**: narration + generated ambient music (or your own in `NEXORA_BGM_DIR`) ducked under the voice + generated whoosh/impact/chime, normalised to -16 LUFS.
+- **Files per project**: MP4, MP3, Burmese SRT, English SRT, `burmese_captions.ass`, edit timeline JSON/CSV, and `capcut_asset_package_<platform>.zip`.
+- **Other platforms**: set `export_platforms` in the project config or `POST /api/projects/{id}/variants {"platforms":["youtube","facebook","tiktok"]}`. 16:9 for YouTube/Facebook, 9:16 for TikTok. A source longer than the platform maximum becomes a highlight cut; one shorter than the minimum is skipped (never padded).
+- **Free-tier friendly**: scenes render one at a time into ~90 s segments (largest ffmpeg process measured about 220 MB). Finished segments are hashed and kept on disk; a restart, crash or pause resumes at the first unfinished segment. Optional env: `NEXORA_RENDER_RUN_BUDGET_S` (pause after N seconds per wake-up, resumes 60 s later), `NEXORA_RENDER_DAILY_BUDGET_MIN` (pause until the next Asia/Bangkok day when used up), `NEXORA_RENDER_WORKERS` (default 1). Set `auto_edit: false` in a project config to use the legacy simple renderer.
+- **CapCut**: **not integrated.** No official CapCut editing/export API was found; unofficial "CapCut API" tools reverse engineer an undocumented draft format and were deliberately not used. The package is ordinary MP4/MP3/SRT/WAV/image files plus a cue sheet for manual import (see `README_IMPORT.txt` inside it and `capcut_status.json`). It has **not** been verified in an authorised CapCut workflow, so no integration is claimed.
+
 ## Tests
 ```bash
 python -m unittest discover          # production suite (520 tests)
-python -m pytest studio_tests -q     # studio suite (34 tests)
+python -m pytest studio_tests -q     # studio suite (62 tests; autoedit tests render and inspect real MP4s)
 python serve_acceptance.py --platform tiktok            # live end-to-end run (needs internet + AI key)
 python serve_acceptance.py --offline-fixture            # sandbox run: research/script text come from a labelled fixture; the rest is real
 ```

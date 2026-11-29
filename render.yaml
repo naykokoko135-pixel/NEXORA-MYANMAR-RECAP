@@ -31,6 +31,10 @@ services:
       - key: OPENAI_MODEL
         value: gpt-4.1-mini
       # --- NEXORA Studio (website at /studio/ + automation engine)
+      - key: NEXORA_RENDER_RUN_BUDGET_S
+        value: "600"
+      - key: NEXORA_RENDER_WORKERS
+        value: "1"
       - key: NEXORA_ADMIN_PASSWORD
         sync: false
       - key: NEXORA_CRON_TOKEN
