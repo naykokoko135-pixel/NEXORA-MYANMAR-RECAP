@@ -240,7 +240,7 @@ def _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose):
                 time.sleep(2 * (attempt + 1))
     paused = [quota.get_pause(p) for p in usable if quota.get_pause(p)]
     if paused and len(paused) == len(usable):
-        until = min(p["until"] for p in paused)
+        until = max(p["until"] for p in paused)
         store.raise_alert("ai_quota", "warn", f"AI quota reached on every provider; jobs are paused until {core.fmt_bkk(until)} and keep their saved progress.")
         raise QuotaPause(until, " | ".join(errors)[:160])
     raise ProviderError("all", "server", "All providers failed: " + " | ".join(errors)[:500])
