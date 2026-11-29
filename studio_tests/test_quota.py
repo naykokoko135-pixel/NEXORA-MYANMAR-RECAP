@@ -113,6 +113,28 @@ class RouterTests(unittest.TestCase):
         self.assertIn("paused", r["error"])
 
 
+class SectionProviderOriginTests(unittest.TestCase):
+    def setUp(self):
+        clean_db()
+        self.p = store.create_project("youtube", "Provider provenance fixture", research=fx.SRC)
+
+    def test_saved_section_roundtrips_provider_origin(self):
+        store.put_script_section(self.p["id"], 0, "origin-key", {"title": "Part 1", "kind": "story", "items": [{"my": "စာ", "en": "Text"}]}, provider="mock")
+        saved = store.get_script_section(self.p["id"], 0, "origin-key")
+        self.assertEqual(saved["provider"], "mock")
+
+    def test_mixed_provider_script_is_not_publishable(self):
+        doc = pipeline.save_script(self.p["id"], [
+            {"title": "Part 1", "kind": "story", "items": [{"my": "စာ", "en": "Text"}], "_provider": "gemini"},
+            {"title": "Part 2", "kind": "story", "items": [{"my": "စာ", "en": "Text"}], "_provider": "mock"},
+        ], provider="gemini")
+        self.assertTrue(doc["mock_origin"])
+        self.assertFalse(doc["publishable"])
+        self.assertEqual(doc["provider"], "mock")
+        self.assertEqual(doc["section_providers"], ["gemini", "mock"])
+        self.assertNotIn("_provider", doc["sections"][0])
+
+
 class SectionCacheTests(unittest.TestCase):
     def setUp(self):
         clean_db()
