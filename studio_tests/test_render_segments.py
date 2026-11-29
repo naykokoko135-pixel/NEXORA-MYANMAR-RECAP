@@ -159,3 +159,33 @@ class DuplicateVideoGuardTests(unittest.TestCase):
             pipeline._no_duplicate_upload(ctx(a), f)  # same project again (a retry) is fine
             with self.assertRaises(pipeline.StageError):
                 pipeline._no_duplicate_upload(ctx(b), f)
+
+
+class EditingPlanTests(unittest.TestCase):
+    def test_annotate_is_deterministic_varied_and_respects_existing_choices(self):
+        from studio import editing
+        sc = [{"start": i * 4.0, "end": (i + 1) * 4.0, "section": i // 3} for i in range(9)]
+        sc[1]["motion"] = "pan_up"  # an edited value must survive
+        editing.annotate(sc, vertical=True)
+        again = [dict(s) for s in sc]
+        editing.annotate(again, vertical=True)
+        self.assertEqual(sc, again)
+        self.assertEqual(sc[1]["motion"], "pan_up")
+        self.assertGreaterEqual(len({s["motion"] for s in sc}), 4)
+        self.assertEqual([s["transition_in"] for s in sc[:4]], ["dip_black", "fade", "fade", "flash"])
+        self.assertTrue(all(s["fade"] == 0.25 for s in sc))
+        self.assertEqual(editing.sfx_events(sc), [0.0, 11.88, 23.88])
+
+    def test_whoosh_is_mixed_into_the_final_audio(self):
+        from studio import editing
+        with tempfile.TemporaryDirectory() as d:
+            w = editing.ensure_whoosh(Path(d) / "w.wav")
+            self.assertGreater(w.stat().st_size, 1000)
+            out = Path(d) / "o.mp4"
+            a = Path(d) / "a.mp3"
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "12", "-c:a", "libmp3lame", str(a)], check=True)  # silent narration
+            renderer.render(scenes(), a, None, out, title="t", channel="c", W=360, H=640, workdir=Path(d) / "r", cues=CUES, bgm=False, segment_s=4.0, log=lambda *_: None)
+            r = subprocess.run(["ffmpeg", "-i", str(out), "-af", "volumedetect", "-vn", "-f", "null", "-"], capture_output=True, text=True)
+            import re as _re
+            peak = float(_re.search(r"max_volume: (-?[\d.]+) dB", r.stderr).group(1))
+            self.assertGreater(peak, -50)  # silent narration + SFX => audible whoosh present

@@ -130,7 +130,7 @@ class ProjectFlowTests(ApiBase):
         for k in ("backend", "telegram", "providers", "automation", "jobs", "recent_projects", "recent_videos", "recent_errors", "running_jobs", "alerts", "resources"):
             self.assertIn(k, d)
         self.assertFalse(d["telegram"]["configured"])
-        self.assertEqual({p["id"] for p in d["providers"]}, {"openai", "gemini"})
+        self.assertEqual({p["id"] for p in d["providers"]}, {"gemini", "groq", "cloudflare", "openrouter", "deepseek", "cohere", "openai"})
         self.assertNotIn("test-admin-password", json.dumps(d))
 
     async def test_create_validate_delete(self):
@@ -151,9 +151,9 @@ class ProjectFlowTests(ApiBase):
         self.assertEqual(r.status, 400)
         r = await self.client.put("/api/platforms/tiktok", json={"cta": "no links here"}, headers=self.h)
         self.assertEqual(r.status, 400)
-        r = await self.client.put("/api/platforms/youtube", json={"target_min": 50, "resolution": "1080p"}, headers=self.h)
+        r = await self.client.put("/api/platforms/youtube", json={"target_min": 27, "resolution": "1080p"}, headers=self.h)
         self.assertEqual(r.status, 200)
-        self.assertEqual((await r.json())["target_min"], 50)
+        self.assertEqual((await r.json())["target_min"], 27)
 
     async def test_script_edit_invalidates_downstream_and_subtitle_validation(self):
         p = await self.new_project()

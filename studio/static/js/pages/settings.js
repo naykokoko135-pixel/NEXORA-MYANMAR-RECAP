@@ -54,7 +54,7 @@ export default async function page(ctx) {
   /* ---------- AI providers ---------- */
   function loadAi() {
     return loadView(aiBox, () => api.get('/api/ai'), (d) => {
-      const primary = h('select', { id: 'aip', write: true }, (d.providers || []).map((p) => h('option', { value: p.id }, p.id === 'openai' ? 'OpenAI' : p.id === 'gemini' ? 'Gemini' : p.id))); primary.value = d.primary;
+      const primary = h('select', { id: 'aip', write: true }, (d.providers || []).map((p) => h('option', { value: p.id }, (p.label || p.id)))); primary.value = d.primary;
       let fb = !!d.fallback;
       const models = {}; const rows = (d.providers || []).map((p) => {
         const dl = h('datalist', { id: `dl-${p.id}` }, (p.models_suggested || []).map((m) => h('option', { value: m })));
@@ -66,7 +66,7 @@ export default async function page(ctx) {
           if (!r) { res.textContent = 'Test could not run.'; res.className = 'sm txt-err'; return; }
           res.textContent = r.ok ? `OK · ${r.latency_ms} ms` : `Failed: ${r.error || 'unknown error'}`; res.className = `sm ${r.ok ? 'txt-ok' : 'txt-err'}`;
         } }, icon('zap', 14), 'Test');
-        return h('div', { class: 'prov' }, h('div', { class: 'row between' }, h('b', {}, p.id === 'openai' ? 'OpenAI' : p.id === 'gemini' ? 'Gemini' : p.id), badge(p.configured ? 'Configured' : 'Not configured', p.configured ? 'ok' : 'err')),
+        return h('div', { class: 'prov' }, h('div', { class: 'row between' }, h('b', {}, (p.label || p.id)), badge(p.configured ? 'Configured' : 'Not configured', p.configured ? 'ok' : 'err')),
           field('Model', inp), dl, h('p', { class: 'muted sm' }, `${p.calls ?? 0} calls · ${p.failures ?? 0} failures${p.last_ok ? ' · last OK ' + fmtRel(p.last_ok) : ''}`),
           p.last_error ? h('p', { class: 'txt-err sm' }, `Last error: ${p.last_error}`) : null, h('div', { class: 'row' }, test, res));
       });

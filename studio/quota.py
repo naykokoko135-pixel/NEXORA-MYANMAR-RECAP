@@ -19,7 +19,7 @@ from . import db
 PT = ZoneInfo("America/Los_Angeles")  # Google's free-tier daily quotas reset at midnight Pacific time
 CREDITS_COOLDOWN_S = 6 * 3600          # an OpenAI key without credits: re-test a few times a day, not on every call
 RATE_COOLDOWN_S = 90                   # per-minute limit without a Retry-After hint
-PROVIDERS = ("openai", "gemini")
+PROVIDERS = ("gemini", "groq", "cloudflare", "openrouter", "deepseek", "cohere", "openai")  # priority order; providers.CATALOG must match
 
 
 def _env_int(name: str, default: int) -> int:
@@ -31,7 +31,7 @@ def _env_int(name: str, default: int) -> int:
 
 def default_limit(provider: str) -> int:
     """Daily request budget. 0 = unknown (paid/unmetered keys): no estimate is shown."""
-    return _env_int("GEMINI_DAILY_LIMIT", 20) if provider == "gemini" else _env_int("OPENAI_DAILY_LIMIT", 0)
+    return _env_int(f"{provider.upper()}_DAILY_LIMIT", 20 if provider == "gemini" else 0)
 
 
 # ------------------------------------------------------------------------------------------------ time
@@ -121,8 +121,9 @@ def on_http_429(provider: str, text: str, retry_after_header: float | None = Non
         lim[provider] = int(m.group(1))
         db.kv_set("ai_limits", lim)
     ra = retry_after_header or parse_retry_after(text)
-    if provider == "openai" and any(k in t for k in ("insufficient_quota", "no credits", "billing", "exceeded your current quota")):
-        kind, until = "credits", now + CREDITS_COOLDOWN_S
+    strong = ("insufficient_quota", "no credits", "insufficient balance", "payment required", "trial key", "per month", "monthly", "billing")
+    if any(k in t for k in strong) or (provider == "openai" and "exceeded your current quota" in t and "per day" not in t):
+        kind, until = "credits", now + CREDITS_COOLDOWN_S  # balance/monthly caps do not reset soon: re-test a few times a day
     elif "per day" in t or "daily" in t or "requests per day" in t or (ra and ra >= 3600):
         kind, until = "daily", (now + ra + 30) if ra else next_reset(now) + 60
     elif ra:
@@ -176,7 +177,7 @@ def overview() -> dict:
                     "reset_at": next_reset(now), "reset_in_s": round(next_reset(now) - now),
                     "paused": bool(p), "paused_until": p["until"] if p else None, "pause_kind": p["kind"] if p else None, "pause_reason": p["reason"] if p else None,
                     "last_429_at": last429["ts"] if last429 else None,
-                    "window": "per day, resets 00:00 Pacific time" if pid == "gemini" else "billing credits (no daily window)"})
+                    "window": "per day, resets 00:00 Pacific time" if pid == "gemini" else "provider-specific limits (see provider console)"})
     usable = [p for p in out if p["configured"] and not p["paused"]]
     cfg = [p for p in out if p["configured"]]
     if not cfg:

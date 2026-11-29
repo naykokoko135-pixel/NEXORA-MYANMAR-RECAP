@@ -41,6 +41,7 @@ def default_run(cmd, cwd=None, line_cb=None):
 
 SEGMENT_S = float(os.getenv("NEXORA_SEGMENT_S", "300"))  # each segment is rendered, verified and kept on its own (low memory, resumable)
 THREADS = os.getenv("NEXORA_FFMPEG_THREADS", "2")
+FPS = int(os.getenv("NEXORA_FPS", "30"))  # 30 fps at 720p (1280x720 / 720x1280)
 
 
 def band_height(W: int, H: int) -> int:
@@ -146,18 +147,25 @@ def _duration(path) -> float:
         return 0.0
 
 
+def signature_of(scenes, W, H, fps, crf, cues, end_card, burn_subs=True):
+    """Public: what a remote worker must echo so the control plane can tell its segments belong to the current inputs."""
+    editing.annotate(scenes, vertical=H > W)
+    return _signature(scenes, W, H, fps or FPS, crf, cues if burn_subs else None, end_card, extra="my" if cues else "en")
+
+
 def _segment_ok(path, expect_s) -> bool:
     p = Path(path)
     return p.exists() and p.stat().st_size > 2000 and abs(_duration(p) - expect_s) < 0.25
 
 
-def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, burn_subs=True, assets=None, fps=24, bgm=True, crf=24,
-           progress=lambda f, s="": None, run=default_run, cancel=lambda: None, workers=1, log=print, cues=None, end_card=None, segment_s=None, sfx=True):
+def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, burn_subs=True, assets=None, fps=None, bgm=True, crf=24,
+           progress=lambda f, s="": None, run=default_run, cancel=lambda: None, workers=1, log=print, cues=None, end_card=None, segment_s=None, sfx=True, only=None, segments_only=False):
     """Segmented, low-memory render: scenes -> ~5 min verified video-only segments (resumable) -> one audio mix -> stream-copy mux.
 
     Subtitles: with ``cues`` (Burmese) a yellow time-synced ASS track is burned per segment; otherwise the English SRT is used.
     A segment that already exists in ``workdir`` and passes an ffprobe length check is reused, so a restart continues where it stopped.
     """
+    fps = fps or FPS
     wd = Path(workdir)
     wd.mkdir(parents=True, exist_ok=True)
     assets = assets or {}
@@ -187,6 +195,8 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
         f0, f1 = round(s_start * fps), round(s_end * fps)
         expect = (f1 - f0) / fps
         seg_paths.append(seg)
+        if only is not None and k not in only:
+            continue
         if done.get(str(k)) and _segment_ok(seg, expect):
             log(f"[render] segment {k + 1}/{len(segs)} already verified; reusing")
             progress(0.85 * (k + 1) / len(segs), f"segment {k + 1}/{len(segs)} (reused)")
@@ -232,6 +242,9 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
         mf.write_text(json.dumps({"sig": sig, "done": done}))
         progress(0.85 * (k + 1) / len(segs), f"segment {k + 1}/{len(segs)}")
     cancel()
+    if segments_only:  # remote worker: video-only segments + manifest; the control plane mixes audio and muxes
+        return {"sig": sig, "segments": [{"i": k, "name": p.name, "ok": _segment_ok(p, (round(sg[3] * fps) - round(sg[2] * fps)) / fps), "expect_s": (round(sg[3] * fps) - round(sg[2] * fps)) / fps}
+                                         for k, (p, sg) in enumerate(zip(seg_paths, segs)) if only is None or k in only], "total_segments": len(segs), "fps": fps}
     # audio is mixed once (audio-only: tiny memory), then everything is stream-copied together
     mix = wd / "mix.m4a"
     if not (done.get("audio") and mix.exists() and mix.stat().st_size > 1000):

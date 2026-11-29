@@ -40,6 +40,30 @@ function quotaCard(q) {
     h('p', { class: 'faint sm' }, 'Remaining requests are an estimate from this server’s own request counter; Google’s limits can differ by model.')));
 }
 
+function aiProvidersCard(d) {
+  const provs = d.providers || [];
+  if (!provs.length) return null;
+  const status = (p) => (!p.configured ? badge('No key', 'muted') : p.paused_until ? badge(`Paused · ${p.pause_kind || 'limit'}`, 'warn') : p.last_error_at && (!p.last_ok || p.last_error_at > p.last_ok) ? badge('Erroring', 'err') : badge('Ready', 'ok'));
+  const rows = provs.map((p) => h('tr', {},
+    h('td', {}, `${p.priority}`), h('td', {}, h('b', {}, p.label || p.id), p.primary ? h('span', { class: 'faint sm' }, ' · primary') : null),
+    h('td', {}, status(p)), h('td', {}, `${p.used_today}`), h('td', {}, p.remaining_est == null ? '—' : `~${p.remaining_est}`), h('td', {}, `${p.errors_24h}`),
+    h('td', { class: 'faint sm' }, p.paused_until ? `back ${fmtRel(p.paused_until)}` : (p.last_error || '').slice(0, 70))));
+  const hist = (d.ai_history || []).slice(0, 8).map((e) => h('li', { class: 'sm' }, `${fmtRel(e.ts)} · `, h('b', {}, e.provider), e.event === 'fallback' ? ` → ${e.to_provider} (fallback)` : ` ${e.event}${e.status ? ' ' + e.status : ''}`, e.detail ? h('span', { class: 'faint' }, ` — ${e.detail.slice(0, 80)}`) : null));
+  return card('AI providers & fallback', h('div', { class: 'stack' },
+    h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, h('thead', {}, h('tr', {}, ['#', 'Provider', 'Status', 'Used today', 'Left (est.)', 'Errors 24h', 'Note'].map((x) => h('th', {}, x)))), h('tbody', {}, rows))),
+    h('p', { class: 'faint sm' }, 'Requests go to the first ready provider in this order and fall back automatically on quota, HTTP errors or a missing key. Keys are set as server environment variables and are never shown.'),
+    hist.length ? h('div', {}, h('b', { class: 'sm' }, 'Recent fallback / error history'), h('ul', { class: 'stack sm' }, hist)) : h('p', { class: 'muted sm' }, 'No provider errors recorded yet.')));
+}
+
+function renderBackendCard(rb) {
+  if (!rb) return null;
+  const cls = rb.configured ? badge(rb.backend === 'kaggle' ? 'Kaggle selected' : 'Kaggle available (not selected)', rb.backend === 'kaggle' ? 'ok' : 'muted') : badge('Kaggle not configured', 'muted');
+  const jobs = (rb.jobs || []).map((j) => h('li', { class: 'sm' }, `${j.job_id.slice(0, 8)} · project ${j.project_id} · `, h('b', {}, j.status), ` · attempt ${j.attempt}`, j.error ? h('span', { class: 'faint' }, ` — ${j.error.slice(0, 80)}`) : null));
+  return card('Render backend', h('div', { class: 'stack' }, h('div', { class: 'row' }, badge('Render Free: control plane + local fallback', 'ok'), cls),
+    h('p', { class: 'faint sm' }, 'Kaggle is optional batch rendering through the official Kaggle API (private dataset + notebook, polled by Studio). It is not a server and gives no guaranteed execution; Studio falls back to local segmented rendering.'),
+    jobs.length ? h('ul', { class: 'stack' }, jobs) : null));
+}
+
 function render(d, ctx, reload) {
   const r = d.resources || {}, a = d.automation || {}, t = d.telegram || {};
   const diskUsed = r.disk_total_gb ? ((r.disk_total_gb - r.disk_free_gb) / r.disk_total_gb) * 100 : null;
@@ -62,6 +86,10 @@ function render(d, ctx, reload) {
 
   const qc = quotaCard(d.quota);
   if (qc) out.append(qc);
+  const apc = aiProvidersCard(d);
+  if (apc) out.append(apc);
+  const rbc = renderBackendCard(d.render_backend);
+  if (rbc) out.append(rbc);
   const pickList = a.today?.picks?.length ? h('div', { class: 'stack sm' }, a.today.picks.map((p) => h('div', { class: 'pick' }, h('div', { class: 'row between' }, platformBadge(p.platform), badge(p.category, 'muted')),
     h('b', {}, p.title), p.project_id ? h('a', { class: 'sm', href: `#/renderer?project=${p.project_id}` }, `Project #${p.project_id} →`) : h('span', { class: 'muted sm' }, 'Project not created yet'))))
     : emptyState({ icon: 'star', title: 'No picks for today', text: 'Picks appear once automation selects three titles.' });

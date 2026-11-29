@@ -193,6 +193,12 @@ class Engine:
         """AI quota: keep progress, do not burn a retry attempt, wake up when the quota resets."""
         jid, pid = job["id"], job["project_id"]
         msg = str(e)[:400]
+        if getattr(e, "kind", "quota") == "wait":  # polling a remote render job: re-queue quietly, no alert, no notification
+            store.requeue_job(jid, msg, e.until)
+            with db.tx() as c:
+                c.execute("UPDATE jobs SET attempts=MAX(attempts-1,0) WHERE id=?", (jid,))
+            store.joblog(jid, "info", f"⏳ {msg}")
+            return
         store.requeue_job(jid, msg, e.until + 5)
         with db.tx() as c:
             c.execute("UPDATE jobs SET attempts=MAX(attempts-1,0) WHERE id=?", (jid,))

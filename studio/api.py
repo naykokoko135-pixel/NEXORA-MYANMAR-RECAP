@@ -16,7 +16,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .base import research as research_mod, state as legacy_state
-from . import assets as assets_mod, core, db, notifier, pipeline, providers, publisher, quota, security, settings, store, voice, worker
+from . import assets as assets_mod, core, db, kaggle_render, notifier, pipeline, providers, publisher, quota, security, settings, store, voice, worker
 
 STATIC = Path(__file__).parent / "static"
 PUBLIC = {"/auth/login", "/auth/session", "/health"}
@@ -205,7 +205,7 @@ async def dashboard(req):
         return {"now": time.time(), "tz": core.TZ_NAME,
                 "backend": {"ok": True, "version": core.VERSION, "uptime_s": round(time.time() - core.STARTED, 1), "studio_workers": worker.engine.status()["running"], "db_schema": db.schema_version()},
                 "telegram": {k: tg[k] for k in ("configured", "connected", "bot_username", "webhook_url", "pending_updates", "error", "chat_configured")},
-                "providers": providers.overview()["providers"], "quota": quota.overview(),
+                "providers": providers.overview()["providers"], "quota": quota.overview(), "ai_history": providers.history(15), "render_backend": kaggle_render.status(),
                 "automation": {"state": a["state"], "schedule": a["schedule"], "next_run": a["next_run"], "last_run_date": a["last_run_date"], "today": {"date": a["today"]["date"], "picks": a["today"]["picks"]}},
                 "jobs": store.job_counts(), "recent_projects": projects, "recent_videos": _recent_videos(), "recent_errors": store.recent_errors(8), "running_jobs": running,
                 "alerts": store.alerts(), "resources": core.resources_brief()}

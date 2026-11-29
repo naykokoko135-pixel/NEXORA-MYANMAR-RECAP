@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from .base import config, render as base, research as research_mod, script as script_mod, subs
-from . import db, assets as assets_mod, core, notifier, publisher, qcx, renderer, settings, store, voice
+from . import db, kaggle_render, assets as assets_mod, core, notifier, publisher, qcx, renderer, settings, store, voice
 from . import providers
 
 INDIA = {"hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "ur", "gu", "IN"}
@@ -32,9 +32,9 @@ class StageError(RuntimeError):
 class StagePause(Exception):
     """The stage cannot continue until ``until`` (AI quota). Progress is saved; the worker re-queues without using a retry attempt."""
 
-    def __init__(self, until: float, msg: str):
+    def __init__(self, until: float, msg: str, kind: str = "quota"):
         super().__init__(msg)
-        self.until = until
+        self.until, self.kind = until, kind  # kind: 'quota' (AI limit, notifies once) | 'wait' (polling a remote job, silent)
 
 
 class _SectionStore:
@@ -404,6 +404,16 @@ def stage_render(ctx: Ctx):
     wd.mkdir(parents=True, exist_ok=True)
     if mode == "en" and srt:
         shutil.copy(srt, wd / "subs.srt")
+    if kaggle_render.enabled():
+        spec = dict(scenes=tl["scenes"], cues=cues, title=ctx.row["title"], channel=config.CHANNEL_NAME, W=W, H=H, fps=renderer.FPS, crf=24, burn=burn, end_card=end_card,
+                    segment_s=renderer.SEGMENT_S, assets=_asset_map(ctx.pid), wd=str(wd))
+        try:
+            res = kaggle_render.advance(spec, ctx.pid, ctx.log)
+        except kaggle_render.Wait as w:
+            raise StagePause(w.until, w.msg, kind="wait")
+        ctx.log("Kaggle segments verified; assembling audio + final MP4 on the control plane" if res == "done" else "Kaggle unavailable: rendering locally")
+    elif kaggle_render.backend() == "kaggle":
+        ctx.log(f"Kaggle render requested but not usable ({kaggle_render.why_disabled()}); rendering locally")
     ctx.log(f"Rendering {W}x{H} H.264/AAC MP4 ({len(tl['scenes'])} scenes, low-memory segments); waiting for render slot")
     from . import worker
     with worker.render_slot:
