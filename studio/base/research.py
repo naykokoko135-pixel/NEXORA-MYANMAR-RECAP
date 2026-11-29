@@ -250,7 +250,7 @@ def _tvmaze_resolve(title, year=None):
     """Exactly one exact-name/year match, or an error. /search/shows avoids arbitrary collision selection."""
     hits = [r["show"] for r in get("https://api.tvmaze.com/search/shows", params={"q": title})
             if norm(r["show"].get("name")) == norm(title)
-            and (year is None or not _tvmaze_item(r["show"]).get("year") or int(_tvmaze_item(r["show"])["year"]) == int(year))]
+            and (year is None or _tvmaze_item(r["show"]).get("year") is not None and int(_tvmaze_item(r["show"])["year"]) == int(year))]
     if not hits:
         return None
     if len(hits) > 1:
@@ -323,7 +323,7 @@ def resolve_title(title, platform, log=print, year=None, category=None):
         raise RuntimeError(f"'{title}' ကို catalog တွေမှာ တိတိကျကျ မတွေ့ပါ (ခန့်မှန်းမလုပ်ပါ)")
     if c["country"] in INDIA_LANGS or c["country"] == "IN":
         raise RuntimeError("India titles မလုပ်ရပါ")
-    if requested_year is not None and c.get("year") is not None and int(c["year"]) != requested_year:
+    if requested_year is not None and (c.get("year") is None or int(c["year"]) != requested_year):
         raise RuntimeError(f"Catalog year mismatch: requested {requested_year}, found {c.get('year')}")
     if category and c.get("category") != category:
         raise RuntimeError(f"Category mismatch: requested {category}, catalog identifies {c.get('category')}")
