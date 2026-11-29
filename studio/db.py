@@ -170,7 +170,21 @@ def migrate():
             if i > cur:
                 c.executescript(script)
                 c.execute("UPDATE schema_version SET v=?", (i,))
+        _ensure_section_origin(c)
     return len(MIGRATIONS)
+
+
+def _ensure_section_origin(c):
+    """script_sections.origin: which AI provider wrote each saved section ('mock', 'gemini', 'openai', comma-joined, or '' = unknown/legacy).
+
+    Added by an idempotent check rather than a numbered migration so it cannot collide with other branches that also add migration #6.
+    Rows saved before this column existed are backfilled: text carrying the mock placeholder marker is 'mock', everything else stays ''.
+    """
+    cols = {r["name"] for r in c.execute("PRAGMA table_info(script_sections)")}
+    if cols and "origin" not in cols:
+        c.execute("ALTER TABLE script_sections ADD COLUMN origin TEXT NOT NULL DEFAULT ''")
+        from .mock_ai import PLACEHOLDER_MARKER
+        c.execute("UPDATE script_sections SET origin='mock' WHERE items_json LIKE ?", (f"%{PLACEHOLDER_MARKER}%",))
 
 
 def schema_version():

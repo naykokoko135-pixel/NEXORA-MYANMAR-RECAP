@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 
+PLACEHOLDER_MARKER = "စမ်းသပ်ရန် ဇာတ်လမ်းအပိုင်း"  # every mock Burmese line starts with this; used to detect mock text independently of bookkeeping
 _DIG = str.maketrans("0123456789", "၀၁၂၃၄၅၆၇၈၉")
 
 
@@ -28,8 +29,17 @@ def respond(prompt: str, system: str = "", json_mode: bool = True) -> str:
     items, total, i = [], 0, 0
     while total < chars and i < 400:
         en = sents[i % len(sents)][:84].rstrip(" ,;:")
-        my = f"စမ်းသပ်ရန် ဇာတ်လမ်းအပိုင်း {str(seed + i).translate(_DIG)} ကို အနှစ်ချုပ်၍ ပြောပြပါမည်။"
+        my = f"{PLACEHOLDER_MARKER} {str(seed + i).translate(_DIG)} ကို အနှစ်ချုပ်၍ ပြောပြပါမည်။"
         items.append({"my": my, "en": en})
         total += len(my)
         i += 1
     return json.dumps(items, ensure_ascii=False)
+
+
+def is_mock_text(sections) -> bool:
+    """True if any section line carries the mock placeholder (defence in depth for documents saved before origins were tracked)."""
+    for sec in sections or []:
+        for it in (sec or {}).get("items", []):
+            if PLACEHOLDER_MARKER in str((it or {}).get("my", "")):
+                return True
+    return False

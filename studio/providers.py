@@ -131,6 +131,30 @@ def _call(provider, prompt, system, json_mode, model):
     return _call_gemini(prompt, system, model, json_mode)
 
 
+_tl = threading.local()
+
+
+class origin_scope:
+    """``with providers.origin_scope() as used:`` collects the provider(s) that answered AI calls made by this thread inside the block."""
+
+    def __enter__(self):
+        self._prev = getattr(_tl, "used", None)
+        self.used = _tl.used = set()
+        return self.used
+
+    def __exit__(self, *exc):
+        _tl.used = self._prev
+        if self._prev is not None:
+            self._prev |= self.used  # nested scopes roll up into the outer one
+
+
+def _note_origin(name: str):
+    _tl.notes = getattr(_tl, "notes", 0) + 1
+    used = getattr(_tl, "used", None)
+    if used is not None:
+        used.add(name)
+
+
 def stats() -> dict:
     return db.kv_get("ai_stats", {}) or {}
 
@@ -196,6 +220,7 @@ def complete(prompt: str, system: str = "", json_mode: bool = True, *, retries: 
     if mock_enabled():
         from . import mock_ai
         _record("mock", True)
+        _note_origin("mock")
         return mock_ai.respond(prompt, system, json_mode)
     cfg, usable = _live_order()
     if not usable:
@@ -205,7 +230,11 @@ def complete(prompt: str, system: str = "", json_mode: bool = True, *, retries: 
     if not live:
         raise QuotaPause(min(quota.get_pause(p)["until"] for p in usable), "No request was sent.")
     key = hashlib.sha256(f"{system}\x00{prompt}\x00{json_mode}".encode("utf-8")).hexdigest()
-    return _singleflight(key, lambda: _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose))
+    n0 = getattr(_tl, "notes", 0)
+    out = _singleflight(key, lambda: _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose))
+    if getattr(_tl, "notes", 0) == n0:  # this thread shared another lane's identical request: provider unknown, but it was certainly not the mock
+        _note_origin("live")
+    return out
 
 
 def _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose):
@@ -217,6 +246,7 @@ def _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose):
         for attempt in range(retries + 1):
             try:
                 out = _call(prov, prompt, system, json_mode, model)
+                _note_origin(prov)
                 _record(prov, True)
                 quota.record(prov, True, 200, purpose)
                 store.clear_alert("ai_not_configured")

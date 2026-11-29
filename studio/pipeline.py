@@ -42,12 +42,35 @@ class _SectionStore:
 
     def __init__(self, pid):
         self.pid = pid
+        self._scope = providers.origin_scope()
+        self._used = self._scope.__enter__()  # AI calls made while a section is written (sequential) belong to that section
 
     def get(self, idx, key):
         return store.get_script_section(self.pid, idx, key)
 
     def put(self, idx, key, section):
-        store.put_script_section(self.pid, idx, key, section)
+        store.put_script_section(self.pid, idx, key, section, origin=",".join(sorted(self._used)))
+        self._used.clear()  # the next section starts with a clean slate; this one's origin is now stored with it
+
+    def close(self):
+        self._scope.__exit__(None, None, None)
+
+
+def doc_origins(doc) -> set:
+    return {o for o in (doc or {}).get("origins", []) if o}
+
+
+def script_is_mock(doc) -> bool:
+    """Mock-written content must stay draft-only. Three independent signals: stored origins, the sticky label, and the placeholder text itself."""
+    from . import mock_ai
+    d = doc or {}
+    return bool(d.get("mock") or d.get("provider") == "mock" or "mock" in doc_origins(d) or mock_ai.is_mock_text(d.get("sections")))
+
+
+def provider_label(origins: set, fallback=None):
+    if "mock" in origins:
+        return "mock"
+    return "+".join(sorted(origins)) if origins else fallback
 
 
 class Cancelled(Exception):
@@ -159,9 +182,14 @@ def script_stats(sections) -> dict:
     return {"sentences": len(items), "my_chars": chars, "est_minutes": round(chars / config.CHARS_PER_SEC / 60, 1)}
 
 
-def save_script(pid: int, sections, provider=None, edited=False) -> dict:
+def save_script(pid: int, sections, provider=None, edited=False, origins=None) -> dict:
+    """``origins``: providers that wrote content in this save. They are merged with the previous document's origins, so mock taint is sticky
+    across edits, extensions and resumption; only regenerating the script from scratch (which removes the old document) clears it."""
     row = store.get_row(pid)
-    doc = {"sections": sections, "provider": provider, "edited": edited, "saved": time.time()}
+    merged = set(origins or ()) | doc_origins(script_doc(pid))
+    if provider == "mock":
+        merged.add("mock")
+    doc = {"sections": sections, "provider": provider_label(merged, provider), "origins": sorted(merged), "mock": "mock" in merged, "edited": edited, "saved": time.time()}
     store.write_json_file(pid, "script", "script.json", doc)
     txt = store.project_path(pid) / "script_my.txt"
     txt.write_text("\n\n".join(f"{s['title']}\n" + " ".join(i["my"] for i in s["items"]) for s in sections), "utf-8")
@@ -202,8 +230,9 @@ def stage_script(ctx: Ctx):
         raise StageError("No verified research for this project; run the research stage first", recoverable=False)
     providers.install_script_hook()
     ctx.log(f"Generating Burmese script (~{ctx.cfg['target_min']} min) with AI provider router")
+    sstore = _SectionStore(ctx.pid)
     try:
-        sections = script_mod.generate(src, ctx.platform, ctx.cfg["target_min"], ctx.log, store=_SectionStore(ctx.pid))
+        sections = script_mod.generate(src, ctx.platform, ctx.cfg["target_min"], ctx.log, store=sstore)
     except providers.QuotaPause as e:
         n = store.script_sections_count(ctx.pid)
         raise StagePause(e.until, f"AI quota reached; {n} script section(s) saved, resuming {core.fmt_bkk(e.until)}")
@@ -211,13 +240,19 @@ def stage_script(ctx: Ctx):
         raise StageError(str(e), recoverable=e.kind != "not_configured" and e.kind != "auth")
     except Exception as e:
         raise StageError(f"Script generation failed: {e}", recoverable=_is_network(e))
+    finally:
+        sstore.close()
     ctx.check_cancel()
     q = qcx.check_script(sections, ctx.platform)
     if not q["ok"]:
         raise StageError("Script QC failed: " + "; ".join(q["issues"]), recoverable=True)
-    st = providers.stats()
-    last = max(st.items(), key=lambda kv: kv[1].get("last_ok") or 0)[0] if st else None
-    save_script(ctx.pid, sections, provider=last)
+    origins = store.script_section_origins(ctx.pid)  # per-section origins saved with the sections (survive reuse/resumption); never global recency
+    if not origins:  # nothing recorded (e.g. every section predates origin tracking): label from recent stats, which can never mark a document as mock
+        st = {k: v for k, v in providers.stats().items() if k != "mock"}
+        label = max(st.items(), key=lambda kv: kv[1].get("last_ok") or 0)[0] if st else None
+    else:
+        label = None
+    save_script(ctx.pid, sections, provider=label, origins=origins)
     store.clear_script_sections(ctx.pid)  # the finished script is the source of truth now
     ctx.log(f"Script saved: {q['sentences']} sentences" + (f"; warnings: {'; '.join(q['warnings'])}" if q["warnings"] else ""))
     ctx.progress(1.0, "script saved")
@@ -261,18 +296,20 @@ def stage_voice(ctx: Ctx):
         if dur < P["min"] * 60:
             need = P["min"] * 60 + 20 - dur
             ctx.log(f"Narration is {dur / 60:.1f} min < {P['min']} min; adding analysis sections from the verified source ({need:.0f}s needed)")
-            added = 0
+            added, used = 0, set()
             try:
                 providers.install_script_hook()
-                added = script_mod.extend(src, ctx.platform, sections, need, ctx.log,
-                                          on_section=lambda secs: save_script(ctx.pid, secs, provider=doc.get("provider"), edited=doc.get("edited", False))) if src else 0
+                with providers.origin_scope() as used:
+                    added = script_mod.extend(src, ctx.platform, sections, need, ctx.log,
+                                              on_section=lambda secs: save_script(ctx.pid, secs, provider=doc.get("provider"), edited=doc.get("edited", False),
+                                                                                  origins=used)) if src else 0
             except providers.QuotaPause as e:
                 raise StagePause(e.until, f"AI quota reached while extending the script; progress saved, resuming {core.fmt_bkk(e.until)}")
             except Exception as e:
                 ctx.log(f"Could not extend script: {str(e)[:150]}", "warn")
             if not added:
                 break
-            save_script(ctx.pid, sections, provider=doc.get("provider"), edited=doc.get("edited", False))
+            save_script(ctx.pid, sections, provider=doc.get("provider"), edited=doc.get("edited", False), origins=used)
         else:
             while dur > P["max"] * 60 and len(sections) > 3:
                 sections.pop(-2)
@@ -478,9 +515,9 @@ def stage_publish(ctx: Ctx):
     _no_duplicate_upload(ctx, v)
     meta = publisher.build_metadata(project, store.research_of(ctx.pid), credits, ctx.cfg)
     mode = settings.effective_publish_mode(ctx.cfg.get("publish_mode", "draft"))
-    if (script_doc(ctx.pid) or {}).get("provider") == "mock":
-        mode = "draft"  # placeholder narration from the offline mock provider must never be uploaded
-        ctx.log("Script was produced by the offline mock AI provider: publishing is forced to draft", "warn")
+    if script_is_mock(script_doc(ctx.pid)):
+        mode = "draft"  # placeholder narration from the offline mock provider must never be uploaded, whatever the label says
+        ctx.log("Script contains text produced by the offline mock AI provider: publishing is forced to draft", "warn")
     res = publisher.publish(project, v, meta, mode, ctx.log)
     store.write_json_file(ctx.pid, "metadata", "publish.json", res)
     store.write_json_file(ctx.pid, "credits", "credits.json", {"credits": credits})

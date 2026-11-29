@@ -385,11 +385,21 @@ def titles_used_on(date: str) -> list[str]:
 
 
 # =============================================================== script sections (saved the moment each one is written)
-def put_script_section(project_id: int, idx: int, key: str, section: dict):
+def put_script_section(project_id: int, idx: int, key: str, section: dict, origin: str = ""):
+    """``origin`` = provider(s) that wrote this section ('mock', 'gemini', ...). It is stored with the section so it survives reuse and resumption."""
     with db.tx() as c:
-        c.execute("""INSERT INTO script_sections(project_id,idx,key,title,kind,items_json,created) VALUES(?,?,?,?,?,?,?)
-                     ON CONFLICT(project_id,idx) DO UPDATE SET key=excluded.key,title=excluded.title,kind=excluded.kind,items_json=excluded.items_json,created=excluded.created""",
-                  (project_id, idx, key, section.get("title", ""), section.get("kind", "story"), json.dumps(section.get("items", []), ensure_ascii=False), time.time()))
+        c.execute("""INSERT INTO script_sections(project_id,idx,key,title,kind,items_json,created,origin) VALUES(?,?,?,?,?,?,?,?)
+                     ON CONFLICT(project_id,idx) DO UPDATE SET key=excluded.key,title=excluded.title,kind=excluded.kind,items_json=excluded.items_json,created=excluded.created,
+                     origin=excluded.origin""",
+                  (project_id, idx, key, section.get("title", ""), section.get("kind", "story"), json.dumps(section.get("items", []), ensure_ascii=False), time.time(), origin or ""))
+
+
+def script_section_origins(project_id: int) -> set:
+    """Union of the origins of every saved section of the project (empty strings = unknown legacy rows are dropped)."""
+    out = set()
+    for r in db.query("SELECT origin FROM script_sections WHERE project_id=?", (project_id,)):
+        out |= {o for o in (r["origin"] or "").split(",") if o}
+    return out
 
 
 def get_script_section(project_id: int, idx: int, key: str) -> dict | None:
