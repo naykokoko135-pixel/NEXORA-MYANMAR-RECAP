@@ -283,7 +283,7 @@ def resolve_title(title, platform, log=print, year=None, category=None):
             media_cat = "Donghua" if m.get("countryOfOrigin") == "CN" else "Anime"
             if (norm(title) in [norm(n) for n in names if n]
                     and (requested_year is None or media_year == requested_year)
-                    and (not category or category not in ("Anime", "Donghua") or category == media_cat)):
+                    and (not category or category == media_cat)):
                 cat = media_cat
                 c = dict(title=m["title"]["english"] or m["title"]["romaji"], alt=m["title"]["romaji"],
                          year=m["startDate"]["year"], country=m["countryOfOrigin"], kind=m["format"], genres=m["genres"],
