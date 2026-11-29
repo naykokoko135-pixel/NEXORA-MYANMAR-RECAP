@@ -24,6 +24,11 @@ SHORT_WAIT_MAX_S = 90  # a per-minute limit that clears within this time is wait
 _gem_lock = threading.Lock()
 _gem_last = [0.0]
 _stats_lock = threading.Lock()
+_call_context = threading.local()
+
+
+def last_provider() -> str:
+    return getattr(_call_context, "provider", "unknown")
 
 
 class ProviderError(RuntimeError):
@@ -195,6 +200,7 @@ def complete(prompt: str, system: str = "", json_mode: bool = True, *, retries: 
     """
     if mock_enabled():
         from . import mock_ai
+        _call_context.provider = "mock"
         _record("mock", True)
         return mock_ai.respond(prompt, system, json_mode)
     cfg, usable = _live_order()
@@ -217,6 +223,7 @@ def _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose):
         for attempt in range(retries + 1):
             try:
                 out = _call(prov, prompt, system, json_mode, model)
+                _call_context.provider = prov
                 _record(prov, True)
                 quota.record(prov, True, 200, purpose)
                 store.clear_alert("ai_not_configured")
@@ -286,3 +293,4 @@ def install_script_hook():
     """Route the existing script generator through this router (Telegram/GitHub-Actions flows are unaffected)."""
     from .base import script
     script.LLM_HOOK = complete
+    script.LLM_HOOK_PROVIDER = last_provider
