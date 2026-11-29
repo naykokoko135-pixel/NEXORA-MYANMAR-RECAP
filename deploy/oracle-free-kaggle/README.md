@@ -59,9 +59,13 @@ Set the required existing NEXORA variables, including Telegram credentials and a
 
 ```dotenv
 DATA_DIR=/var/lib/nexora
+WORK_DIR=/var/lib/nexora/work
+OUT_DIR=/var/lib/nexora/out
+STATE_DIR=/var/lib/nexora/state
+NEXORA_WORK_DIR=/var/lib/nexora/bot-work
 NEXORA_RENDER_BACKEND=kaggle
 KAGGLE_USERNAME=your_kaggle_username
-KAGGLE_KEY=your_kaggle_api_token
+KAGGLE_API_TOKEN=your_kaggle_api_token
 NEXORA_KAGGLE_POLL_S=120
 NEXORA_KAGGLE_MAX_ATTEMPTS=3
 NEXORA_KAGGLE_TIMEOUT_S=10800
@@ -69,7 +73,7 @@ NEXORA_SEGMENT_S=300
 NEXORA_FFMPEG_THREADS=2
 ```
 
-Use Kaggle's account settings to create its API token. Keep the token only in `/etc/nexora.env`; never paste it into ChatGPT, Telegram, source code, or GitHub. Install the Kaggle CLI in the same virtual environment if it is not already included by requirements:
+Use Kaggle's account settings to create its API token. The current backend accepts either `KAGGLE_API_TOKEN` (new token) or `KAGGLE_KEY` (legacy token), and requires `KAGGLE_USERNAME` as well. Keep the token only in `/etc/nexora.env`; never paste it into ChatGPT, Telegram, source code, or GitHub. The Kaggle CLI must be installed in the same virtual environment (the merged Kaggle branch adds it to requirements):
 
 ```bash
 sudo -u nexora /opt/nexora/venv/bin/pip install kaggle
