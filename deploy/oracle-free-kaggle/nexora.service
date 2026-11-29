@@ -1,0 +1,21 @@
+[Unit]
+Description=NEXORA Myanmar Recap Bot and Studio
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nexora
+Group=nexora
+WorkingDirectory=/opt/nexora/app
+EnvironmentFile=/etc/nexora.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/nexora/venv/bin/uvicorn bot:web_app --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
