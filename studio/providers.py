@@ -203,7 +203,7 @@ def complete(prompt: str, system: str = "", json_mode: bool = True, *, retries: 
         raise ProviderError("none", "not_configured", "No AI provider configured (set OPENAI_API_KEY or GEMINI_API_KEY)")
     live = [p for p in usable if not quota.get_pause(p)]
     if not live:
-        raise QuotaPause(min(quota.get_pause(p)["until"] for p in usable), "No request was sent.")
+        raise QuotaPause(max(quota.get_pause(p)["until"] for p in usable), "No request was sent.")
     key = hashlib.sha256(f"{system}\x00{prompt}\x00{json_mode}".encode("utf-8")).hexdigest()
     return _singleflight(key, lambda: _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose))
 
