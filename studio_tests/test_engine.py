@@ -112,7 +112,14 @@ class EngineBase(unittest.TestCase):
         settings.save_automation({**settings.AUTOMATION_DEFAULTS})
 
     def project(self, **kw):
-        p = store.create_project("tiktok", kw.pop("title", "Big Buck Bunny"), research=kw.pop("research", None), **kw)
+        research = kw.pop("research", None)
+        # Test projects that start with a preloaded research fixture must carry that fixture's
+        # category/year; otherwise source validation can be run against a blank/default category.
+        if research:
+            kw.setdefault("category", research.get("category", ""))
+            kw.setdefault("year", research.get("year"))
+            kw.setdefault("country", research.get("country", ""))
+        p = store.create_project("tiktok", kw.pop("title", "Big Buck Bunny"), research=research, **kw)
         return p
 
 
