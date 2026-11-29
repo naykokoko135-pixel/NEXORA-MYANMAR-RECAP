@@ -54,7 +54,70 @@ def _tm(r, kind, hint):
                 catalog="TMDB", url=f"https://www.themoviedb.org/{kind}/{r['id']}", hint=hint)
 
 
+INDIA_NAMES = {"hindi", "tamil", "telugu", "malayalam", "kannada", "bengali", "marathi", "punjabi", "urdu", "gujarati"}
+
+
+def _tvmaze_item(m):
+    net = m.get("network") or m.get("webChannel") or {}
+    country = ((net.get("country") or {}).get("code")) or {"English": "US", "Korean": "KR", "Japanese": "JP", "Chinese": "CN", "Thai": "TH", "Spanish": "ES", "Turkish": "TR"}.get(m.get("language") or "", "")
+    return dict(title=m.get("name"), alt=m.get("name"), year=int(m["premiered"][:4]) if (m.get("premiered") or "")[:4].isdigit() else None, country=country,
+                language=m.get("language") or "", kind="tv", genres=m.get("genres") or [], popularity=(m.get("weight") or 0) + ((m.get("rating") or {}).get("average") or 0) * 10,
+                catalog="TVmaze", url=m.get("url") or f"https://www.tvmaze.com/shows/{m.get('id')}", hint="TV series")
+
+
+def tvmaze_candidates(category, pages=(0, 1, 2)):
+    """Free, key-less catalog for live-action series. Drama = Drama genre; TV Series = any other scripted series. Indian and animated titles are excluded."""
+    out = []
+    for pg in pages:
+        try:
+            shows = get("https://api.tvmaze.com/shows", params={"page": pg})
+        except Exception:
+            continue
+        for m in shows:
+            g = m.get("genres") or []
+            if m.get("type") not in ("Scripted", None) or (m.get("language") or "").lower() in INDIA_NAMES or "Anime" in g:
+                continue
+            if m.get("status") == "In Development" or not m.get("premiered"):
+                continue
+            is_drama = "Drama" in g
+            if (category == "Drama") != is_drama:
+                continue
+            out.append(_tvmaze_item(m))
+    return out
+
+
+def wikidata_film(title):
+    """Key-less movie lookup (Wikidata): exact label match only; returns a candidate or None. Animated films are routed to 'Cartoon'."""
+    d = get("https://www.wikidata.org/w/api.php", params=dict(action="wbsearchentities", search=title, language="en", type="item", limit=8, format="json"))
+    ids = [x["id"] for x in d.get("search", []) if norm(x.get("label", "")) == norm(title)]
+    if not ids:
+        return None
+    ents = get("https://www.wikidata.org/w/api.php", params=dict(action="wbgetentities", ids="|".join(ids), props="claims|labels", format="json"))["entities"]
+    best = None
+    for qid in ids:
+        cl = ents.get(qid, {}).get("claims", {})
+        inst = {c["mainsnak"].get("datavalue", {}).get("value", {}).get("id") for c in cl.get("P31", [])}
+        if not inst & {"Q11424", "Q202866", "Q24862", "Q229390"}:  # film, animated film, short/3D film variants
+            continue
+        yr = None
+        for c in cl.get("P577", []):
+            t = c["mainsnak"].get("datavalue", {}).get("value", {}).get("time", "")
+            if t[1:5].isdigit():
+                yr = int(t[1:5])
+                break
+        cc = {c["mainsnak"].get("datavalue", {}).get("value", {}).get("id") for c in cl.get("P495", [])}
+        country = "IN" if cc & {"Q668"} else ""
+        cand = dict(title=title, alt=title, year=yr, country=country, kind="movie", genres=["Animation"] if "Q202866" in inst else [], popularity=0, catalog="Wikidata",
+                    url=f"https://www.wikidata.org/wiki/{qid}", hint="film", category="Cartoon" if "Q202866" in inst else "International Movies")
+        if best:  # two different films with this exact title: ambiguous, never guess
+            return None
+        best = cand
+    return best
+
+
 def candidates(category):
+    if category in ("Drama", "TV Series"):
+        return tvmaze_candidates(category)
     if category == "Anime":
         try:
             return anilist("JP", ["TV", "MOVIE", "ONA", "OVA"])
@@ -183,15 +246,45 @@ def pick_daily(date=None, log=print):
     return picks
 
 
-def resolve_title(title, platform, log=print):
-    """User-supplied title: infer category from catalogs, then verify. No guessing on ambiguity."""
+def _tvmaze_resolve(title, year=None):
+    """Exactly one exact-name/year match, or an error. /search/shows avoids arbitrary collision selection."""
+    hits = [r["show"] for r in get("https://api.tvmaze.com/search/shows", params={"q": title})
+            if norm(r["show"].get("name")) == norm(title)
+            and (year is None or _tvmaze_item(r["show"]).get("year") is not None and int(_tvmaze_item(r["show"])["year"]) == int(year))]
+    if not hits:
+        return None
+    if len(hits) > 1:
+        raise RuntimeError(f"'{title}' matches {len(hits)} different TV shows; add the year or use the exact catalog title (no guessing)")
+    sh = hits[0]
+    if (sh.get("language") or "").lower() in INDIA_NAMES:
+        raise RuntimeError("India titles မလုပ်ရပါ")
+    g, typ = sh.get("genres") or [], sh.get("type")
+    c = _tvmaze_item(sh)
+    if "Anime" in g:
+        c["category"] = "Anime"
+    elif typ == "Animation":
+        c["category"] = "Cartoon"
+    elif typ in ("Scripted", None):
+        c["category"] = "Drama" if "Drama" in g else "TV Series"
+    else:
+        raise RuntimeError(f"'{title}' is a {typ} show; only scripted series, anime and cartoons are supported")
+    return c
+
+
+def resolve_title(title, platform, log=print, year=None, category=None):
+    """Resolve an exact catalog title, optionally constrained by release year and requested category."""
     c = None
+    requested_year = int(year) if str(year or "").isdigit() else None
     try:
         q = 'query($s:String){Page(perPage:5){media(type:ANIME,search:$s,isAdult:false){title{romaji english} startDate{year} countryOfOrigin format genres popularity siteUrl}}}'
         for m in get("https://graphql.anilist.co", json_body={"query": q, "variables": {"s": title}})["data"]["Page"]["media"]:
             names = [m["title"]["english"], m["title"]["romaji"]]
-            if norm(title) in [norm(n) for n in names if n]:
-                cat = "Donghua" if m["countryOfOrigin"] == "CN" else "Anime"
+            media_year = (m.get("startDate") or {}).get("year")
+            media_cat = "Donghua" if m.get("countryOfOrigin") == "CN" else "Anime"
+            if (norm(title) in [norm(n) for n in names if n]
+                    and (requested_year is None or media_year == requested_year)
+                    and (not category or category == media_cat)):
+                cat = media_cat
                 c = dict(title=m["title"]["english"] or m["title"]["romaji"], alt=m["title"]["romaji"],
                          year=m["startDate"]["year"], country=m["countryOfOrigin"], kind=m["format"], genres=m["genres"],
                          popularity=m["popularity"], catalog="AniList", url=m["siteUrl"], hint="anime", category=cat)
@@ -201,13 +294,39 @@ def resolve_title(title, platform, log=print):
     if not c and config.TMDB_ENABLED:
         for r in tmdb("/search/multi", query=title)["results"]:
             if r.get("media_type") in ("movie", "tv") and norm(r.get("title") or r.get("name")) == norm(title):
-                c = _tm(r, r["media_type"], "film" if r["media_type"] == "movie" else "TV series")
-                c["category"] = "Cartoon" if 16 in c["genres"] else "International Movies"
+                candidate = _tm(r, r["media_type"], "film" if r["media_type"] == "movie" else "TV series")
+                if requested_year is not None and candidate.get("year") != requested_year:
+                    continue
+                if category and category not in ("Anime", "Donghua") and category != ("Cartoon" if 16 in candidate["genres"] else ("International Movies" if r["media_type"] == "movie" else ("Drama" if 18 in candidate["genres"] else "TV Series"))):
+                    continue
+                c = candidate
+                if 16 in c["genres"]:
+                    c["category"] = "Cartoon"
+                elif r["media_type"] == "movie":
+                    c["category"] = "International Movies"
+                else:  # live-action television goes to the series categories (TMDB genre 18 = Drama)
+                    c["category"] = "Drama" if 18 in c["genres"] else "TV Series"
                 break
+    if not c:  # free fallbacks without any API key: TVmaze (series), Wikidata (films)
+        try:
+            c = _tvmaze_resolve(title, requested_year)
+        except RuntimeError:
+            raise  # ambiguous / ineligible: never guess
+        except Exception as e:
+            log(f"[resolve] tvmaze: {e}")
+    if not c:
+        try:
+            c = wikidata_film(title)
+        except Exception as e:
+            log(f"[resolve] wikidata: {e}")
     if not c:
         raise RuntimeError(f"'{title}' ကို catalog တွေမှာ တိတိကျကျ မတွေ့ပါ (ခန့်မှန်းမလုပ်ပါ)")
     if c["country"] in INDIA_LANGS or c["country"] == "IN":
         raise RuntimeError("India titles မလုပ်ရပါ")
+    if requested_year is not None and (c.get("year") is None or int(c["year"]) != requested_year):
+        raise RuntimeError(f"Catalog year mismatch: requested {requested_year}, found {c.get('year')}")
+    if category and c.get("category") != category:
+        raise RuntimeError(f"Category mismatch: requested {category}, catalog identifies {c.get('category')}")
     v = verify(c, platform)
     if not v:
         raise RuntimeError("Wikipedia source မလုံလောက်/ရှင်းလင်းမှုမရှိပါ")

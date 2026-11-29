@@ -111,13 +111,23 @@ def check_video(path, platform, width, height, expect_duration=None) -> dict:
         if abs(dv - da) > 0.5:
             issues.append(f"A/V length mismatch {abs(dv - da):.2f}s")
     full = dur <= 600
-    cmd = ["ffmpeg", "-v", "error", "-xerror", "-i", str(p), "-f", "null", "-"] if full else ["ffmpeg", "-v", "error", "-sseof", "-20", "-i", str(p), "-f", "null", "-"]
-    t = _run(cmd, 1800)
-    if t.returncode != 0 or t.stderr.strip():
-        issues.append(("decode error: " if full else "decode error near end: ") + t.stderr[:160])
+    if full:
+        t = _run(["ffmpeg", "-v", "error", "-xerror", "-threads", "1", "-i", str(p), "-f", "null", "-"], 1800)
+        errs = [t.stderr.strip()] if (t.returncode != 0 or t.stderr.strip()) else []
+        covered = dur
+    else:  # a full decode of a 50 min video is not affordable on a 0.1 CPU host: decode 20 s windows across the file (stream structure was probed above)
+        errs, covered = [], 0.0
+        for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
+            at = max(0.0, min(dur - 20, dur * frac - (20 if frac == 1.0 else 0)))
+            t = _run(["ffmpeg", "-v", "error", "-xerror", "-threads", "1", "-ss", f"{at:.2f}", "-t", "20", "-i", str(p), "-f", "null", "-"], 900)
+            covered += 20
+            if t.returncode != 0 or t.stderr.strip():
+                errs.append(f"@{at:.0f}s {t.stderr.strip()[:120]}")
+    if errs:
+        issues.append("decode error: " + "; ".join(errs)[:200])
     s = _run(["ffmpeg", "-i", str(p), "-af", "silencedetect=n=-45dB:d=8", "-vn", "-f", "null", "-"], 1800)
     if s.stderr.count("silence_start") > 3:
         issues.append(f"{s.stderr.count('silence_start')} long silences in the final audio")
     return {"ok": not issues, "issues": issues, "duration_min": round(dur / 60, 2), "size_mb": round(p.stat().st_size / 1e6, 2),
             "width": v["width"] if v else None, "height": v["height"] if v else None, "codec": v["codec_name"] if v else None,
-            "fully_decoded": full, "bitrate_kbps": int(int(info["format"].get("bit_rate", 0)) / 1000)}
+            "fully_decoded": full, "decoded_s": round(covered, 1), "bitrate_kbps": int(int(info["format"].get("bit_rate", 0)) / 1000)}

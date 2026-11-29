@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .base import research as research_mod, state as legacy_state
 from . import core, db, notifier, pipeline, providers, settings, store
-from .pipeline import Cancelled, Ctx, StageError
+from .pipeline import Cancelled, Ctx, StageError, StagePause
 
 render_slot = threading.Lock()
 LANES = ("youtube", "facebook", "tiktok")
@@ -161,6 +161,9 @@ class Engine:
                 store.update_project(pid, status="cancelled", error="")
             _clear_cancel(jid)
             return
+        except StagePause as e:
+            self._on_pause(job, e)
+            return
         except Exception as e:
             self._on_failure(job, e)
             return
@@ -185,6 +188,22 @@ class Engine:
                 return msg
             store.clear_alert("disk_low")
         return None
+
+    def _on_pause(self, job, e: StagePause):
+        """AI quota: keep progress, do not burn a retry attempt, wake up when the quota resets."""
+        jid, pid = job["id"], job["project_id"]
+        msg = str(e)[:400]
+        store.requeue_job(jid, msg, e.until + 5)
+        with db.tx() as c:
+            c.execute("UPDATE jobs SET attempts=MAX(attempts-1,0) WHERE id=?", (jid,))
+        store.joblog(jid, "warn", f"⏸ Paused: {msg}")
+        if pid:
+            first = (store.get_row(pid) or {}).get("status") != "paused"
+            store.update_project(pid, status="paused", error=msg)
+            if first:
+                r = store.get_row(pid)
+                notifier.send(f"⏸ {job['platform'].title()} • {r['title']}\nAI quota reached. Progress is saved; it resumes automatically at {core.fmt_bkk(e.until)}.")
+        store.raise_alert("ai_quota", "warn", f"AI quota reached; jobs resume {core.fmt_bkk(e.until)} with their saved progress.")
 
     def _on_failure(self, job, e: Exception):
         jid, pid = job["id"], job["project_id"]
@@ -377,6 +396,8 @@ def enqueue_from_stage(pid: int, from_stage: str, trigger="manual", force=False)
         store.invalidate_kinds(pid, pipeline.STAGE_OUTPUTS.get(st, []))
     if from_stage in ("script",):
         store.invalidate_kinds(pid, ["cues"])
+    if from_stage in ("research", "script"):
+        store.clear_script_sections(pid)  # an explicit (re)generate wants fresh text; automatic retries keep their saved sections
     with db.tx() as c:
         c.execute("UPDATE projects SET run=run+1, error='', status='queued' WHERE id=?", (pid,))
     job, _ = store.enqueue(pid, row["platform"], from_stage, trigger=trigger)

@@ -1,7 +1,12 @@
-"""AI provider router: OpenAI + Gemini with configurable models and automatic fallback.
+"""AI provider router: OpenAI + Gemini with configurable models, automatic fallback and free-tier protection.
 
 API keys are read from the server environment only and are never returned by any API.
+
+Free-tier protection (see quota.py): every request is counted per quota-day; the first HTTP 429 pauses that provider until the time it
+reports (or the next Pacific midnight for daily limits); while all configured providers are paused no request is sent and callers get a
+``QuotaPause`` so the job can be re-queued for the reset time with its progress saved. Identical concurrent requests are sent once.
 """
+import hashlib
 import os
 import threading
 import time
@@ -9,21 +14,41 @@ import time
 import requests
 
 from .base import config
-from . import settings, store, core, db
+from . import quota, settings, store, core, db
 
 OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 # Same endpoint/shape as the production gemini_script_provider.py: newer Flash models are served through the Interactions API.
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 GEMINI_TIMEOUT = 240
+SHORT_WAIT_MAX_S = 90  # a per-minute limit that clears within this time is waited out once instead of pausing the job
 _gem_lock = threading.Lock()
 _gem_last = [0.0]
 _stats_lock = threading.Lock()
+_call_context = threading.local()
+
+
+def last_provider() -> str:
+    return getattr(_call_context, "provider", "unknown")
 
 
 class ProviderError(RuntimeError):
-    def __init__(self, provider, kind, message):
+    def __init__(self, provider, kind, message, *, status=0, text="", retry_after=None):
         super().__init__(f"{provider}: {message}")
-        self.provider, self.kind = provider, kind  # kind: not_configured|quota|auth|server|bad_request|network
+        self.provider, self.kind = provider, kind  # kind: not_configured|quota|quota_wait|auth|server|bad_request|network
+        self.status, self.text, self.retry_after = status, text, retry_after
+
+
+class QuotaPause(ProviderError):
+    """Every configured provider is rate/quota limited. The caller must stop, keep its saved progress and resume at ``until``."""
+
+    def __init__(self, until: float, detail: str = ""):
+        self.until = until
+        super().__init__("all", "quota_wait", f"AI quota reached; paused until {core.fmt_bkk(until)} (in {quota.fmt_wait(until - time.time())}). {detail}".strip())
+
+
+def mock_enabled() -> bool:
+    """Deterministic offline provider for tests/acceptance. Never active on Render, never produces publishable output."""
+    return os.getenv("NEXORA_AI_MOCK") == "1" and not os.getenv("RENDER")
 
 
 def key_for(provider: str) -> str:
@@ -45,6 +70,13 @@ def _classify(status: int, text: str) -> str:
     return "bad_request"
 
 
+def _retry_after_header(r) -> float | None:
+    try:
+        return float(r.headers.get("Retry-After"))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
 def _call_openai(prompt, system, model, timeout=120):
     msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
     try:
@@ -53,11 +85,12 @@ def _call_openai(prompt, system, model, timeout=120):
     except requests.RequestException as e:
         raise ProviderError("openai", "network", str(e)[:200])
     if r.status_code != 200:
-        raise ProviderError("openai", _classify(r.status_code, r.text), f"HTTP {r.status_code} {r.text[:200]}")
+        raise ProviderError("openai", _classify(r.status_code, r.text), f"HTTP {r.status_code} {r.text[:200]}", status=r.status_code, text=r.text,
+                            retry_after=_retry_after_header(r))
     try:
         return r.json()["choices"][0]["message"]["content"]
     except Exception:
-        raise ProviderError("openai", "bad_request", "unexpected response shape")
+        raise ProviderError("openai", "bad_request", "unexpected response shape", status=200)
 
 
 def _gemini_text(result: dict) -> str:
@@ -86,13 +119,14 @@ def _call_gemini(prompt, system, model, json_mode, timeout=GEMINI_TIMEOUT):
     except requests.RequestException as e:
         raise ProviderError("gemini", "network", str(e).replace(key, "***")[:200])
     if r.status_code != 200:
-        raise ProviderError("gemini", _classify(r.status_code, r.text), f"HTTP {r.status_code} {r.text[:200]}".replace(key, "***"))
+        raise ProviderError("gemini", _classify(r.status_code, r.text), f"HTTP {r.status_code} {r.text[:200]}".replace(key, "***"), status=r.status_code,
+                            text=r.text.replace(key, "***"), retry_after=_retry_after_header(r))
     try:
         out = _gemini_text(r.json())
     except (ValueError, TypeError):  # invalid JSON, or null "steps"/"content" fields
         out = ""
     if not out:
-        raise ProviderError("gemini", "bad_request", "unexpected response shape (no model_output text)")
+        raise ProviderError("gemini", "bad_request", "unexpected response shape (no model_output text)", status=200)
     return out
 
 
@@ -119,51 +153,126 @@ def _record(provider, ok, err=None):
         db.kv_set("ai_stats", s)
 
 
-def complete(prompt: str, system: str = "", json_mode: bool = True, *, retries: int = 2) -> str:
-    """Generate text with the primary provider, falling back to the other on quota/API errors."""
+# ------------------------------------------------------------------------------------------------ duplicate suppression
+_sf_lock = threading.Lock()
+_sf: dict = {}
+
+
+def _singleflight(key: str, fn):
+    """Identical concurrent requests (two lanes asking the same prompt) are sent once and share the answer."""
+    with _sf_lock:
+        ent = _sf.get(key)
+        mine = ent is None
+        if mine:
+            ent = _sf[key] = {"ev": threading.Event(), "out": None, "err": None}
+    if mine:
+        try:
+            ent["out"] = fn()
+            return ent["out"]
+        except BaseException as e:
+            ent["err"] = e
+            raise
+        finally:
+            ent["ev"].set()
+            with _sf_lock:
+                _sf.pop(key, None)
+    if not ent["ev"].wait(timeout=GEMINI_TIMEOUT * 3):
+        raise ProviderError("all", "server", "Timed out waiting for the identical in-flight AI request")
+    if ent["err"] is not None:
+        raise ent["err"]
+    if ent["out"] is None:
+        raise ProviderError("all", "server", "The identical in-flight AI request returned nothing")
+    return ent["out"]
+
+
+# ------------------------------------------------------------------------------------------------ router
+def _live_order() -> tuple[list, list]:
     cfg = settings.ai_settings()
-    order = [cfg["primary"]] + ([p for p in ("openai", "gemini") if p != cfg["primary"]] if cfg["fallback"] else [])
+    order = [cfg["primary"]] + ([p for p in quota.PROVIDERS if p != cfg["primary"]] if cfg["fallback"] else [])
     usable = [p for p in order if configured(p)]
+    return cfg, usable
+
+
+def complete(prompt: str, system: str = "", json_mode: bool = True, *, retries: int = 2, purpose: str = "script") -> str:
+    """Generate text with the primary provider, falling back to the other on quota/API errors.
+
+    Raises ``QuotaPause`` (no request sent) when every configured provider is paused, or became limited during this call.
+    """
+    if mock_enabled():
+        from . import mock_ai
+        _call_context.provider = "mock"
+        _record("mock", True)
+        return mock_ai.respond(prompt, system, json_mode)
+    cfg, usable = _live_order()
     if not usable:
         store.raise_alert("ai_not_configured", "error", "No AI provider is configured. Set OPENAI_API_KEY and/or GEMINI_API_KEY on the server.")
         raise ProviderError("none", "not_configured", "No AI provider configured (set OPENAI_API_KEY or GEMINI_API_KEY)")
-    errors, quota_hit = [], False
+    live = [p for p in usable if not quota.get_pause(p)]
+    if not live:
+        raise QuotaPause(max(quota.get_pause(p)["until"] for p in usable), "No request was sent.")
+    key = hashlib.sha256(f"{system}\x00{prompt}\x00{json_mode}".encode("utf-8")).hexdigest()
+    return _singleflight(key, lambda: _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose))
+
+
+def _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose):
+    errors = []
     for prov in usable:
+        if quota.get_pause(prov):
+            continue  # paused by an earlier 429 (possibly a moment ago in another lane): do not send anything
         model = cfg["models"][prov]
         for attempt in range(retries + 1):
             try:
                 out = _call(prov, prompt, system, json_mode, model)
+                _call_context.provider = prov
                 _record(prov, True)
+                quota.record(prov, True, 200, purpose)
                 store.clear_alert("ai_not_configured")
-                if prov == cfg["primary"]:
-                    store.clear_alert("ai_quota")
+                store.clear_alert("ai_quota")
                 return out
             except ProviderError as e:
                 _record(prov, False, e)
                 errors.append(str(e))
+                if e.kind != "not_configured":
+                    quota.record(prov, False, e.status or 0, purpose)
                 if e.kind == "quota":
-                    quota_hit = True
-                if e.kind in ("quota", "auth", "bad_request"):
+                    p = quota.on_http_429(prov, e.text or str(e), e.retry_after)
+                    wait = p["until"] - time.time()
+                    if p["kind"] == "rate" and wait <= SHORT_WAIT_MAX_S and attempt < retries:
+                        time.sleep(max(1.0, wait))  # per-minute limit: the pause stays recorded while we wait, so other lanes send nothing
+                        quota.clear_pause(prov)
+                        continue
+                    break  # daily limit / no credits: stay away until the reset, try the other provider now
+                if e.kind in ("auth", "bad_request"):
                     break  # retrying the same provider will not help; fall back
                 time.sleep(2 * (attempt + 1))
-    if quota_hit:
-        store.raise_alert("ai_quota", "error", "AI provider quota/rate limit reached; scripts cannot be generated until quota resets or a key is replaced.")
-    raise ProviderError("all", "quota" if quota_hit else "server", "All providers failed: " + " | ".join(errors)[:500])
+    paused = [quota.get_pause(p) for p in usable if quota.get_pause(p)]
+    if paused and len(paused) == len(usable):
+        until = max(p["until"] for p in paused)
+        store.raise_alert("ai_quota", "warn", f"AI quota reached on every provider; jobs are paused until {core.fmt_bkk(until)} and keep their saved progress.")
+        raise QuotaPause(until, " | ".join(errors)[:160])
+    raise ProviderError("all", "server", "All providers failed: " + " | ".join(errors)[:500])
 
 
 def test(provider: str) -> dict:
-    if provider not in ("openai", "gemini"):
+    if provider not in quota.PROVIDERS:
         raise ValueError("Unknown provider")
     if not configured(provider):
         return {"ok": False, "latency_ms": 0, "error": "not_configured", "configured": False}
+    p = quota.get_pause(provider)
+    if p:  # do not spend (or provoke) a request while the provider is limited
+        return {"ok": False, "latency_ms": 0, "error": f"paused until {core.fmt_bkk(p['until'])} ({p['kind']}); no request was sent", "configured": True}
     model = settings.ai_settings()["models"][provider]
     t0 = time.time()
     try:
         _call(provider, "Reply with the single word: ok", "", False, model)
         _record(provider, True)
+        quota.record(provider, True, 200, "test")
         return {"ok": True, "latency_ms": int((time.time() - t0) * 1000), "error": None, "configured": True}
     except ProviderError as e:
         _record(provider, False, e)
+        quota.record(provider, False, e.status or 0, "test")
+        if e.kind == "quota":
+            quota.on_http_429(provider, e.text or str(e), e.retry_after)
         return {"ok": False, "latency_ms": int((time.time() - t0) * 1000), "error": str(e)[:240], "configured": True}
 
 
@@ -172,9 +281,11 @@ def overview() -> dict:
     provs = []
     for pid, suggested in (("openai", settings.OPENAI_MODELS), ("gemini", settings.GEMINI_MODELS)):
         d = st.get(pid, {})
+        p = quota.get_pause(pid)
         provs.append({"id": pid, "configured": configured(pid), "model": cfg["models"][pid], "primary": cfg["primary"] == pid,
                       "models_suggested": suggested, "last_ok": d.get("last_ok"), "last_error": d.get("last_error"),
-                      "last_error_at": d.get("last_error_at"), "calls": d.get("calls", 0), "failures": d.get("failures", 0)})
+                      "last_error_at": d.get("last_error_at"), "calls": d.get("calls", 0), "failures": d.get("failures", 0),
+                      "paused_until": p["until"] if p else None, "used_today": quota.used_today(pid), "remaining_est": quota.remaining(pid)})
     return {"primary": cfg["primary"], "fallback": cfg["fallback"], "providers": provs}
 
 
@@ -182,3 +293,4 @@ def install_script_hook():
     """Route the existing script generator through this router (Telegram/GitHub-Actions flows are unaffected)."""
     from .base import script
     script.LLM_HOOK = complete
+    script.LLM_HOOK_PROVIDER = last_provider

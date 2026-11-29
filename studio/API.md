@@ -23,7 +23,7 @@ Enums
 - `POST /api/auth/logout` → `{ok:true}`
 
 ## Dashboard / system
-- `GET /api/dashboard` →
+- `GET /api/dashboard` (includes `quota`: `{state, providers[{id,configured,daily_limit,used_today,remaining_est,paused,paused_until,pause_kind,reset_at}], pending_calls, pending_projects, budget_remaining, resume_at, extra_days_needed}`) →
 ```
 { now:float, tz:"Asia/Bangkok",
   backend:{ok:true, version:str, uptime_s:float, studio_workers:bool, db_schema:int},

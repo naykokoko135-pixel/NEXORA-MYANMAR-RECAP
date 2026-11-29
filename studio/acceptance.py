@@ -19,6 +19,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--platform", default="tiktok", choices=["youtube", "facebook", "tiktok"])
     ap.add_argument("--offline-fixture", action="store_true", help="use the labelled fixture for research + script (no internet/AI key)")
+    ap.add_argument("--mock-ai", action="store_true", help="run the REAL script generator against the deterministic offline mock provider (no quota; output is placeholder text and is never publishable)")
     ap.add_argument("--data-dir", default="")
     ap.add_argument("--timeout", type=int, default=3600)
     ap.add_argument("--report", default="")
@@ -27,7 +28,9 @@ def main(argv=None):
     root = Path(a.data_dir) if a.data_dir else Path(tempfile.mkdtemp(prefix="nexora-accept-"))
     os.environ.update({"DATA_DIR": str(root / "data"), "WORK_DIR": str(root / "work"), "OUT_DIR": str(root / "out"), "STATE_DIR": str(root / "state"),
                        "VOICE_PROFILE_DB_PATH": str(root / "voices")})
-    if a.offline_fixture:
+    if a.mock_ai:
+        os.environ["NEXORA_AI_MOCK"] = "1"
+    if a.offline_fixture or a.mock_ai:
         os.environ["NEXORA_TTS_ENGINES"] = "espeak"  # no internet TTS in an offline sandbox
     from studio.base import research as research_mod, script as script_mod
     from studio import acceptance_fixture as fx, core, db, pipeline, qcx, settings, store, worker
@@ -35,14 +38,15 @@ def main(argv=None):
     core.configure(data_dir=root / "data", work_dir=root / "work" / "studio")
     db.migrate()
     fixtures = []
-    if a.offline_fixture:
+    if a.offline_fixture or a.mock_ai:
         def fake_pick(platform, taken_cats=(), taken_titles=(), date=None, log=print):
             log("[FIXTURE] research.pick -> Big Buck Bunny (offline sandbox; no catalog/Wikipedia access)")
             return dict(fx.SRC)
 
         research_mod.pick = fake_pick
-        script_mod.generate = lambda src, platform, target_min=None, log=print: (log("[FIXTURE] script.generate -> Burmese text from acceptance_fixture.py"), fx.sections())[1]
-        fixtures = ["research (catalog + Wikipedia)", "Burmese script generation (AI provider)"]
+        if not a.mock_ai:
+            script_mod.generate = lambda src, platform, target_min=None, log=print, store=None: (log("[FIXTURE] script.generate -> Burmese text from acceptance_fixture.py"), fx.sections())[1]
+        fixtures = ["research (catalog + Wikipedia)"] + (["Burmese script wording (deterministic MOCK provider: placeholder narration, real generator/section-saving/QC code)"] if a.mock_ai else ["Burmese script generation (AI provider)"])
 
     settings.update_automation({"platforms": {p: p == a.platform for p in core.PLATFORMS}, "schedule": "00:00", "retry": {"max_attempts": 2, "backoff_s": 2}})
     settings.set_platform(a.platform, {"resolution": "720p", "publish_mode": "draft"})
@@ -76,7 +80,7 @@ def main(argv=None):
     worker.set_automation_state("stopped")
     worker.engine.stop()
 
-    report = {"mode": "offline-fixture" if a.offline_fixture else "live", "fixture_inputs": fixtures, "platform": a.platform, "elapsed_s": round(elapsed, 1), "data_dir": str(root), "checks": []}
+    report = {"mode": "mock-ai" if a.mock_ai else ("offline-fixture" if a.offline_fixture else "live"), "fixture_inputs": fixtures, "platform": a.platform, "elapsed_s": round(elapsed, 1), "data_dir": str(root), "checks": []}
     ok = False
     if proj:
         pid = proj["id"]

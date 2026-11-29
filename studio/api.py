@@ -16,7 +16,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .base import research as research_mod, state as legacy_state
-from . import assets as assets_mod, core, db, notifier, pipeline, providers, publisher, security, settings, store, voice, worker
+from . import assets as assets_mod, core, db, notifier, pipeline, providers, publisher, quota, security, settings, store, voice, worker
 
 STATIC = Path(__file__).parent / "static"
 PUBLIC = {"/auth/login", "/auth/session", "/health"}
@@ -205,7 +205,7 @@ async def dashboard(req):
         return {"now": time.time(), "tz": core.TZ_NAME,
                 "backend": {"ok": True, "version": core.VERSION, "uptime_s": round(time.time() - core.STARTED, 1), "studio_workers": worker.engine.status()["running"], "db_schema": db.schema_version()},
                 "telegram": {k: tg[k] for k in ("configured", "connected", "bot_username", "webhook_url", "pending_updates", "error", "chat_configured")},
-                "providers": providers.overview()["providers"],
+                "providers": providers.overview()["providers"], "quota": quota.overview(),
                 "automation": {"state": a["state"], "schedule": a["schedule"], "next_run": a["next_run"], "last_run_date": a["last_run_date"], "today": {"date": a["today"]["date"], "picks": a["today"]["picks"]}},
                 "jobs": store.job_counts(), "recent_projects": projects, "recent_videos": _recent_videos(), "recent_errors": store.recent_errors(8), "running_jobs": running,
                 "alerts": store.alerts(), "resources": core.resources_brief()}
@@ -264,6 +264,15 @@ def catalog_search(q: str, category: str) -> list[dict]:
             errors.append(f"TMDB: {str(e)[:100]}")
     else:
         errors.append("TMDB_API_READ_ACCESS_TOKEN (or TMDB_API_KEY) is not configured (movies/cartoons/3D need it)")
+    try:  # key-less live-action series catalog
+        for r in research_mod.get("https://api.tvmaze.com/search/shows", params={"q": q})[:6]:
+            c = research_mod._tvmaze_item(r["show"])
+            if "Anime" in c["genres"] or (r["show"].get("language") or "").lower() in research_mod.INDIA_NAMES:
+                continue
+            out.append({"title": c["title"], "original_title": c["title"], "year": c["year"], "country": c["country"], "category": "Drama" if "Drama" in c["genres"] else "TV Series",
+                        "genres": c["genres"], "kind": "tv", "catalog": "TVmaze", "url": c["url"], "source_urls": [c["url"]]})
+    except Exception as e:
+        errors.append(f"TVmaze: {str(e)[:100]}")
     real = [e for e in errors if "not configured" not in e]
     if not out and real:
         raise RuntimeError("; ".join(real))
@@ -299,10 +308,18 @@ async def r_verify(req):
 
     def work():
         try:
-            src = research_mod.resolve_title(title, platform)
+            src = research_mod.resolve_title(title, platform, year=d.get("year"), category=d.get("category"))
         except Exception as e:
-            return {"verified": False, "status": "not_found", "title": title, "original_title": title, "year": d.get("year"), "country": None, "category": d.get("category"), "genres": [],
-                    "wiki_url": None, "plot_chars": 0, "sources": [], "views_30d": 0, "checks": [{"name": "title found in catalogs + Wikipedia", "ok": False, "detail": str(e)[:200]}], "source_id": ""}
+            detail = str(e)[:200]
+            low = detail.lower()
+            status = ("insufficient_sources" if "wikipedia source" in low or "source text" in low else
+                      "ambiguous" if "matches" in low and "different" in low else
+                      "excluded" if "india titles" in low else
+                      "mismatch" if "year mismatch" in low or "category mismatch" in low else
+                      "not_found" if "တိတိကျကျ မတွေ့" in detail or "no verifiable title" in low else
+                      "provider_unavailable")
+            return {"verified": False, "status": status, "title": title, "original_title": title, "year": d.get("year"), "country": None, "category": d.get("category"), "genres": [],
+                    "wiki_url": None, "plot_chars": 0, "sources": [], "views_30d": 0, "checks": [{"name": "title found in catalogs + Wikipedia", "ok": False, "detail": detail}], "source_id": ""}
         if d.get("category") in core.CATEGORIES:
             src["category"] = d["category"]
         v = pipeline.source_view(src, platform)

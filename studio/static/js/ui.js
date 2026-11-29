@@ -104,7 +104,7 @@ export const titleCase = (s) => String(s || '').replace(/[_-]/g, ' ').replace(/\
 export const PLATFORMS = ['youtube', 'facebook', 'tiktok'];
 export const PLATFORM_LABEL = { youtube: 'YouTube', facebook: 'Facebook', tiktok: 'TikTok' };
 export const STAGES = ['research', 'script', 'voice', 'srt', 'assets', 'timeline', 'render', 'qc', 'publish', 'notify'];
-export const CATEGORIES = ['Anime', 'Donghua', 'Cartoon', '3D Animation', 'International Movies'];
+export const CATEGORIES = ['Anime', 'Donghua', 'Cartoon', '3D Animation', 'International Movies', 'Drama', 'TV Series'];
 export const FORMATS = { landscape_16_9: 'Landscape 16:9', vertical_9_16: 'Vertical 9:16', square_1_1: 'Square 1:1', portrait_4_5: 'Portrait 4:5' };
 export const RESOLUTIONS = ['720p', '1080p', '1440p', '2160p'];
 

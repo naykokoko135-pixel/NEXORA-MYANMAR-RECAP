@@ -1,5 +1,14 @@
-"""Burmese recap script. Facts come ONLY from verified source text; each section is fact-checked."""
+"""Burmese recap script. Facts come ONLY from verified source text; every section is checked against that text.
+
+Free-tier design (Gemini Free ~20 requests/day):
+* one request per section; the closing/CTA section is fixed text (no request);
+* the fact check of a section is local and free (names / numbers must appear in the source); the extra LLM fact-check request is opt-in
+  (``NEXORA_LLM_FACTCHECK=1``);
+* ``generate(..., store=...)`` saves each finished section immediately and never regenerates one that is already saved.
+"""
+import hashlib
 import json
+import os
 import re
 import time
 
@@ -8,8 +17,24 @@ from .http import get
 
 _last = [0.0]
 
+FIXED_KINDS = ("outro",)  # sections written from fixed text, no AI request
+_MY_RANGE = r"\u1000-\u109F\uAA60-\uAA7F"
 
-LLM_HOOK = None  # set by studio.providers to route generation through OpenAI/Gemini with fallback
+# Platform-specific closing (fixed text, always correct links/channel). TikTok sends viewers to the full recap on YouTube and Facebook.
+CTA = {
+    "tiktok": [("ဇာတ်လမ်းအပြည့်အစုံကို YouTube နဲ့ Facebook က Ze Recap မှာ ကြည့်လို့ရပါတယ်။", "Watch the full recap on Ze Recap, on YouTube and Facebook."),
+               ("Channel ကို Subscribe နဲ့ Follow လုပ်ပြီး နောက်ထပ် Recap တွေကို မလွတ်ပါစေနဲ့နော်။", "Subscribe and follow so you never miss the next recap.")],
+    "youtube": [("ဒီ Recap ကို နှစ်သက်ရင် Like လုပ်ပြီး Subscribe လုပ်ပေးဖို့ မမေ့ပါနဲ့နော်။", "If you liked this recap, like and subscribe."),
+                ("ဒီဇာတ်လမ်းအကြောင်း သင့်အမြင်ကို Comment မှာ ရေးပြီး ပြောပြပေးပါဦး။", "Tell us what you think in the comments."),
+                ("ကြည့်ရှုပေးတဲ့အတွက် ကျေးဇူးအများကြီးတင်ပါတယ်။", "Thank you for watching.")],
+    "facebook": [("ဒီ Recap ကို နှစ်သက်ရင် Page ကို Follow လုပ်ပြီး သူငယ်ချင်းတွေကို Share လုပ်ပေးပါနော်။", "If you liked this recap, follow the page and share it with friends."),
+                 ("Comment မှာ သင့်အမြင်ကို ပြောပြပေးပါဦး။", "Tell us what you think in the comments."),
+                 ("ကြည့်ရှုပေးတဲ့အတွက် ကျေးဇူးတင်ပါတယ်။", "Thank you for watching.")],
+}
+
+
+LLM_HOOK = None  # set by studio.providers to route generation through OpenAI/Gemini with fallback, quota pause and dedupe
+LLM_HOOK_PROVIDER = None  # returns the provider used by the most recent LLM call in this worker thread
 
 
 def llm(prompt, system="", json_mode=True, tries=5):
@@ -40,9 +65,20 @@ def llm(prompt, system="", json_mode=True, tries=5):
     raise RuntimeError(f"LLM failed: {last}")
 
 
-def parse_json(t):
+def parse_json(t, unwrap=True):
     t = re.sub(r"^```(?:json)?|```$", "", t.strip(), flags=re.M).strip()
-    return json.loads(t)
+    try:
+        data = json.loads(t)
+    except ValueError:
+        # an answer cut off by the token limit: keep every complete object instead of paying for the whole section again
+        end = t.rfind("}")
+        if t.lstrip().startswith("[") and end > 0:
+            data = json.loads(t[: end + 1].rstrip(", \n") + "]")
+        else:
+            raise
+    if unwrap and isinstance(data, dict):  # section answers are sometimes wrapped as {"items":[...]}; other callers (fact-check) need the dict itself
+        data = next((v for v in data.values() if isinstance(v, list)), data)
+    return data
 
 
 def split_sentences(text):
@@ -59,8 +95,7 @@ def chunk_text(text, n):
 
 
 def plan(src, platform):
-    """Ordered list of (focus, facts, kind). kind=story is fact-checked strictly."""
-    P = config.PLATFORMS[platform]
+    """Ordered list of (focus, facts, kind). kind=outro is fixed text (no AI request)."""
     ctx = f'{src["title"]} ({src["year"]}, {src["category"]})'
     secs = [("Hook and introduction", src["intro"][:3000], "intro")]
     n_story = 3 if platform == "tiktok" else max(8, min(len(src["plot"]) // 600, 16))
@@ -74,15 +109,25 @@ def plan(src, platform):
         for k, v in src["extras"].items():
             secs.append((topics.get(k, k.title()), v[:3500], "extra"))
         secs.append(("Ending explained and what the story means (analysis only, no new events)", src["plot"][-2500:], "analysis"))
-    secs.append(("Closing thoughts and call to subscribe", src["intro"][:1500], "outro"))
+    secs.append(("Closing and call to action", "", "outro"))
     return ctx, secs
 
 
+def section_key(ctx, focus, facts, kind, chars, platform):
+    raw = f"v3|{platform}|{ctx}|{focus}|{kind}|{chars}|{hashlib.sha1(facts.encode('utf-8')).hexdigest()}"
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()
+
+
+def cta_section(platform):
+    return dict(title="Closing and call to action", kind="outro", items=[dict(my=m, en=e) for m, e in CTA.get(platform, CTA["youtube"])])
+
+
 def write_section(ctx, focus, facts, kind, chars, prev, platform):
-    sys = ("You are a Burmese movie/anime recap narrator. Write natural, vivid spoken Burmese (Myanmar Unicode). "
+    sys = ("You are a Burmese recap narrator for movies, anime, cartoons, donghua, dramas and TV series. Write natural, vivid spoken Burmese (Myanmar Unicode). "
            "STRICT: use ONLY facts in SOURCE. Never invent characters, names, places, events or dates. "
            "Interpretation and mood are allowed only if clearly marked as opinion ('ကျွန်တော့်အမြင်အရ').")
-    tk = " This is a short vertical video: punchy, fast pacing, strong hook." if platform == "tiktok" else ""
+    tk = (" This is a short vertical video: punchy, fast pacing, strong hook, short sentences, a cliffhanger feel; no long analysis."
+          if platform == "tiktok" else " This is a long-form video: build the story calmly, scene by scene, with natural transitions.")
     prompt = f"""WORK: {ctx}
 SECTION: {focus}
 SOURCE:
@@ -93,40 +138,123 @@ Write about {chars} Burmese characters of narration for this section.{tk}
 Return JSON array. Each item: {{"my": "one Burmese sentence ending with ။", "en": "natural English subtitle, max 84 chars"}}.
 Keep names exactly as in SOURCE (English spelling) inside Burmese text."""
     items = parse_json(llm(prompt, sys))
-    return [dict(my=i["my"].strip(), en=i["en"].strip()) for i in items if i.get("my") and i.get("en")]
+    return [dict(my=i["my"].strip(), en=i["en"].strip()) for i in items if isinstance(i, dict) and i.get("my") and i.get("en")]
 
 
-def factcheck(items, facts):
+# ---- fact check: local and free by default
+_STOP = {"the", "this", "that", "these", "those", "and", "but", "when", "while", "after", "before", "then", "later", "soon", "now", "here", "there", "once", "with",
+         "his", "her", "their", "its", "our", "they", "she", "he", "we", "you", "all", "one", "two", "three", "meanwhile", "however", "finally", "eventually",
+         "suddenly", "together", "instead", "because", "although", "though", "since", "during", "from", "into", "over", "under", "what", "who", "why", "how",
+         "part", "story", "chapter", "episode", "season", "opinion", "in", "on", "at", "as", "for", "of", "to", "by", "it", "if", "so", "yet", "not", "no", "yes",
+         "myanmar", "burmese", "english"}
+_PROPER = re.compile(r"(?<![.!?]\s)(?<!^)\b([A-Z][A-Za-z'\u2019\-]{2,})\b")
+_LATIN = re.compile(r"[A-Za-z][A-Za-z'\u2019\-]{2,}")
+_NUM = re.compile(r"(?<![\w.])\d{2,4}(?![\w])")
+
+
+def _has_token(w, facts_l):
+    return bool(w) and re.search(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])", facts_l) is not None
+
+
+def _supported(word, facts_l):
+    """Whole-token match: 'Ann' is not supported by 'Joanna'. Possessive and plural forms of a name in the source still count."""
+    w = word.lower().strip("'\u2019-")
+    return (_has_token(w, facts_l) or (w.endswith("s") and _has_token(w[:-1], facts_l)) or (w.endswith("'s") and _has_token(w[:-2], facts_l))
+            or (w.endswith("\u2019s") and _has_token(w[:-2], facts_l)))
+
+
+def local_check(items, facts):
+    """Drop lines that name a person/place/number the SOURCE text does not contain. Deterministic, free, no request."""
+    f = facts.lower()
+    out = []
+    for x in items:
+        en, my = x.get("en", ""), x.get("my", "")
+        bad = False
+        for m in _PROPER.finditer(en):
+            if m.group(1).lower() not in _STOP and not _supported(m.group(1), f):
+                bad = True
+                break
+        if not bad:
+            for w in _LATIN.findall(re.sub(f"[{_MY_RANGE}]", " ", my)):
+                if w.lower() not in _STOP and not _supported(w, f) and not _is_brand(w):
+                    bad = True
+                    break
+        if not bad:
+            for n in _NUM.findall(en):
+                if n not in facts:
+                    bad = True
+                    break
+        if not bad:
+            out.append(x)
+    return out
+
+
+def _is_brand(w):  # words the narration is allowed to say on its own (channel / platform names)
+    return w.lower() in {"youtube", "facebook", "tiktok", "subscribe", "follow", "like", "share", "comment", "channel", "page", "recap", "ze"}
+
+
+def llm_factcheck(items, facts):
     numbered = "\n".join(f"{i}: {x['en']}" for i, x in enumerate(items))
     prompt = f"""SOURCE:\n{facts}\n\nSUBTITLE LINES:\n{numbered}\n
 Return JSON {{"unsupported": [indexes]}} listing lines that state concrete facts (names, events, places, numbers)
 NOT supported by SOURCE. Opinion/mood lines are fine. If all fine return {{"unsupported": []}}."""
     try:
-        bad = set(parse_json(llm(prompt)).get("unsupported", []))
-    except Exception:
+        bad = set(parse_json(llm(prompt), unwrap=False).get("unsupported", []))
+    except Exception as e:
+        if type(e).__name__ in ("QuotaPause",) or getattr(e, "kind", "") == "quota_wait":
+            raise  # never silently skip the check because the quota ran out
         return items
     return [x for i, x in enumerate(items) if i not in bad]
 
 
-def generate(src, platform, target_min=None, log=print):
+def factcheck(items, facts):
+    items = local_check(items, facts)
+    if os.getenv("NEXORA_LLM_FACTCHECK") == "1" and items:  # opt-in: costs one extra request per section
+        items = llm_factcheck(items, facts)
+    return items
+
+
+def generate(src, platform, target_min=None, log=print, store=None):
+    """Write the script section by section. ``store`` (optional) has ``get(idx, key) -> section|None`` and ``put(idx, key, section)``:
+    every finished section is saved at once and a saved section is never written (= paid for) again."""
     P = config.PLATFORMS[platform]
     target_min = target_min or P["target"]
     ctx, secs = plan(src, platform)
-    total_chars = target_min * 60 * config.CHARS_PER_SEC
-    per = int(total_chars / len(secs))
-    out, prev = [], ""
+    n_llm = max(1, sum(1 for s in secs if s[2] not in FIXED_KINDS))
+    per = int(target_min * 60 * config.CHARS_PER_SEC / n_llm)
+    out, prev, reused = [], "", 0
     for idx, (focus, facts, kind) in enumerate(secs):
+        if kind == "outro":
+            out.append(cta_section(platform))
+            continue
+        key = section_key(ctx, focus, facts, kind, per, platform)
+        saved = store.get(idx, key) if store else None
+        if saved is not None:
+            reused += 1
+            log(f"[script] {idx + 1}/{len(secs)} {focus[:40]} — reused from saved progress (no request)")
+            if saved["items"]:
+                out.append({"title": saved["title"], "kind": saved["kind"], "items": saved["items"], "_provider": saved.get("provider", "unknown")})
+                prev = saved["items"][-1]["my"]
+            continue
         log(f"[script] {idx + 1}/{len(secs)} {focus[:40]}")
-        items = write_section(ctx, focus, facts, kind, per, prev, platform)
-        if kind in ("story", "intro", "extra"):
-            items = factcheck(items, facts)
+        items = factcheck(write_section(ctx, focus, facts, kind, per, prev, platform), facts) if kind in ("story", "intro", "extra", "analysis") else \
+            write_section(ctx, focus, facts, kind, per, prev, platform)
+        used_provider = LLM_HOOK_PROVIDER() if callable(LLM_HOOK_PROVIDER) else "unknown"
+        sec = dict(title=focus, kind=kind, items=items, _provider=used_provider)
+        if store:
+            if callable(LLM_HOOK_PROVIDER):
+                store.put(idx, key, sec, provider=used_provider)
+            else:
+                store.put(idx, key, sec)  # compatible with existing custom stores
         if items:
-            out.append(dict(title=focus, kind=kind, items=items))
+            out.append(sec)
             prev = items[-1]["my"]
+    if reused:
+        log(f"[script] {reused} section(s) came from saved progress; no request was spent on them")
     return out
 
 
-def extend(src, platform, sections, need_sec, log=print):
+def extend(src, platform, sections, need_sec, log=print, on_section=None):
     """Add analysis sections (no new plot facts) when measured audio is shorter than the minimum."""
     ctx, _ = plan(src, platform)
     n = 0
@@ -141,4 +269,6 @@ def extend(src, platform, sections, need_sec, log=print):
             sections.insert(len(sections) - 1, dict(title=focus, kind="analysis", items=items))
             n += 1
             need_sec -= 420
+            if on_section:
+                on_section(sections)  # persist each extension immediately
     return n
