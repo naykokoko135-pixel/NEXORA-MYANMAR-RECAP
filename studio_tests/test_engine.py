@@ -42,7 +42,9 @@ class SourceValidationTests(unittest.TestCase):
         self.assertEqual(self.names(make_src("Frieren", "Anime", "JP")), set())
         self.assertEqual(self.names(make_src("Soul Land", "Donghua", "CN")), set())
         self.assertEqual(self.names(make_src("Heist", "International Movies", "en", genres=["Crime"], catalog="TMDB")), set())
-        self.assertEqual(self.names(pipeline.research_mod_fixture() if hasattr(pipeline, "research_mod_fixture") else fx.SRC, "tiktok"), set())
+        fixture = dict(fx.SRC)
+        fixture.update(category="3D Animation", country="NL", hint="film")
+        self.assertEqual(self.names(fixture, "tiktok"), set())
 
     def test_india_is_excluded(self):
         for c in ("IN", "hi", "ta"):
@@ -112,7 +114,14 @@ class EngineBase(unittest.TestCase):
         settings.save_automation({**settings.AUTOMATION_DEFAULTS})
 
     def project(self, **kw):
-        p = store.create_project("tiktok", kw.pop("title", "Big Buck Bunny"), research=kw.pop("research", None), **kw)
+        research = kw.pop("research", None)
+        # Test projects that start with a preloaded research fixture must carry that fixture's
+        # category/year; otherwise source validation can be run against a blank/default category.
+        if research:
+            kw.setdefault("category", research.get("category", ""))
+            kw.setdefault("year", research.get("year"))
+            kw.setdefault("country", research.get("country", ""))
+        p = store.create_project("tiktok", kw.pop("title", "Big Buck Bunny"), research=research, **kw)
         return p
 
 
@@ -256,7 +265,9 @@ class RealPipelineTests(EngineBase):
         P = dict(config.PLATFORMS["tiktok"])
         try:
             config.PLATFORMS["tiktok"] = {**P, "min": 0.3, "max": 7}
-            p = self.project(research=dict(fx.SRC))
+            fixture = dict(fx.SRC)
+            fixture.update(category="3D Animation", country="NL", hint="film")
+            p = self.project(research=fixture, category="3D Animation", year=2008, country="NL")
             pipeline.save_script(p["id"], fx.sections()[:2], provider="fixture")
             store.enqueue(p["id"], "tiktok", "research", trigger="manual")
             self.engine.start()

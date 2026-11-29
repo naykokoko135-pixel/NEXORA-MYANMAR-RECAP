@@ -24,6 +24,11 @@ SHORT_WAIT_MAX_S = 90  # a per-minute limit that clears within this time is wait
 _gem_lock = threading.Lock()
 _gem_last = [0.0]
 _stats_lock = threading.Lock()
+_call_context = threading.local()
+
+
+def last_provider() -> str:
+    return getattr(_call_context, "provider", "unknown")
 
 
 class ProviderError(RuntimeError):
@@ -195,6 +200,7 @@ def complete(prompt: str, system: str = "", json_mode: bool = True, *, retries: 
     """
     if mock_enabled():
         from . import mock_ai
+        _call_context.provider = "mock"
         _record("mock", True)
         return mock_ai.respond(prompt, system, json_mode)
     cfg, usable = _live_order()
@@ -203,7 +209,7 @@ def complete(prompt: str, system: str = "", json_mode: bool = True, *, retries: 
         raise ProviderError("none", "not_configured", "No AI provider configured (set OPENAI_API_KEY or GEMINI_API_KEY)")
     live = [p for p in usable if not quota.get_pause(p)]
     if not live:
-        raise QuotaPause(min(quota.get_pause(p)["until"] for p in usable), "No request was sent.")
+        raise QuotaPause(max(quota.get_pause(p)["until"] for p in usable), "No request was sent.")
     key = hashlib.sha256(f"{system}\x00{prompt}\x00{json_mode}".encode("utf-8")).hexdigest()
     return _singleflight(key, lambda: _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose))
 
@@ -217,6 +223,7 @@ def _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose):
         for attempt in range(retries + 1):
             try:
                 out = _call(prov, prompt, system, json_mode, model)
+                _call_context.provider = prov
                 _record(prov, True)
                 quota.record(prov, True, 200, purpose)
                 store.clear_alert("ai_not_configured")
@@ -240,7 +247,7 @@ def _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose):
                 time.sleep(2 * (attempt + 1))
     paused = [quota.get_pause(p) for p in usable if quota.get_pause(p)]
     if paused and len(paused) == len(usable):
-        until = min(p["until"] for p in paused)
+        until = max(p["until"] for p in paused)
         store.raise_alert("ai_quota", "warn", f"AI quota reached on every provider; jobs are paused until {core.fmt_bkk(until)} and keep their saved progress.")
         raise QuotaPause(until, " | ".join(errors)[:160])
     raise ProviderError("all", "server", "All providers failed: " + " | ".join(errors)[:500])
@@ -286,3 +293,4 @@ def install_script_hook():
     """Route the existing script generator through this router (Telegram/GitHub-Actions flows are unaffected)."""
     from .base import script
     script.LLM_HOOK = complete
+    script.LLM_HOOK_PROVIDER = last_provider

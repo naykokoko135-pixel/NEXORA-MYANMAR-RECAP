@@ -46,8 +46,8 @@ class _SectionStore:
     def get(self, idx, key):
         return store.get_script_section(self.pid, idx, key)
 
-    def put(self, idx, key, section):
-        store.put_script_section(self.pid, idx, key, section)
+    def put(self, idx, key, section, provider="unknown"):
+        store.put_script_section(self.pid, idx, key, section, provider=provider)
 
 
 class Cancelled(Exception):
@@ -123,13 +123,13 @@ def stage_research(ctx: Ctx):
     src = store.research_of(ctx.pid)
     if not src or not src.get("plot"):
         ctx.log(f"Resolving '{ctx.row['title']}' against catalogs + Wikipedia")
-        ckey = f"resolve|{ctx.row['title']}|{ctx.row['category'] or ''}"
+        ckey = f"resolve|{ctx.row['title']}|{ctx.row.get('year') or ''}|{ctx.row['category'] or ''}"
         src = store.cache_get_research(ckey)
         if src:
             ctx.log("Research served from the local cache (no network requests)")
         else:
             try:
-                src = research_mod.resolve_title(ctx.row["title"], ctx.platform, ctx.log)
+                src = research_mod.resolve_title(ctx.row["title"], ctx.platform, ctx.log, year=ctx.row.get("year"), category=ctx.row.get("category") or None)
             except Exception as e:
                 raise StageError(f"Research failed: {e}", recoverable=_is_network(e))
             if src.get("plot"):
@@ -161,7 +161,11 @@ def script_stats(sections) -> dict:
 
 def save_script(pid: int, sections, provider=None, edited=False) -> dict:
     row = store.get_row(pid)
-    doc = {"sections": sections, "provider": provider, "edited": edited, "saved": time.time()}
+    section_providers = [str(s.get("_provider") or "unknown") for s in sections]
+    clean_sections = [{k: v for k, v in s.items() if k != "_provider"} for s in sections]
+    mock_origin = "mock" in section_providers or provider == "mock"
+    doc = {"sections": clean_sections, "provider": "mock" if mock_origin else provider, "section_providers": section_providers,
+           "mock_origin": mock_origin, "publishable": not mock_origin, "edited": edited, "saved": time.time()}
     store.write_json_file(pid, "script", "script.json", doc)
     txt = store.project_path(pid) / "script_my.txt"
     txt.write_text("\n\n".join(f"{s['title']}\n" + " ".join(i["my"] for i in s["items"]) for s in sections), "utf-8")
@@ -478,7 +482,8 @@ def stage_publish(ctx: Ctx):
     _no_duplicate_upload(ctx, v)
     meta = publisher.build_metadata(project, store.research_of(ctx.pid), credits, ctx.cfg)
     mode = settings.effective_publish_mode(ctx.cfg.get("publish_mode", "draft"))
-    if (script_doc(ctx.pid) or {}).get("provider") == "mock":
+    saved_script = script_doc(ctx.pid) or {}
+    if saved_script.get("mock_origin") or saved_script.get("provider") == "mock" or "mock" in (saved_script.get("section_providers") or []):
         mode = "draft"  # placeholder narration from the offline mock provider must never be uploaded
         ctx.log("Script was produced by the offline mock AI provider: publishing is forced to draft", "warn")
     res = publisher.publish(project, v, meta, mode, ctx.log)

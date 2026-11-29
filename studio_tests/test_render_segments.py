@@ -181,6 +181,15 @@ class ReviewFixTests(unittest.TestCase):
         c = renderer._signature(sc, 360, 640, 24, 24, None, None, extra="sub=none|audio=2:1")
         self.assertEqual(len({a, b, c}), 3)
 
+    def test_signature_changes_for_scene_edits_and_segment_plan(self):
+        base = scenes()
+        changed_scene = scenes()
+        changed_scene[0]["zoom"] = 1.2
+        a = renderer._signature(base, 360, 640, 24, 24, None, None, segments=[(0, 3, 0.0, 6.0)])
+        b = renderer._signature(changed_scene, 360, 640, 24, 24, None, None, segments=[(0, 3, 0.0, 6.0)])
+        c = renderer._signature(base, 360, 640, 24, 24, None, None, segments=[(0, 2, 0.0, 4.0), (2, 6, 4.0, 12.0)])
+        self.assertEqual(len({a, b, c}), 3)
+
     def test_end_card_renders_without_captions(self):
         with tempfile.TemporaryDirectory() as d:
             a, out = Path(d) / "a.mp3", Path(d) / "o.mp4"

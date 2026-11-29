@@ -246,9 +246,11 @@ def pick_daily(date=None, log=print):
     return picks
 
 
-def _tvmaze_resolve(title):
-    """Exactly one exact-name match, or an error. /search/shows is used (singlesearch returns an arbitrary show when names collide)."""
-    hits = [r["show"] for r in get("https://api.tvmaze.com/search/shows", params={"q": title}) if norm(r["show"].get("name")) == norm(title)]
+def _tvmaze_resolve(title, year=None):
+    """Exactly one exact-name/year match, or an error. /search/shows avoids arbitrary collision selection."""
+    hits = [r["show"] for r in get("https://api.tvmaze.com/search/shows", params={"q": title})
+            if norm(r["show"].get("name")) == norm(title)
+            and (year is None or _tvmaze_item(r["show"]).get("year") is not None and int(_tvmaze_item(r["show"])["year"]) == int(year))]
     if not hits:
         return None
     if len(hits) > 1:
@@ -269,15 +271,20 @@ def _tvmaze_resolve(title):
     return c
 
 
-def resolve_title(title, platform, log=print):
-    """User-supplied title: infer category from catalogs, then verify. No guessing on ambiguity."""
+def resolve_title(title, platform, log=print, year=None, category=None):
+    """Resolve an exact catalog title, optionally constrained by release year and requested category."""
     c = None
+    requested_year = int(year) if str(year or "").isdigit() else None
     try:
         q = 'query($s:String){Page(perPage:5){media(type:ANIME,search:$s,isAdult:false){title{romaji english} startDate{year} countryOfOrigin format genres popularity siteUrl}}}'
         for m in get("https://graphql.anilist.co", json_body={"query": q, "variables": {"s": title}})["data"]["Page"]["media"]:
             names = [m["title"]["english"], m["title"]["romaji"]]
-            if norm(title) in [norm(n) for n in names if n]:
-                cat = "Donghua" if m["countryOfOrigin"] == "CN" else "Anime"
+            media_year = (m.get("startDate") or {}).get("year")
+            media_cat = "Donghua" if m.get("countryOfOrigin") == "CN" else "Anime"
+            if (norm(title) in [norm(n) for n in names if n]
+                    and (requested_year is None or media_year == requested_year)
+                    and (not category or category == media_cat)):
+                cat = media_cat
                 c = dict(title=m["title"]["english"] or m["title"]["romaji"], alt=m["title"]["romaji"],
                          year=m["startDate"]["year"], country=m["countryOfOrigin"], kind=m["format"], genres=m["genres"],
                          popularity=m["popularity"], catalog="AniList", url=m["siteUrl"], hint="anime", category=cat)
@@ -287,7 +294,12 @@ def resolve_title(title, platform, log=print):
     if not c and config.TMDB_ENABLED:
         for r in tmdb("/search/multi", query=title)["results"]:
             if r.get("media_type") in ("movie", "tv") and norm(r.get("title") or r.get("name")) == norm(title):
-                c = _tm(r, r["media_type"], "film" if r["media_type"] == "movie" else "TV series")
+                candidate = _tm(r, r["media_type"], "film" if r["media_type"] == "movie" else "TV series")
+                if requested_year is not None and candidate.get("year") != requested_year:
+                    continue
+                if category and category not in ("Anime", "Donghua") and category != ("Cartoon" if 16 in candidate["genres"] else ("International Movies" if r["media_type"] == "movie" else ("Drama" if 18 in candidate["genres"] else "TV Series"))):
+                    continue
+                c = candidate
                 if 16 in c["genres"]:
                     c["category"] = "Cartoon"
                 elif r["media_type"] == "movie":
@@ -297,7 +309,7 @@ def resolve_title(title, platform, log=print):
                 break
     if not c:  # free fallbacks without any API key: TVmaze (series), Wikidata (films)
         try:
-            c = _tvmaze_resolve(title)
+            c = _tvmaze_resolve(title, requested_year)
         except RuntimeError:
             raise  # ambiguous / ineligible: never guess
         except Exception as e:
@@ -311,6 +323,10 @@ def resolve_title(title, platform, log=print):
         raise RuntimeError(f"'{title}' ကို catalog တွေမှာ တိတိကျကျ မတွေ့ပါ (ခန့်မှန်းမလုပ်ပါ)")
     if c["country"] in INDIA_LANGS or c["country"] == "IN":
         raise RuntimeError("India titles မလုပ်ရပါ")
+    if requested_year is not None and (c.get("year") is None or int(c["year"]) != requested_year):
+        raise RuntimeError(f"Catalog year mismatch: requested {requested_year}, found {c.get('year')}")
+    if category and c.get("category") != category:
+        raise RuntimeError(f"Category mismatch: requested {category}, catalog identifies {c.get('category')}")
     v = verify(c, platform)
     if not v:
         raise RuntimeError("Wikipedia source မလုံလောက်/ရှင်းလင်းမှုမရှိပါ")
