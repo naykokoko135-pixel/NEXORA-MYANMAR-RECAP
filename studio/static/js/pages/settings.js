@@ -16,7 +16,7 @@ const KEY_PORTALS = {
   KAGGLE_KEY: ['Kaggle Settings', 'https://www.kaggle.com/settings'],
   TELEGRAM_BOT_TOKEN: ['BotFather', 'https://t.me/BotFather'],
 };
-const RENDER_ENV_URL = 'https://dashboard.render.com/web/srv-dbth5867bikc73clagmg/env';
+function renderEnvLink(url) { return url ? externalLink(url, 'Change on Render ↗') : h('span', { class: 'muted sm' }, 'Render service link unavailable; open the correct service in Render Dashboard.'); }
 function externalLink(url, label) {
   return h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', class: 'link sm' }, label);
 }
@@ -62,7 +62,7 @@ export default async function page(ctx) {
         h('div', { class: 'banner info' }, icon('key'), h('div', {},
           h('b', {}, 'API Key ပြောင်းရန်'),
           h('p', { class: 'sm' }, 'Key အသစ်ရယူရန် Link ကို အောက်မှာနှိပ်ပါ။ Key ကို Render Environment ထဲမှာ ပြောင်းပြီး Save လုပ်ပါ။ ဒီစာမျက်နှာက Key အပြည့်အစုံကို မဖတ်/မဖော်ပြပါ။'),
-          externalLink(RENDER_ENV_URL, 'Open Render Environment · API Keys ပြင်ရန်'))),
+          renderEnvLink(s.render_env_url))),
         env.length ? dataTable([
           { label: 'Name', render: (e) => h('code', { class: 'mono' }, e.name) },
           { label: 'Status', render: (e) => badge(e.present ? 'Set' : 'Missing', e.present ? 'ok' : 'warn') },
@@ -95,7 +95,7 @@ export default async function page(ctx) {
         const keyName = ({gemini:'GEMINI_API_KEY',groq:'GROQ_API_KEY',cloudflare:'CLOUDFLARE_API_TOKEN',openrouter:'OPENROUTER_API_KEY',deepseek:'DEEPSEEK_API_KEY',cohere:'COHERE_API_KEY',openai:'OPENAI_API_KEY'})[p.id];
         const keyPortal = KEY_PORTALS[keyName];
         return h('div', { class: 'prov' }, h('div', { class: 'row between' }, h('b', {}, (p.label || p.id)), badge(p.configured ? 'Configured' : 'Not configured', p.configured ? 'ok' : 'err')),
-          keyPortal ? h('p', { class: 'sm muted' }, 'API key: ', externalLink(keyPortal[1], 'Get / manage key ↗'), ' · ', externalLink(RENDER_ENV_URL, 'Change on Render ↗')) : null,
+          keyPortal ? h('p', { class: 'sm muted' }, 'API key: ', externalLink(keyPortal[1], 'Get / manage key ↗'), ' · ', renderEnvLink(d.render_env_url)) : null,
           field('Model', inp), dl, h('p', { class: 'muted sm' }, `${p.calls ?? 0} calls · ${p.failures ?? 0} failures${p.last_ok ? ' · last OK ' + fmtRel(p.last_ok) : ''}`),
           p.last_error ? h('p', { class: 'txt-err sm' }, `Last error: ${p.last_error}`) : null, h('div', { class: 'row' }, test, res));
       });
