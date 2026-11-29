@@ -123,10 +123,13 @@ def _file_id(p) -> str:
         return "-"
 
 
-def _signature(scenes, W, H, fps, crf, cues, end_card, extra="") -> str:
-    raw = json.dumps([[round(s["start"], 3), round(s["end"], 3), s.get("section"), s.get("asset_id")] for s in scenes], separators=(",", ":"))
-    raw += f"|{W}x{H}@{fps}|{crf}|{extra}|{json.dumps(end_card)}|" + json.dumps([[c.get("start"), c.get("end"), c.get("my")] for c in (cues or [])], ensure_ascii=False)
-    return hashlib.sha1(raw.encode("utf-8")).hexdigest()
+def _signature(scenes, W, H, fps, crf, cues, end_card, extra="", segments=None) -> str:
+    # Include every scene field (crop, motion, transitions, text, asset refs, timing) and exact segment plan.
+    raw = json.dumps(scenes, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+    raw += f"|{W}x{H}@{fps}|{crf}|{extra}|{json.dumps(end_card, sort_keys=True, ensure_ascii=False, default=str)}"
+    raw += "|" + json.dumps(cues or [], sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+    raw += "|" + json.dumps(segments or [], sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _duration(path) -> float:
@@ -158,7 +161,7 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
     en_cues = parse_srt(srt_en) if (burn_subs and not cues and srt_en and Path(srt_en).exists()) else []
     mode = "none" if not burn_subs else ("my" if cues else ("en" if en_cues else "none"))
     sig = _signature(scenes, W, H, fps, crf, (cues if mode == "my" else en_cues) or None, end_card,
-                     extra=f"sub={mode}|audio={_file_id(audio)}|bgm={int(bool(bgm))}")
+                     extra=f"sub={mode}|audio={_file_id(audio)}|bgm={int(bool(bgm))}", segments=segs)
     mf = wd / "manifest.json"
     done = {}
     try:
