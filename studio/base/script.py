@@ -34,6 +34,7 @@ CTA = {
 
 
 LLM_HOOK = None  # set by studio.providers to route generation through OpenAI/Gemini with fallback, quota pause and dedupe
+LLM_HOOK_PROVIDER = None  # returns the provider used by the most recent LLM call in this worker thread
 
 
 def llm(prompt, system="", json_mode=True, tries=5):
@@ -232,15 +233,19 @@ def generate(src, platform, target_min=None, log=print, store=None):
             reused += 1
             log(f"[script] {idx + 1}/{len(secs)} {focus[:40]} — reused from saved progress (no request)")
             if saved["items"]:
-                out.append(saved)
+                out.append({**saved, "_provider": saved.get("provider", "unknown")})
                 prev = saved["items"][-1]["my"]
             continue
         log(f"[script] {idx + 1}/{len(secs)} {focus[:40]}")
         items = factcheck(write_section(ctx, focus, facts, kind, per, prev, platform), facts) if kind in ("story", "intro", "extra", "analysis") else \
             write_section(ctx, focus, facts, kind, per, prev, platform)
-        sec = dict(title=focus, kind=kind, items=items)
+        used_provider = LLM_HOOK_PROVIDER() if callable(LLM_HOOK_PROVIDER) else "unknown"
+        sec = dict(title=focus, kind=kind, items=items, _provider=used_provider)
         if store:
-            store.put(idx, key, sec)  # saved immediately, before the next request
+            if callable(LLM_HOOK_PROVIDER):
+                store.put(idx, key, sec, provider=used_provider)
+            else:
+                store.put(idx, key, sec)  # compatible with existing custom stores
         if items:
             out.append(sec)
             prev = items[-1]["my"]
