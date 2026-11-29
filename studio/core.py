@@ -291,13 +291,14 @@ def system_info() -> dict:
         ("NEXORA_CRON_TOKEN", "Token for the external scheduler tick endpoint", "wake-up scheduling"),
         ("R2_BUCKET", "Cloudflare R2 bucket for large files", "large-file delivery"),
     ]
+    env_aliases = {"TMDB_API_READ_ACCESS_TOKEN": ("TMDB_API_READ_ACCESS_TOKEN", "TMDB_API_KEY")}
     return {
         "ffmpeg": {"ok": bool(ffmpeg), "version": ver}, "ffprobe": bool(shutil.which("ffprobe")),
         "cpu_count": cpus, "mem_total_mb": total_mb, "mem_free_mb": avail_mb, "disk": dk,
         "gpu": gpu_info(), "persistence": persistence(),
         "executor": {"can_render_local": not reasons, "reasons": reasons},
         "resolutions": resolution_support(total_mb, cpus),
-        "env": [{"name": n, "present": bool(os.getenv(n)), "purpose": p, "required_for": r} for n, p, r in env_catalog],
+        "env": [{"name": n, "present": any(bool(os.getenv(k, "").strip()) for k in env_aliases.get(n, (n,))), "purpose": p, "required_for": r} for n, p, r in env_catalog],
         "timezone": TZ_NAME, "python": sys.version.split()[0], "version": VERSION,
     }
 
