@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from aiohttp import web
@@ -154,6 +155,20 @@ class ProjectFlowTests(ApiBase):
         r = await self.client.put("/api/platforms/youtube", json={"target_min": 50, "resolution": "1080p"}, headers=self.h)
         self.assertEqual(r.status, 200)
         self.assertEqual((await r.json())["target_min"], 50)
+
+    async def test_verify_passes_requested_year_and_category_to_resolver(self):
+        with mock.patch.object(api.research_mod, "resolve_title", return_value=fx.SRC) as resolve:
+            r = await self.post("/api/research/verify", json={"title": "ONE PIECE", "year": 1999, "category": "Anime", "platform": "youtube"})
+        self.assertEqual(r.status, 200, await r.text())
+        resolve.assert_called_once_with("ONE PIECE", "youtube", year=1999, category="Anime")
+
+    async def test_verify_reports_upstream_failure_separately_from_not_found(self):
+        with mock.patch.object(api.research_mod, "resolve_title", side_effect=RuntimeError("catalog provider timeout")):
+            r = await self.post("/api/research/verify", json={"title": "ONE PIECE", "year": 1999, "category": "Anime", "platform": "youtube"})
+        data = await r.json()
+        self.assertEqual(data["status"], "provider_unavailable")
+        self.assertFalse(data["verified"])
+
 
     async def test_script_edit_invalidates_downstream_and_subtitle_validation(self):
         p = await self.new_project()
