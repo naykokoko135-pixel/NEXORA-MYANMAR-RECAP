@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .base import render as base
-from . import subtitles_ass
+from . import editing, subtitles_ass
 
 
 def ascii_safe(text: str, limit: int = 60) -> str:
@@ -48,6 +48,30 @@ def band_height(W: int, H: int) -> int:
     return _even(W) if H > W else H
 
 
+def _motion_zoompan(motion, frames, W, Bh, fps):
+    n = max(frames, 1)
+    z, x, y = "1.0", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+    if motion == "zoom_out":
+        z = "max(1.15-0.0007*on,1.0)"
+    elif motion == "pan_left":
+        z, x = "1.12", f"(iw-iw/zoom)*(1-on/{n})"
+    elif motion == "pan_right":
+        z, x = "1.12", f"(iw-iw/zoom)*on/{n}"
+    elif motion == "pan_up":
+        z, y = "1.12", f"(ih-ih/zoom)*(1-on/{n})"
+    else:
+        z = "min(1.0+0.0007*on,1.15)"
+    return f"zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={W}x{Bh}:fps={fps}"
+
+
+def _transition_filters(sc, d):
+    f = sc.get("fade", 0.4)
+    kin, kout = sc.get("transition_in", "fade"), sc.get("transition_out", "fade")
+    col = "white" if kin == "flash" else "black"
+    din = f * 0.6 if kin == "flash" else (f * 1.5 if kin == "dip_black" else f)
+    return [f"fade=t=in:d={din:.3f}:color={col}", f"fade=t=out:st={max(d - f, 0):.3f}:d={(f * 1.5 if kout == 'dip_black' else f):.3f}"]
+
+
 def _clip(args):
     i, sc, total, title, sec_title, W, H, fps, wd, asset, channel, run, cancel = args
     cancel()
@@ -58,20 +82,27 @@ def _clip(args):
     Bh = band_height(W, H)
     fs = max(18, int(min(W, Bh) * 0.06))
     max_title = 26 if H > W else 48
+    motion = sc.get("motion", "zoom_in")
     vf = []
     if asset:
         bw, bh = _even(W * 1.5), _even(Bh * 1.5)
         src = ["-i", asset["path"]]
-        vf.append(f"scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},"
-                  f"zoompan=z='min(1.0+0.0006*on,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={W}x{Bh}:fps={fps}")
+        vf.append(f"scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},{_motion_zoompan(motion, frames, W, Bh, fps)}")
         vf.append("drawbox=x=0:y=0:w=iw:h=ih*0.2:color=black@0.5:t=fill")
     else:
         hue = (sc.get("section", 0) * 0.137 + 0.55) % 1.0
-        src = ["-f", "lavfi", "-i", f"gradients=s={W}x{Bh}:r={fps}:c0={base._hex(hue)}:c1={base._hex(hue + 0.12, 0.6, 0.2)}:d={d + 1:.3f}:speed=0.015"]
+        gtype, gspeed = editing.GRADIENT.get(motion, ("linear", 0.02))
+        src = ["-f", "lavfi", "-i", f"gradients=s={W}x{Bh}:r={fps}:c0={base._hex(hue)}:c1={base._hex(hue + 0.12, 0.6, 0.2)}:d={d + 1:.3f}:speed={gspeed}:type={gtype}"]
     if base.FONT:
-        vf += [f"drawtext=fontfile={base.FONT}:text='{_esc(ascii_safe(title, max_title))}':fontsize={fs}:fontcolor=white@0.92:x=w*0.05:y=h*0.05",
+        # cinematic text: the small title eases in on every scene; the section card slides up and fades on the first scene of a section
+        vf += [f"drawtext=fontfile={base.FONT}:text='{_esc(ascii_safe(title, max_title))}':fontsize={fs}:fontcolor=white:alpha='0.92*min(1,t/0.5)':x='w*0.05-(1-min(1,t/0.6))*w*0.05':y=h*0.05",
                f"drawtext=fontfile={base.FONT}:text='{_esc(sec_title)}':fontsize={int(fs * 0.6)}:fontcolor=white@0.7:x=w*0.05:y=h*0.05+{int(fs * 1.45)}",
                f"drawtext=fontfile={base.FONT}:text='{_esc(channel)}':fontsize={int(fs * 0.5)}:fontcolor=white@0.5:x=w-tw-w*0.04:y=h*0.95"]
+        label = ascii_safe(sc.get("label", ""), 40 if H > W else 60)
+        if sc.get("title_anim") == "slide_up" and label and d > 1.5:
+            hold = min(3.2, d - 0.6)
+            vf.append(f"drawtext=fontfile={base.FONT}:text='{_esc(label)}':fontsize={int(fs * 1.25)}:fontcolor=white:borderw=3:bordercolor=black@0.6:"
+                      f"x=(w-tw)/2:y='h*0.30+(1-min(1,t/0.7))*h*0.06':alpha='if(lt(t,0.7),t/0.7,if(gt(t,{hold:.2f}),max(0,({hold + 0.6:.2f}-t)/0.6),1))':enable='lt(t,{hold + 0.6:.2f})'")
         if asset and asset.get("attribution_required"):
             credit = ascii_safe(f"Image: {asset.get('title', '')} - {asset.get('attribution', '')} ({asset.get('license', '')})", 110)
             vf += ["drawbox=x=0:y=ih*0.90:w=iw:h=ih*0.045:color=black@0.55:t=fill",
@@ -79,7 +110,7 @@ def _clip(args):
     done_w = sc["end"] / max(total, 1)
     vf.append("drawbox=x=0:y=ih-8:w=iw:h=8:color=white@0.15:t=fill")
     vf.append(f"drawbox=x=0:y=ih-8:w=iw*{done_w:.5f}:h=8:color=white@0.85:t=fill")
-    vf.append(f"fade=t=in:d=0.4,fade=t=out:st={max(d - 0.4, 0):.3f}:d=0.4")
+    vf += _transition_filters(sc, d)
     if Bh != H:
         vf.append(f"pad={W}:{H}:0:{(H - Bh) // 2}:black")
     cmd = ["ffmpeg", "-y", "-v", "error", "-threads", THREADS, *src, "-frames:v", str(frames), "-vf", ",".join(vf), "-r", str(fps), "-c:v", "libx264", "-preset", "veryfast",
@@ -102,7 +133,7 @@ def plan_segments(scenes, fps, seg_s=None):
 
 
 def _signature(scenes, W, H, fps, crf, cues, end_card, extra="") -> str:
-    raw = json.dumps([[round(s["start"], 3), round(s["end"], 3), s.get("section"), s.get("asset_id")] for s in scenes], separators=(",", ":"))
+    raw = json.dumps([[round(s["start"], 3), round(s["end"], 3), s.get("section"), s.get("asset_id"), s.get("motion"), s.get("transition_in"), s.get("title_anim"), s.get("label")] for s in scenes], separators=(",", ":"))
     raw += f"|{W}x{H}@{fps}|{crf}|{extra}|{json.dumps(end_card)}|" + json.dumps([[c.get("start"), c.get("end"), c.get("my")] for c in (cues or [])], ensure_ascii=False)
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
@@ -121,7 +152,7 @@ def _segment_ok(path, expect_s) -> bool:
 
 
 def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, burn_subs=True, assets=None, fps=24, bgm=True, crf=24,
-           progress=lambda f, s="": None, run=default_run, cancel=lambda: None, workers=1, log=print, cues=None, end_card=None, segment_s=None):
+           progress=lambda f, s="": None, run=default_run, cancel=lambda: None, workers=1, log=print, cues=None, end_card=None, segment_s=None, sfx=True):
     """Segmented, low-memory render: scenes -> ~5 min verified video-only segments (resumable) -> one audio mix -> stream-copy mux.
 
     Subtitles: with ``cues`` (Burmese) a yellow time-synced ASS track is burned per segment; otherwise the English SRT is used.
@@ -130,6 +161,7 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
     wd = Path(workdir)
     wd.mkdir(parents=True, exist_ok=True)
     assets = assets or {}
+    editing.annotate(scenes, vertical=H > W)
     total_frames = round(scenes[-1]["end"] * fps)
     total = total_frames / fps
     segs = plan_segments(scenes, fps, segment_s)
@@ -204,13 +236,26 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
     mix = wd / "mix.m4a"
     if not (done.get("audio") and mix.exists() and mix.stat().st_size > 1000):
         ain = ["-i", str(audio)]
+        ev = editing.sfx_events(scenes) if sfx else []
+        parts, mix_in = [], ["[vo]"]
         if bgm:
             b = base.ensure_bgm(wd / "bgm.mp3")
             ain += ["-stream_loop", "-1", "-i", str(b)]
-            fc = ("[1:a]volume=0.3[bg];[0:a]asplit[vo][sc];[bg][sc]sidechaincompress=threshold=0.04:ratio=10:attack=20:release=400[duck];"
-                  "[vo][duck]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11[a]")
+            parts += ["[1:a]volume=0.3[bg]", "[0:a]asplit[vo][sc]", "[bg][sc]sidechaincompress=threshold=0.04:ratio=10:attack=20:release=400[duck]"]
+            mix_in.append("[duck]")
         else:
-            fc = "[0:a]loudnorm=I=-16:TP=-1.5:LRA=11[a]"
+            parts.append("[0:a]anull[vo]")
+        if ev:
+            w = editing.ensure_whoosh(wd / "whoosh.wav")
+            ain += ["-i", str(w)]
+            wi = len([x for x in ain if x == "-i"]) - 1
+            parts.append(f"[{wi}:a]asplit={len(ev)}" + "".join(f"[w{k}]" for k in range(len(ev))) if len(ev) > 1 else f"[{wi}:a]anull[w0]")
+            for k, t in enumerate(ev):
+                ms = int(t * 1000)
+                parts.append(f"[w{k}]adelay={ms}|{ms},volume=0.45[x{k}]")
+                mix_in.append(f"[x{k}]")
+        parts.append("".join(mix_in) + f"amix=inputs={len(mix_in)}:duration=first:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11[a]")
+        fc = ";".join(parts)
         rc, err = run(["ffmpeg", "-y", "-v", "error", "-threads", THREADS, *ain, "-filter_complex", fc, "-map", "[a]", "-t", f"{total:.3f}", "-c:a", "aac", "-b:a", "128k", "-ar", "44100", str(mix)])
         if rc != 0:
             raise RuntimeError("audio mix failed: " + err[-400:])
