@@ -308,10 +308,14 @@ async def r_verify(req):
 
     def work():
         try:
-            src = research_mod.resolve_title(title, platform)
+            src = research_mod.resolve_title(title, platform, year=d.get("year"), category=d.get("category"))
         except Exception as e:
-            return {"verified": False, "status": "not_found", "title": title, "original_title": title, "year": d.get("year"), "country": None, "category": d.get("category"), "genres": [],
-                    "wiki_url": None, "plot_chars": 0, "sources": [], "views_30d": 0, "checks": [{"name": "title found in catalogs + Wikipedia", "ok": False, "detail": str(e)[:200]}], "source_id": ""}
+            detail = str(e)[:200]
+            low = detail.lower()
+            status = "insufficient_sources" if "wikipedia source" in low or "source text" in low else (
+                "not_found" if "တိတိကျကျ မတွေ့" in detail or "no verifiable title" in low else "provider_unavailable")
+            return {"verified": False, "status": status, "title": title, "original_title": title, "year": d.get("year"), "country": None, "category": d.get("category"), "genres": [],
+                    "wiki_url": None, "plot_chars": 0, "sources": [], "views_30d": 0, "checks": [{"name": "title found in catalogs + Wikipedia", "ok": False, "detail": detail}], "source_id": ""}
         if d.get("category") in core.CATEGORIES:
             src["category"] = d["category"]
         v = pipeline.source_view(src, platform)
