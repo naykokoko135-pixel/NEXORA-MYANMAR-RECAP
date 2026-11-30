@@ -23,6 +23,7 @@ from . import db
 log = logging.getLogger("nexora.studio.backup")
 INTERVAL = max(60, int(os.getenv("NEXORA_BACKUP_INTERVAL_SECONDS", "300")))
 TIMEOUT = (10, 90)
+MAX_BACKUP_BYTES = 45 * 1024 * 1024  # stay below the Supabase Free standard-upload limit
 
 
 def _config():
@@ -65,6 +66,8 @@ def restore_if_missing() -> bool:
             log.info("No remote Studio backup exists yet; starting with a new database")
             return False
         response.raise_for_status()
+        if len(response.content) > MAX_BACKUP_BYTES:
+            raise RuntimeError("remote snapshot exceeds the configured upload size limit")
         path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(prefix="nexora-restore-", suffix=".sqlite3", dir=str(path.parent), delete=False) as f:
             tmp_path = Path(f.name)
@@ -116,6 +119,9 @@ def backup_now() -> bool:
         finally:
             dst.close()
             src.close()
+        if tmp_path.stat().st_size > MAX_BACKUP_BYTES:
+            log.warning("Remote Studio backup skipped: snapshot exceeds 45 MiB; use managed PostgreSQL for larger databases")
+            return False
         headers = {
             "Authorization": f"Bearer {cfg[1]}",
             "apikey": cfg[1],
