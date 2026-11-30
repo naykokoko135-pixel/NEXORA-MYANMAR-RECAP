@@ -119,7 +119,7 @@ class KaggleCase(unittest.TestCase):
 
     def finish_locally(self):
         out = self.tmp / "final.mp4"
-        renderer.render(self.spec["scenes"], self.audio, None, out, title="t", channel="c", W=360, H=640, workdir=self.wd, cues=CUES, bgm=False, fps=24, crf=26, segment_s=4.0, log=lambda *_: None)
+        renderer.render(self.spec["scenes"], self.audio, None, out, title=self.spec["title"], channel=self.spec["channel"], W=self.spec["W"], H=self.spec["H"], workdir=self.wd, cues=self.spec["cues"], burn_subs=self.spec["burn"], assets=self.spec["assets"], bgm=False, fps=self.spec["fps"], crf=self.spec["crf"], end_card=self.spec["end_card"], segment_s=self.spec["segment_s"], log=lambda *_: None)
         return out
 
     def assert_valid_mp4(self, out):
