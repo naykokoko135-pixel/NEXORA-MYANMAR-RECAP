@@ -129,7 +129,7 @@ def backup_now() -> bool:
             "x-upsert": "true",
         }
         with tmp_path.open("rb") as stream:
-            response = requests.put(_object_url(cfg), headers=headers, data=stream, timeout=TIMEOUT)
+            response = requests.post(_object_url(cfg), headers=headers, data=stream, timeout=TIMEOUT)
         response.raise_for_status()
         log.info("NEXORA Studio database snapshot uploaded")
         return True
