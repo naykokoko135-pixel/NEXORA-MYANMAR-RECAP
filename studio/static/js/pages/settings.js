@@ -132,6 +132,18 @@ export default async function page(ctx) {
   function loadStorage() {
     return loadView(stoBox, () => api.get('/api/storage'), (s) => {
       const projs = s.projects || [];
+      const storageTestResult = h('span', { class: 'muted sm', role: 'status' });
+      const storageTest = h('button', { class: 'btn', write: true, disabled: !s.media_storage?.configured || undefined,
+        title: s.media_storage?.configured ? 'Uploads a tiny private test file, downloads it, verifies it, then deletes it.' : 'Configure all NEXORA_MEDIA_S3_* variables first.',
+        onclick: async (e) => {
+          storageTestResult.textContent = 'Testing private storage…';
+          storageTestResult.className = 'muted sm';
+          const r = await act(() => api.post('/api/storage/test', {}), { btn: e.currentTarget });
+          if (!r) { storageTestResult.textContent = 'Test request failed.'; storageTestResult.className = 'txt-err sm'; return; }
+          storageTestResult.textContent = r.ok ? (r.message || 'Connection verified.') : (r.error || 'Storage test failed.');
+          storageTestResult.className = r.ok ? 'txt-ok sm' : 'txt-err sm';
+          loadStorage();
+        } }, icon('database', 14), 'Test media storage');
       const cleanup = h('button', { class: 'btn danger-ghost', write: true, onclick: async (e) => {
         const ok = await confirmDialog({ title: 'Clean temporary files?', message: 'Deletes temporary and work directories only. Finished project files are never deleted by this action.', items: [`Temp usage: ${fmtGB(s.temp_gb)}`], confirmText: 'Clean up' }); if (!ok) return;
         const r = await act(() => api.post('/api/storage/cleanup', {}), { btn: e.currentTarget, ok: (x) => `Freed ${Number(x.freed_mb).toFixed(1)} MB (${x.removed} item(s) removed)` }); if (r) loadStorage();
@@ -139,7 +151,11 @@ export default async function page(ctx) {
       return h('div', { class: 'stack' },
         s.persistent === false ? h('div', { class: 'banner warn' }, icon('alert'), h('div', {}, s.note || 'Storage is not persistent.')) : (s.note ? h('p', { class: 'muted sm' }, s.note) : null),
         h('div', { class: 'grid cols-4 kpis' }, [['Data directory', fmtGB(s.data_dir_gb)], ['Free disk', fmtGB(s.free_gb)], ['Temp files', fmtGB(s.temp_gb)], ['Persistent', s.persistent ? 'Yes' : 'No']].map(([l, v]) => h('div', { class: 'card kpi' }, h('span', { class: 'k-l' }, l), h('span', { class: 'k-v' }, v)))),
-        h('div', {}, cleanup),
+        h('div', { class: 'row' }, storageTest, cleanup, storageTestResult),
+        s.media_storage ? h('div', { class: 'stack sm' },
+          kv('Media provider', s.media_storage.provider || 'Not configured'),
+          kv('Remote storage', badge(s.media_storage.configured ? 'Configured — connection unverified' : 'Not configured', s.media_storage.configured ? 'warn' : 'muted')),
+          s.media_storage.last_error ? h('p', { class: 'txt-err sm' }, 'Last storage error: ' + s.media_storage.last_error) : null) : null,
         h('p', { class: 'lbl-s' }, 'Project storage'), projs.length ? dataTable([{ label: 'ID', render: (p) => `#${p.id}` }, { label: 'Title', render: (p) => p.title }, { label: 'Date', render: (p) => p.date }, { label: 'Platform', render: (p) => titleCase(p.platform) }, { label: 'Size', render: (p) => fmtSize(p.size) }], projs) : emptyState({ icon: 'folder', title: 'No project data stored' }));
     }, { n: 3 });
   }
