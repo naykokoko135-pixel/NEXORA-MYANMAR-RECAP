@@ -48,6 +48,15 @@ def _object_url(cfg):
     return f"{base}/storage/v1/object/{quote(bucket, safe='')}/nexora/studio.sqlite3"
 
 
+def _failure_detail(exc, cfg) -> str:
+    """Expose a short upstream diagnostic without ever logging the service key."""
+    response = getattr(exc, "response", None)
+    if response is None:
+        return type(exc).__name__
+    body = (getattr(response, "text", "") or "").replace(cfg[1], "***")
+    return f"HTTP {response.status_code}: {body[:240]}".rstrip()
+
+
 def restore_if_missing() -> bool:
     """Restore the last snapshot only before first DB creation; never overwrite a live DB."""
     cfg = _config()
@@ -89,7 +98,7 @@ def restore_if_missing() -> bool:
         log.info("Restored NEXORA Studio database from private remote backup")
         return True
     except Exception as exc:
-        log.warning("Remote Studio restore skipped: %s", type(exc).__name__)
+        log.warning("Remote Studio restore skipped: %s", _failure_detail(exc, cfg))
         return False
     finally:
         if tmp_path:
@@ -135,7 +144,7 @@ def backup_now() -> bool:
         log.info("NEXORA Studio database snapshot uploaded")
         return True
     except Exception as exc:
-        log.warning("Remote Studio backup failed: %s", type(exc).__name__)
+        log.warning("Remote Studio backup failed: %s", _failure_detail(exc, cfg))
         return False
     finally:
         if tmp_path:

@@ -9,6 +9,7 @@ const KEY_PORTALS = {
   OPENROUTER_API_KEY: ['OpenRouter', 'https://openrouter.ai/settings/keys'],
   DEEPSEEK_API_KEY: ['DeepSeek', 'https://platform.deepseek.com/api_keys'],
   COHERE_API_KEY: ['Cohere', 'https://dashboard.cohere.com/api-keys'],
+  CLOUDFLARE_API_TOKEN: ['Cloudflare Workers AI', 'https://dash.cloudflare.com/profile/api-tokens'],
   OPENAI_API_KEY: ['OpenAI', 'https://platform.openai.com/api-keys'],
   TMDB_API_KEY: ['TMDB API', 'https://www.themoviedb.org/settings/api'],
   TMDB_API_READ_ACCESS_TOKEN: ['TMDB API', 'https://www.themoviedb.org/settings/api'],
@@ -62,6 +63,7 @@ export default async function page(ctx) {
         h('div', { class: 'banner info' }, icon('key'), h('div', {},
           h('b', {}, 'API Key ပြောင်းရန်'),
           h('p', { class: 'sm' }, 'Key အသစ်ရယူရန် Link ကို အောက်မှာနှိပ်ပါ။ Key ကို Render Environment ထဲမှာ ပြောင်းပြီး Save လုပ်ပါ။ ဒီစာမျက်နှာက Key အပြည့်အစုံကို မဖတ်/မဖော်ပြပါ။'),
+          h('p', { class: 'sm txt-warn' }, 'မှတ်ချက် — Groq, Cloudflare, OpenRouter, DeepSeek နဲ့ Cohere တို့ရဲ့ key ရှိ/မရှိကို ဒီနေရာမှာ စစ်ပြနိုင်ပါတယ်။ AI request တွေကို အမှန်တကယ် ပို့ပြီး fallback လုပ်နိုင်ဖို့ multi-provider router ကို main branch ထဲ ပေါင်းစည်းပြီး deploy လုပ်ဖို့ ကျန်ပါသေးတယ်။'),
           renderEnvLink(s.render_env_url))),
         env.length ? dataTable([
           { label: 'Name', render: (e) => h('code', { class: 'mono' }, e.name) },
