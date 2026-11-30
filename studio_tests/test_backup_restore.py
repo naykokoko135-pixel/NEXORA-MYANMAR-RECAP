@@ -21,10 +21,10 @@ class BackupRestoreTests(unittest.TestCase):
     def test_supabase_wrapped_no_such_key_is_a_normal_first_run(self):
         with tempfile.TemporaryDirectory() as directory:
             db_path = Path(directory) / "studio.sqlite3"
-            with mock.patch.object(backup.db, "DB_PATH", db_path), \\
-                 mock.patch.object(backup, "_config", return_value=("https://example.supabase.co", "secret", "nexora-backups")), \\
-                 mock.patch.object(backup.requests, "get", return_value=MissingSnapshotResponse()):
-                self.assertFalse(backup.restore_if_missing())
+            with mock.patch.object(backup.db, "DB_PATH", db_path):
+                with mock.patch.object(backup, "_config", return_value=("https://example.supabase.co", "secret", "nexora-backups")):
+                    with mock.patch.object(backup.requests, "get", return_value=MissingSnapshotResponse()):
+                        self.assertFalse(backup.restore_if_missing())
             self.assertFalse(db_path.exists())
 
     def test_plain_http_404_is_a_missing_snapshot(self):
