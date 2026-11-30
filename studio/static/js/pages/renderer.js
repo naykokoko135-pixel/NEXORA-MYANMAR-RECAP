@@ -147,7 +147,8 @@ export default async function page(ctx) {
       } }, icon('save', 14), 'Save editing plan');
       timelineBox.replaceChildren(card('CapCut-style scene timeline', h('div', { class: 'stack' },
         h('p', { class: 'muted sm' }, `${edits.length} scenes · ${fmtDur(d.total)} total · edits are applied by NEXORA renderer`),
-        ...rows, h('div', { class: 'sticky-bar' }, save))));
+        ...rows, h('div', { class: 'sticky-bar' }, save,
+          h('a', { class: 'btn', href: `/api/projects/${enc(pid)}/edit-package`, download: '' }, icon('download', 14), 'Export mobile ZIP')))));
     } catch (e) { timelineBox.replaceChildren(errorState(e, loadTimeline)); }
   }
 

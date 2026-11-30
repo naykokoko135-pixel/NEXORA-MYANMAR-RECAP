@@ -16,7 +16,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .base import research as research_mod, state as legacy_state
-from . import assets as assets_mod, core, db, editing, kaggle_render, notifier, pipeline, providers, publisher, quota, security, settings, store, voice, worker
+from . import assets as assets_mod, core, db, editing, edit_package, kaggle_render, notifier, pipeline, providers, publisher, quota, security, settings, store, voice, worker
 
 STATIC = Path(__file__).parent / "static"
 PUBLIC = {"/auth/login", "/auth/session", "/health"}
@@ -633,6 +633,16 @@ async def p_timeline_update(req):
         store.invalidate_kinds(pid, ["video", "qc", "metadata", "credits"])
         return {"ok": True, "scenes": len(current), "editing_plan": store.read_json_file(pid, "editing_plan", {})}
     return jr(await th(work))
+
+
+@routes.get("/projects/{id}/edit-package")
+async def p_edit_package(req):
+    pid = pid_of(req)
+    path = await th(edit_package.build, pid)
+    response = web.FileResponse(path)
+    response.headers["Content-Disposition"] = f'attachment; filename="{path.name}"'
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @routes.get("/projects/{id}/publish")
