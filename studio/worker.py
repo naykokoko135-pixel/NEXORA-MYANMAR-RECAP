@@ -85,8 +85,8 @@ class Engine:
     def start(self):
         if self.running:
             return
-        db.migrate()
         core.configure()
+        db.migrate()
         n = store.recover_running_jobs()
         if n:
             core.syslog("warn", f"Recovered {n} interrupted job(s) after restart")
@@ -95,6 +95,7 @@ class Engine:
         for lane in (*LANES, "system"):
             self._spawn(f"lane-{lane}", self._lane_loop, lane)
         self._spawn("scheduler", self._scheduler_loop)
+        self._spawn("remote-backup", self._remote_backup_loop)
         self.running = True
         core.syslog("info", f"Studio engine started ({len(self.threads)} threads); automation is {settings.automation()['state']}")
 
@@ -109,6 +110,16 @@ class Engine:
         t = threading.Thread(target=fn, args=args, name=name, daemon=True)
         t.start()
         self.threads.append(t)
+
+    def _remote_backup_loop(self):
+        """Keep a private remote SQLite snapshot current on ephemeral hosts."""
+        from . import backup
+        if not backup.enabled():
+            return
+        # Upload once after migrations, then keep a rolling latest snapshot.
+        backup.backup_now()
+        while not self._stop.wait(backup.INTERVAL):
+            backup.backup_now()
 
     def status(self) -> dict:
         return {"running": self.running and any(t.is_alive() for t in self.threads), "threads": sum(1 for t in self.threads if t.is_alive())}

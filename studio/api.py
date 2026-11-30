@@ -1066,8 +1066,11 @@ def build_api_app() -> web.Application:
 
 def mount(app: web.Application, start_engine=True):
     """Attach the studio to an existing aiohttp app (the Telegram bot's web server)."""
-    db.migrate()
     core.configure()
+    # Restore a remote snapshot before migrate() creates a new, empty SQLite DB.
+    from studio import backup
+    backup.restore_if_missing()
+    db.migrate()
     core.setup_logging()
     app.add_subapp("/api", build_api_app())
     static = web.Application(middlewares=[headers_mw])

@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 
 from studio.base import config, research as research_mod
-from studio import acceptance_fixture as fx, assets, core, db, pipeline, security, settings, store, voice, worker
+from studio import acceptance_fixture as fx, assets, backup, core, db, pipeline, security, settings, store, voice, worker
 from studio.pipeline import StageError
 
 HAVE_MEDIA = bool(shutil.which("ffmpeg") and shutil.which("espeak-ng"))
@@ -117,6 +117,14 @@ class EngineBase(unittest.TestCase):
 
 
 class QueueBehaviourTests(EngineBase):
+    def test_remote_backup_worker_runs_when_configured(self):
+        with mock.patch.object(backup, "enabled", return_value=True), \
+             mock.patch.object(backup, "backup_now") as snapshot, \
+             mock.patch.object(backup, "INTERVAL", 3600):
+            self.engine.start()
+            wait_for(lambda: snapshot.called, timeout=5)
+        self.assertTrue(snapshot.called)
+
     def test_recoverable_error_is_retried_then_fails(self):
         calls = []
 

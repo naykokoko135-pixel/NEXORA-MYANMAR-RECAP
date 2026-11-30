@@ -125,8 +125,13 @@ def restore_if_missing() -> bool:
         log.info("Restored NEXORA Studio database from private remote backup")
         return True
     except Exception as exc:
-        log.warning("Remote Studio restore skipped: %s", _failure_detail(exc, cfg))
-        return False
+        detail = _failure_detail(exc, cfg)
+        log.error("Remote Studio restore failed; refusing to initialize a fresh database: %s", detail)
+        # Fail closed: otherwise migrate() could create an empty DB and the next
+        # scheduled upload would overwrite the only valid remote snapshot.
+        raise RuntimeError(
+            "Remote Studio restore failed; startup was stopped to protect the existing backup"
+        ) from exc
     finally:
         if tmp_path:
             try:
