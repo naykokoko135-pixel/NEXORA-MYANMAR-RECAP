@@ -152,9 +152,12 @@ class ProjectFlowTests(ApiBase):
         self.assertEqual(r.status, 400)
         r = await self.client.put("/api/platforms/tiktok", json={"cta": "no links here"}, headers=self.h)
         self.assertEqual(r.status, 400)
+        # Long-form production targets are capped at 25 minutes.
         r = await self.client.put("/api/platforms/youtube", json={"target_min": 50, "resolution": "1080p"}, headers=self.h)
+        self.assertEqual(r.status, 400)
+        r = await self.client.put("/api/platforms/youtube", json={"target_min": 25, "resolution": "720p"}, headers=self.h)
         self.assertEqual(r.status, 200)
-        self.assertEqual((await r.json())["target_min"], 50)
+        self.assertEqual((await r.json())["target_min"], 25)
 
     async def test_verify_passes_requested_year_and_category_to_resolver(self):
         with mock.patch.object(api.research_mod, "resolve_title", return_value=fx.SRC) as resolve:
