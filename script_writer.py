@@ -7,17 +7,17 @@ PLATFORM_NAMES = {
 DURATION_PRESETS = {
     "1-3": "၁–၃", "3-5": "၃–၅", "4-7": "၄–၇", "5-7": "၅–၇",
     "8-10": "၈–၁၀", "10-15": "၁၀–၁၅", "12-15": "၁၂–၁၅",
-    "15-20": "၁၅–၂၀", "20-30": "၂၀–၃၀",
+    "15-20": "၁၅–၂၀", "20-30": "၂၀–၃၀", "25": "၂၅",
     "30-45": "၃၀–၄၅", "45-60": "၄၅–၆၀", "46-60": "၄၆–၆၀",
 }
 
 PLATFORM_DURATIONS = {
-    "youtube": ("8-10", "12-15", "15-20", "20-30", "30-45", "46-60"),
+    "youtube": ("8-10", "12-15", "15-20", "20-30", "25", "30-45"),
     "tiktok": ("1-3", "3-5", "4-7"),
-    "facebook": ("3-5", "5-7", "8-10", "10-15", "46-60"),
+    "facebook": ("3-5", "5-7", "8-10", "10-15", "20-30", "25"),
 }
 
-DEFAULT_DURATIONS = {"youtube": "46-60", "tiktok": "4-7", "facebook": "46-60"}
+DEFAULT_DURATIONS = {"youtube": "25", "tiktok": "4-7", "facebook": "25"}
 
 PLATFORM_GUIDES = {
     "youtube": "YouTube Long-form ပုံစံဖြင့် ဇာတ်လမ်းကို အစဉ်လိုက်၊ အကြောင်းရင်းနှင့် အကျိုးဆက်ကို ရှင်းပြပါ။ အပိုင်းတစ်ခုစီအဆုံးတွင် နောက်တစ်ဆင့်ကို စိတ်ဝင်စားစေမည့် ဆက်စပ်ချက်ထားပါ။",
@@ -34,7 +34,7 @@ def _duration_plan(duration: str) -> str:
 - အဓိကဖြစ်ရပ်များ: ၅၀–၅၅%
 - Climax နှင့် အဆုံးသတ်: ၁၅–၂၀%
 - သုံးသပ်ချက်/Outro: ကျန်အချိန်"""
-    if duration in {"15-20", "20-30"}:
+    if duration in {"15-20", "20-30", "25"}:
         return """အခန်းလိုက် တည်ဆောက်ရန်
 - အခန်း ၁: Hook၊ ဇာတ်လမ်းနောက်ခံနှင့် အဓိကဇာတ်ကောင်
 - အခန်း ၂: ပြဿနာစတင်ပေါ်ပေါက်လာပုံ
@@ -57,13 +57,13 @@ Part တစ်ခုစီတွင် မတူညီသောဖြစ်ရ�
     return "Hook၊ အဓိကဖြစ်ရပ်များ၊ အလှည့်အပြောင်းနှင့် အဆုံးသတ်ကို ရှင်းလင်းစွာ ထည့်ပါ။"
 
 
-def generate_recap_outline(topic: str, platform: str = "youtube", duration: str = "46-60") -> str:
+def generate_recap_outline(topic: str, platform: str = "youtube", duration: str = "25") -> str:
     """Create a Burmese recap worksheet without inventing plot facts."""
     safe_topic = " ".join((topic or "").split()).strip() or "[ဇာတ်ကား/ဇာတ်လမ်းအမည်]"
     platform = platform if platform in PLATFORM_NAMES else "youtube"
     if duration not in PLATFORM_DURATIONS[platform]:
         duration = DEFAULT_DURATIONS[platform]
-    longform = platform == "youtube" or (platform == "facebook" and duration == "46-60")
+    longform = platform in ("youtube", "facebook") and duration in ("20-30", "25", "30-45")
     return f"""🎬 NEXORA Myanmar Recap — Free Script Builder
 
 ခေါင်းစဉ်: {safe_topic}
