@@ -219,7 +219,7 @@ def pick(platform, taken_cats=(), taken_titles=(), date=None, log=print):
         for c in cands:
             if not c["title"] or norm(c["title"]) in used:
                 continue
-            if c["country"] in INDIA_LANGS or c["country"] == "IN":
+            if c.get("language", "").lower() in INDIA_NAMES or c["country"] in INDIA_LANGS or c["country"] == "IN":
                 continue
             scored.append(c)
         scored.sort(key=lambda x: -(x.get("popularity") or 0))
