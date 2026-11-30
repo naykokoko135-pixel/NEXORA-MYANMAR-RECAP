@@ -336,7 +336,6 @@ def _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose):
                         later = quota.get_pause(prov)
                         if later and later["until"] > time.time():
                             time.sleep(max(1.0, later["until"] - time.time()))
-                        quota.clear_pause(prov)  # clear only after the shared cooldown has elapsed
                         continue
                     break  # daily limit / no credits: stay away until the reset, try the other provider now
                 if e.kind in ("auth", "bad_request"):
