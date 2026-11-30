@@ -18,7 +18,7 @@ from pathlib import Path
 
 import requests
 
-from . import core, db, security
+from . import core, db, security, object_storage
 
 UA = {"User-Agent": "NexoraRecapStudio/1.0 (https://github.com/naykokoko135-pixel/NEXORA-MYANMAR-RECAP)"}
 COMMONS_API = "https://commons.wikimedia.org/w/api.php"
@@ -211,12 +211,25 @@ def asset_row_to_api(r: dict) -> dict:
             "note": r["note"], "width": None, "height": None, "created": r["created"]}
 
 
+def _restore_asset(r: dict | None) -> dict | None:
+    if not r:
+        return None
+    p = Path(r["local_path"]) if r.get("local_path") else None
+    if p and core.is_within(p, core.DATA_DIR) and p.is_file():
+        return r
+    if p and core.is_within(p, core.DATA_DIR) and object_storage.configured():
+        if object_storage.download_file(f"assets/{r['project_id']}/{r['id']}.jpg", p):
+            return r
+    return r
+
+
 def list_assets(project_id: int) -> list[dict]:
-    return [asset_row_to_api(r) for r in db.query("SELECT * FROM source_assets WHERE project_id=? ORDER BY id", (project_id,))]
+    rows = db.query("SELECT * FROM source_assets WHERE project_id=? ORDER BY id", (project_id,))
+    return [asset_row_to_api(_restore_asset(r)) for r in rows]
 
 
 def get_asset(asset_id: int) -> dict | None:
-    return db.one("SELECT * FROM source_assets WHERE id=?", (asset_id,))
+    return _restore_asset(db.one("SELECT * FROM source_assets WHERE id=?", (asset_id,)))
 
 
 def _insert(project_id, origin, title, page_url, file_url, local, lic, lic_url, attribution, attr_req, verified, note) -> dict:
@@ -225,6 +238,14 @@ def _insert(project_id, origin, title, page_url, file_url, local, lic, lic_url, 
                            attribution_required,verified,note,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (project_id, origin, title[:200], page_url, file_url, str(local), lic, lic_url, attribution, int(attr_req), int(verified), note, time.time()))
         aid = cur.lastrowid
+    if object_storage.configured():
+        try:
+            object_storage.upload_file(f"assets/{project_id}/{aid}.jpg", local)
+        except Exception:
+            with db.tx() as conn:
+                conn.execute("DELETE FROM source_assets WHERE id=?", (aid,))
+            Path(local).unlink(missing_ok=True)
+            raise
     return asset_row_to_api(get_asset(aid))
 
 
@@ -272,6 +293,11 @@ def delete_asset(asset_id: int) -> bool:
         return False
     if r["local_path"] and core.is_within(Path(r["local_path"]), core.DATA_DIR):
         Path(r["local_path"]).unlink(missing_ok=True)
+    if object_storage.configured():
+        try:
+            object_storage.delete_object(f"assets/{r['project_id']}/{asset_id}.jpg")
+        except Exception as exc:
+            core.log.warning("Could not delete remote asset object: %s", exc)
     with db.tx() as c:
         c.execute("DELETE FROM source_assets WHERE id=?", (asset_id,))
     return True
