@@ -96,6 +96,24 @@ class SegmentedRenderTests(unittest.TestCase):
                 renderer.render(scenes(), Path(d) / "a.mp3", None, out, title="Test", channel="Ze", W=360, H=640, workdir=wd, cues=CUES[:1], bgm=False, segment_s=4.0, log=lambda *_: None)
             self.assertTrue(calls)  # inputs changed -> segments re-rendered
 
+    def test_changed_narration_rebuilds_audio_mix_without_rerendering_video(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "o.mp4"
+            audio = Path(d) / "a.mp3"
+            make_audio(audio, 12)
+            wd = Path(d) / "r"
+            kwargs = dict(title="Test", channel="Ze", W=360, H=640, workdir=wd, cues=CUES, bgm=False, sfx=False,
+                          segment_s=4.0, fps=24, log=lambda *_: None)
+            renderer.render(scenes(), audio, None, out, **kwargs)
+            segments = {p.name: p.stat().st_mtime_ns for p in wd.glob("seg_*.mp4")}
+            mix = wd / "mix.m4a"
+            first_mix = mix.stat().st_mtime_ns
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=700:duration=12",
+                            "-c:a", "libmp3lame", str(audio)], check=True)
+            renderer.render(scenes(), audio, None, out, **kwargs)
+            self.assertEqual(segments, {p.name: p.stat().st_mtime_ns for p in wd.glob("seg_*.mp4")})
+            self.assertGreater(mix.stat().st_mtime_ns, first_mix)
+
     def test_corrupt_segment_is_detected_and_rebuilt(self):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / "o.mp4"
