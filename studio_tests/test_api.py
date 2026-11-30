@@ -103,6 +103,25 @@ class AuthTests(ApiBase):
             self.assertEqual((await self.client.get(p, allow_redirects=False)).status, 404, p)
 
 
+class MediaStorageFailureTests(ApiBase):
+    async def test_remote_upload_failure_keeps_local_project_artifact(self):
+        project = store.create_project("youtube", "Storage outage test")
+        path = store.project_path(project["id"]) / "source.json"
+        path.write_text('{"ok": true}', "utf-8")
+        env = {
+            "NEXORA_MEDIA_S3_ENDPOINT": "https://invalid.example",
+            "NEXORA_MEDIA_S3_BUCKET": "private",
+            "NEXORA_MEDIA_S3_ACCESS_KEY_ID": "test",
+            "NEXORA_MEDIA_S3_SECRET_ACCESS_KEY": "test",
+        }
+        with patch.dict(os.environ, env), patch("studio.object_storage.upload_file", side_effect=RuntimeError("endpoint unavailable")):
+            row = store.save_file(project["id"], "source", path)
+        self.assertIsNotNone(row)
+        self.assertTrue(path.is_file())
+        self.assertEqual(store.file_path(project["id"], "source"), path)
+        self.assertTrue(any(a["code"] == "media_storage_upload_failed" for a in store.alerts()))
+
+
 class FrontendContractTests(ApiBase):
     async def test_every_endpoint_the_frontend_calls_exists(self):
         sub = [s for s in self.client.server.app._subapps if any("/api" in str(x.canonical) for x in s.router.resources())][0]

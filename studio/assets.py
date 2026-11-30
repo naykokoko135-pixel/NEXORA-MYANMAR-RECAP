@@ -241,11 +241,10 @@ def _insert(project_id, origin, title, page_url, file_url, local, lic, lic_url, 
     if object_storage.configured():
         try:
             object_storage.upload_file(f"assets/{project_id}/{aid}.jpg", local)
-        except Exception:
-            with db.tx() as conn:
-                conn.execute("DELETE FROM source_assets WHERE id=?", (aid,))
-            Path(local).unlink(missing_ok=True)
-            raise
+        except Exception as exc:
+            # Keep the licensed local asset; an object-store outage must not
+            # discard research results or fail the whole recap job.
+            core.log.warning("Remote source-asset upload failed for project %s asset %s: %s", project_id, aid, exc)
     return asset_row_to_api(get_asset(aid))
 
 
