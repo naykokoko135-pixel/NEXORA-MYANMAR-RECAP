@@ -151,9 +151,9 @@ class ProjectFlowTests(ApiBase):
         self.assertEqual(r.status, 400)
         r = await self.client.put("/api/platforms/tiktok", json={"cta": "no links here"}, headers=self.h)
         self.assertEqual(r.status, 400)
-        r = await self.client.put("/api/platforms/youtube", json={"target_min": 27, "resolution": "1080p"}, headers=self.h)
+        r = await self.client.put("/api/platforms/youtube", json={"target_min": 25, "resolution": "1080p"}, headers=self.h)
         self.assertEqual(r.status, 200)
-        self.assertEqual((await r.json())["target_min"], 27)
+        self.assertEqual((await r.json())["target_min"], 25)
 
     async def test_script_edit_invalidates_downstream_and_subtitle_validation(self):
         p = await self.new_project()
