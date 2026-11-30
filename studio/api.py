@@ -1103,7 +1103,7 @@ def mount(app: web.Application, start_engine=True):
             app["nexora_backup_task"] = asyncio.create_task(backup.periodic_backup())
 
         async def _stop(_):
-            task = app.get(\"nexora_backup_task\")
+            task = app.get("nexora_backup_task")
             if task:
                 task.cancel()
                 try:
