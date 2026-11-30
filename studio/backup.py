@@ -48,6 +48,17 @@ def _object_url(cfg):
     return f"{base}/storage/v1/object/{quote(bucket, safe='')}/nexora/studio.sqlite3"
 
 
+def _storage_headers(cfg, **extra):
+    """Build headers for new opaque secret keys and legacy JWT service_role keys."""
+    key = cfg[1]
+    headers = {"apikey": key, **extra}
+    # sb_secret_* keys are opaque API keys, not JWTs. Supabase expects them
+    # in apikey; using them as Bearer tokens prevents service_role auth.
+    if not key.startswith("sb_secret_"):
+        headers["Authorization"] = f"Bearer {key}"
+    return headers
+
+
 def _missing_object(response) -> bool:
     """Supabase Storage may wrap a missing object (NoSuchKey) in HTTP 400."""
     if getattr(response, "status_code", 0) == 404:
@@ -80,9 +91,7 @@ def restore_if_missing() -> bool:
         return False
     tmp_path = None
     try:
-        response = requests.get(_object_url(cfg), headers={
-            "Authorization": f"Bearer {cfg[1]}", "apikey": cfg[1],
-        }, timeout=TIMEOUT)
+        response = requests.get(_object_url(cfg), headers=_storage_headers(cfg), timeout=TIMEOUT)
         if _missing_object(response):
             log.info("No remote Studio backup exists yet; starting with a new database")
             return False
@@ -145,12 +154,13 @@ def backup_now() -> bool:
         if tmp_path.stat().st_size > MAX_BACKUP_BYTES:
             log.warning("Remote Studio backup skipped: snapshot exceeds 45 MiB; use managed PostgreSQL for larger databases")
             return False
-        headers = {
-            "Authorization": f"Bearer {cfg[1]}",
-            "apikey": cfg[1],
-            "Content-Type": "application/vnd.sqlite3",
-            "x-upsert": "true",
-        }
+        headers = _storage_headers(
+            cfg,
+            **{
+                "Content-Type": "application/vnd.sqlite3",
+                "x-upsert": "true",
+            },
+        )
         with tmp_path.open("rb") as stream:
             response = requests.post(_object_url(cfg), headers=headers, data=stream, timeout=TIMEOUT)
         response.raise_for_status()
