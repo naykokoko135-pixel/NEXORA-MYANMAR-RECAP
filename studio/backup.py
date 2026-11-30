@@ -1,0 +1,148 @@
+"""Optional remote SQLite snapshot/restore for ephemeral hosts.
+
+Uses a private Supabase Storage bucket as a disaster-recovery copy, not as a
+live database. Local SQLite remains the active store. Configure the three
+NEXORA_BACKUP_* variables to enable it. Backups are consistent SQLite snapshots.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import re
+import sqlite3
+import tempfile
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+import requests
+
+from . import db
+
+log = logging.getLogger("nexora.studio.backup")
+INTERVAL = max(60, int(os.getenv("NEXORA_BACKUP_INTERVAL_SECONDS", "300")))
+TIMEOUT = (10, 90)
+
+
+def _config():
+    base = os.getenv("NEXORA_BACKUP_URL", "").strip().rstrip("/")
+    key = os.getenv("NEXORA_BACKUP_SERVICE_KEY", "").strip()
+    bucket = os.getenv("NEXORA_BACKUP_BUCKET", "nexora-backups").strip()
+    if not (base and key):
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", bucket):
+        raise ValueError("NEXORA_BACKUP_BUCKET must be a simple bucket name")
+    return base, key, bucket
+
+
+def enabled() -> bool:
+    try:
+        return _config() is not None
+    except ValueError:
+        return False
+
+
+def _object_url(cfg):
+    base, _, bucket = cfg
+    return f"{base}/storage/v1/object/{quote(bucket, safe='')}/nexora/studio.sqlite3"
+
+
+def restore_if_missing() -> bool:
+    """Restore the last snapshot only before first DB creation; never overwrite a live DB."""
+    cfg = _config()
+    if not cfg:
+        return False
+    path = Path(db.DB_PATH)
+    if path.exists() and path.stat().st_size > 0:
+        return False
+    tmp_path = None
+    try:
+        response = requests.get(_object_url(cfg), headers={
+            "Authorization": f"Bearer {cfg[1]}", "apikey": cfg[1],
+        }, timeout=TIMEOUT)
+        if response.status_code == 404:
+            log.info("No remote Studio backup exists yet; starting with a new database")
+            return False
+        response.raise_for_status()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(prefix="nexora-restore-", suffix=".sqlite3", dir=str(path.parent), delete=False) as f:
+            tmp_path = Path(f.name)
+            f.write(response.content)
+            f.flush()
+            os.fsync(f.fileno())
+        check = sqlite3.connect(str(tmp_path))
+        try:
+            result = check.execute("PRAGMA integrity_check").fetchone()
+            if not result or result[0] != "ok":
+                raise RuntimeError("remote SQLite backup failed integrity_check")
+            # Reject unrelated or malformed SQLite files.
+            tables = {r[0] for r in check.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "schema_version" not in tables:
+                raise RuntimeError("remote backup is not a NEXORA Studio database")
+        finally:
+            check.close()
+        os.replace(tmp_path, path)
+        tmp_path = None
+        log.info("Restored NEXORA Studio database from private remote backup")
+        return True
+    except Exception as exc:
+        log.warning("Remote Studio restore skipped: %s", type(exc).__name__)
+        return False
+    finally:
+        if tmp_path:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def backup_now() -> bool:
+    cfg = _config()
+    if not cfg:
+        return False
+    source = Path(db.DB_PATH)
+    if not source.exists() or source.stat().st_size == 0:
+        return False
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix="nexora-backup-", suffix=".sqlite3", delete=False) as f:
+            tmp_path = Path(f.name)
+        src = sqlite3.connect(str(source), timeout=30)
+        dst = sqlite3.connect(str(tmp_path), timeout=30)
+        try:
+            src.backup(dst)
+            dst.execute("PRAGMA integrity_check")
+        finally:
+            dst.close()
+            src.close()
+        headers = {
+            "Authorization": f"Bearer {cfg[1]}",
+            "apikey": cfg[1],
+            "Content-Type": "application/vnd.sqlite3",
+            "x-upsert": "true",
+        }
+        with tmp_path.open("rb") as stream:
+            response = requests.put(_object_url(cfg), headers=headers, data=stream, timeout=TIMEOUT)
+        response.raise_for_status()
+        log.info("NEXORA Studio database snapshot uploaded")
+        return True
+    except Exception as exc:
+        log.warning("Remote Studio backup failed: %s", type(exc).__name__)
+        return False
+    finally:
+        if tmp_path:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+async def periodic_backup():
+    """Best-effort snapshots; a crash can lose changes since the last successful upload."""
+    if not enabled():
+        log.info("Remote Studio backups disabled; configure NEXORA_BACKUP_* to enable")
+        return
+    while True:
+        await asyncio.sleep(INTERVAL)
+        await asyncio.to_thread(backup_now)
