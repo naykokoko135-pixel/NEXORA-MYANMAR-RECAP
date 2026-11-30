@@ -132,6 +132,10 @@ export default async function page(ctx) {
   function loadStorage() {
     return loadView(stoBox, () => api.get('/api/storage'), (s) => {
       const projs = s.projects || [];
+      const testStorage = h('button', { class: 'btn', write: true, disabled: !s.media_storage?.configured || undefined, onclick: async (e) => {
+        const r = await act(() => api.post('/api/storage/test', {}), { btn: e.currentTarget });
+        if (r?.ok) { toast(`Private storage OK · ${r.region}`, 'success'); loadStorage(); }
+      } }, icon('zap', 14), 'Test B2 connection');
       const cleanup = h('button', { class: 'btn danger-ghost', write: true, onclick: async (e) => {
         const ok = await confirmDialog({ title: 'Clean temporary files?', message: 'Deletes temporary and work directories only. Finished project files are never deleted by this action.', items: [`Temp usage: ${fmtGB(s.temp_gb)}`], confirmText: 'Clean up' }); if (!ok) return;
         const r = await act(() => api.post('/api/storage/cleanup', {}), { btn: e.currentTarget, ok: (x) => `Freed ${Number(x.freed_mb).toFixed(1)} MB (${x.removed} item(s) removed)` }); if (r) loadStorage();
@@ -139,7 +143,8 @@ export default async function page(ctx) {
       return h('div', { class: 'stack' },
         s.persistent === false ? h('div', { class: 'banner warn' }, icon('alert'), h('div', {}, s.note || 'Storage is not persistent.')) : (s.note ? h('p', { class: 'muted sm' }, s.note) : null),
         h('div', { class: 'grid cols-4 kpis' }, [['Data directory', fmtGB(s.data_dir_gb)], ['Free disk', fmtGB(s.free_gb)], ['Temp files', fmtGB(s.temp_gb)], ['Persistent', s.persistent ? 'Yes' : 'No']].map(([l, v]) => h('div', { class: 'card kpi' }, h('span', { class: 'k-l' }, l), h('span', { class: 'k-v' }, v)))),
-        h('div', {}, cleanup),
+        s.media_storage ? h('div', { class: 'row between' }, h('div', { class: 'stack xs' }, h('b', {}, s.media_storage.provider || 'Media storage'), h('span', { class: 'muted sm' }, s.media_storage.configured ? `Configured · region ${s.media_storage.region || 'auto'}` : 'Not configured')), testStorage) : null,
+        h('div', { class: 'row' }, cleanup),
         h('p', { class: 'lbl-s' }, 'Project storage'), projs.length ? dataTable([{ label: 'ID', render: (p) => `#${p.id}` }, { label: 'Title', render: (p) => p.title }, { label: 'Date', render: (p) => p.date }, { label: 'Platform', render: (p) => titleCase(p.platform) }, { label: 'Size', render: (p) => fmtSize(p.size) }], projs) : emptyState({ icon: 'folder', title: 'No project data stored' }));
     }, { n: 3 });
   }

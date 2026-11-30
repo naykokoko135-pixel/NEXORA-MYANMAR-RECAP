@@ -1,3 +1,4 @@
+import io
 import os
 import shutil
 import tempfile
@@ -25,6 +26,14 @@ class FakeS3:
             raise ClientError({"Error": {"Code": "404", "Message": "missing"}}, "GetObject")
         Path(filename).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, filename)
+
+    def put_object(self, Bucket, Key, Body, ContentType=None):
+        dest = self.root / Bucket / Key
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(Body)
+
+    def get_object(self, Bucket, Key):
+        return {"Body": io.BytesIO((self.root / Bucket / Key).read_bytes())}
 
     def delete_object(self, Bucket, Key):
         self.deleted.append((Bucket, Key))
@@ -81,6 +90,13 @@ class ObjectStorageTests(unittest.TestCase):
         self.assertEqual(restored.read_bytes(), b"video-bytes")
         self.assertTrue(object_storage.delete_object("projects/7/video/final.mp4"))
         self.assertEqual(self.fake.deleted, [("nexora-media", "nexora/projects/7/video/final.mp4")])
+
+    def test_connection_probe_writes_reads_and_deletes_private_object(self):
+        result = object_storage.test_connection()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["region"], "auto")
+        self.assertEqual(len(self.fake.deleted), 1)
+        self.assertFalse((self.root / "objects" / "nexora-media" / self.fake.deleted[0][1]).exists())
 
     def test_missing_remote_object_returns_false(self):
         self.assertFalse(object_storage.download_file("projects/99/video/missing.mp4", self.root / "missing.mp4"))

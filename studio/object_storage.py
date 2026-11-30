@@ -6,6 +6,7 @@ private; this module never creates public ACLs or returns object URLs.
 import mimetypes
 import os
 import re
+import secrets
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -119,3 +120,29 @@ def delete_object(key: str) -> bool:
 def reset_client_for_tests():
     global _client_instance
     _client_instance = None
+
+
+def test_connection() -> dict:
+    """Verify private bucket write/read/delete using a short-lived probe object."""
+    if not configured():
+        raise RuntimeError("Media object storage is not configured")
+    bucket = os.environ["NEXORA_MEDIA_S3_BUCKET"].strip()
+    key = _key(f"healthcheck/{secrets.token_hex(12)}.txt")
+    payload = b"NEXORA Studio private storage connection test"
+    client = _client()
+    try:
+        client.put_object(Bucket=bucket, Key=key, Body=payload, ContentType="text/plain")
+        response = client.get_object(Bucket=bucket, Key=key)
+        body = response["Body"]
+        try:
+            actual = body.read()
+        finally:
+            close = getattr(body, "close", None)
+            if callable(close):
+                close()
+        if actual != payload:
+            raise RuntimeError("Storage read-back verification did not match")
+    finally:
+        # Remove the private probe even when read-back fails.
+        client.delete_object(Bucket=bucket, Key=key)
+    return {"ok": True, "provider": status()["provider"], "region": _region()}
