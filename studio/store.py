@@ -229,7 +229,22 @@ def delete_project(project_id: int) -> int:
     r = get_row(project_id)
     if not r:
         raise KeyError(project_id)
-    n = db.one("SELECT COUNT(*) n FROM project_files WHERE project_id=?", (project_id,))["n"]
+    files = db.query("SELECT kind,path FROM project_files WHERE project_id=?", (project_id,))
+    assets = db.query("SELECT id,local_path FROM source_assets WHERE project_id=?", (project_id,))
+    n = len(files)
+    if object_storage.configured():
+        for f in files:
+            p = Path(f["path"]) if f["path"] else None
+            if p and p.name:
+                try:
+                    object_storage.delete_object(f"projects/{project_id}/{f['kind']}/{p.name}")
+                except Exception as exc:
+                    core.log.warning("Could not delete remote project file: %s", exc)
+        for a in assets:
+            try:
+                object_storage.delete_object(f"assets/{project_id}/{a['id']}.jpg")
+            except Exception as exc:
+                core.log.warning("Could not delete remote source asset: %s", exc)
     d = core.PROJECTS_DIR / r["platform"] / r["date"] / str(project_id)
     if d.exists() and core.is_within(d, core.PROJECTS_DIR):
         shutil.rmtree(d, ignore_errors=True)
