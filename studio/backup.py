@@ -12,7 +12,6 @@ import os
 import re
 import sqlite3
 import tempfile
-import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -115,7 +114,9 @@ def backup_now() -> bool:
         dst = sqlite3.connect(str(tmp_path), timeout=30)
         try:
             src.backup(dst)
-            dst.execute("PRAGMA integrity_check")
+            check = dst.execute("PRAGMA integrity_check").fetchone()
+            if not check or check[0] != "ok":
+                raise RuntimeError("SQLite backup snapshot failed integrity_check")
         finally:
             dst.close()
             src.close()
