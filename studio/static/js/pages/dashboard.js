@@ -21,7 +21,7 @@ function providerRow(p) {
 
 function quotaCard(q) {
   if (!q) return null;
-  const name = (id) => (id === 'openai' ? 'OpenAI' : 'Gemini');
+  const name = (id) => ({ openai: 'OpenAI', gemini: 'Gemini', groq: 'Groq', cloudflare: 'Cloudflare Workers AI', openrouter: 'OpenRouter', deepseek: 'DeepSeek', cohere: 'Cohere' }[id] || id);
   const stateBadge = { ok: badge('Quota OK', 'ok'), exhausted: badge('Daily quota used up', 'warn'), paused: badge('Paused until reset', 'warn'), not_configured: badge('No AI key', 'err') }[q.state] || badge(q.state, 'muted');
   const rows = (q.providers || []).filter((p) => p.configured).map((p) => {
     const pct = p.daily_limit ? Math.min(100, (p.used_today / p.daily_limit) * 100) : null;
