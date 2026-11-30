@@ -1062,6 +1062,19 @@ async def storage(req):
     return jr(await th(work))
 
 
+@routes.post("/storage/test")
+async def storage_test(req):
+    if not assets_mod.object_storage.configured():
+        return jr({"ok": False, "error": "Media object storage is not configured"}, 409)
+    try:
+        result = await th(assets_mod.object_storage.test_connection)
+    except Exception as exc:
+        await th(db.audit, "admin", "storage_test_failed", type(exc).__name__)
+        return jr({"ok": False, "error": "Private storage connection test failed", "reason": type(exc).__name__}, 502)
+    await th(db.audit, "admin", "storage_test_ok", f"region={result['region']}")
+    return jr(result)
+
+
 @routes.post("/storage/cleanup")
 async def cleanup(req):
     r = await th(worker.cleanup_temp, 0)
