@@ -186,6 +186,18 @@ class ProjectFlowTests(ApiBase):
         incomplete = await self.client.put(f"/api/projects/{pid}/timeline", json={"scenes": [{"i": 0, "motion": "pan_up"}]}, headers=self.h)
         self.assertEqual(incomplete.status, 409)
 
+    async def test_remote_media_upload_failure_keeps_local_project_file(self):
+        p = await self.new_project()
+        pid = p["id"]
+        path = store.project_path(pid) / "script.txt"
+        path.write_text("local artifact survives remote storage outage", "utf-8")
+        with patch("studio.store.object_storage.configured", return_value=True), \
+             patch("studio.store.object_storage.upload_file", side_effect=RuntimeError("remote unavailable")):
+            saved = store.save_file(pid, "script_txt", path)
+        self.assertIsNotNone(saved)
+        self.assertTrue(path.is_file())
+        self.assertEqual(store.file_path(pid, "script_txt"), path)
+
     async def test_platform_rules(self):
         r = await self.client.put("/api/platforms/tiktok", json={"target_min": 30}, headers=self.h)
         self.assertEqual(r.status, 400)
