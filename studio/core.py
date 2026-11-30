@@ -288,6 +288,9 @@ def system_info() -> dict:
         ("FB_PAGE_TOKEN", "Facebook Page token", "Facebook auto-publish"),
         ("AUTO_UPLOAD", "Set to 1 to allow auto-publish", "auto-publish"),
         ("DATA_DIR", "Persistent data directory", "persistence"),
+        ("NEXORA_BACKUP_URL", "Supabase project URL for private database snapshots", "remote backup"),
+        ("NEXORA_BACKUP_SERVICE_KEY", "Supabase service-role key (secret; never displayed)", "remote backup"),
+        ("NEXORA_BACKUP_BUCKET", "Private Supabase Storage bucket name", "remote backup"),
         ("NEXORA_CRON_TOKEN", "Token for the external scheduler tick endpoint", "wake-up scheduling"),
         ("R2_BUCKET", "Cloudflare R2 bucket for large files", "large-file delivery"),
     ]
