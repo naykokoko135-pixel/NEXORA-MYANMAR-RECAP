@@ -75,8 +75,6 @@ def parse_json(t):
             data = json.loads(t[: end + 1].rstrip(", \n") + "]")
         else:
             raise
-    if isinstance(data, dict):
-        data = next((v for v in data.values() if isinstance(v, list)), data)
     return data
 
 
@@ -137,6 +135,10 @@ Write about {chars} Burmese characters of narration for this section.{tk}
 Return JSON array. Each item: {{"my": "one Burmese sentence ending with ။", "en": "natural English subtitle, max 84 chars"}}.
 Keep names exactly as in SOURCE (English spelling) inside Burmese text."""
     items = parse_json(llm(prompt, sys))
+    if isinstance(items, dict):
+        items = next((v for v in items.values() if isinstance(v, list)), [])
+    if not isinstance(items, list):
+        raise ValueError("Narration response must be a JSON array")
     return [dict(my=i["my"].strip(), en=i["en"].strip()) for i in items if isinstance(i, dict) and i.get("my") and i.get("en")]
 
 
@@ -146,7 +148,7 @@ _STOP = {"the", "this", "that", "these", "those", "and", "but", "when", "while",
          "suddenly", "together", "instead", "because", "although", "though", "since", "during", "from", "into", "over", "under", "what", "who", "why", "how",
          "part", "story", "chapter", "episode", "season", "opinion", "in", "on", "at", "as", "for", "of", "to", "by", "it", "if", "so", "yet", "not", "no", "yes",
          "myanmar", "burmese", "english"}
-_PROPER = re.compile(r"(?<![.!?]\s)(?<!^)\b([A-Z][A-Za-z'\u2019\-]{2,})\b")
+_PROPER = re.compile(r"\b([A-Z][A-Za-z'\u2019\-]{2,})\b")
 _LATIN = re.compile(r"[A-Za-z][A-Za-z'\u2019\-]{2,}")
 _NUM = re.compile(r"(?<![\w.])\d{2,4}(?![\w])")
 
