@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from .base import config, render as base, research as research_mod, script as script_mod, subs
-from . import db, kaggle_render, assets as assets_mod, core, notifier, publisher, qcx, renderer, settings, store, voice
+from . import db, kaggle_render, assets as assets_mod, core, editing, notifier, publisher, qcx, renderer, settings, store, voice
 from . import providers
 
 _video_hash_lock = threading.Lock()
@@ -370,10 +370,13 @@ def build_scenes(pid: int) -> dict:
 
 def stage_timeline(ctx: Ctx):
     tl = build_scenes(ctx.pid)
+    editing.annotate(tl["scenes"], vertical=ctx.cfg.get("format") == "vertical_9_16")
     store.write_json_file(ctx.pid, "scenes", "scenes.json", tl)
-    ctx.log(f"Scene timeline: {len(tl['scenes'])} scenes over {tl['total'] / 60:.1f} min" +
-            (f", {len({s['asset_id'] for s in tl['scenes'] if s['asset_id']})} authorised image(s)" if any(s["asset_id"] for s in tl["scenes"]) else ", self-generated graphics"))
-    ctx.progress(1.0, "timeline ready")
+    store.write_json_file(ctx.pid, "editing_plan", "editing_plan.json", editing.plan_doc(tl["scenes"], tl["total"], ctx.platform))
+    ctx.log(f"Scene timeline: {len(tl['scenes'])} editable scenes over {tl['total'] / 60:.1f} min" +
+            (f", {len({s['asset_id'] for s in tl['scenes'] if s['asset_id']})} authorised image(s)" if any(s["asset_id"] for s in tl["scenes"]) else ", self-generated graphics") +
+            "; motion, transitions, title animation and SFX plan saved")
+    ctx.progress(1.0, "editable timeline ready")
 
 
 # ------------------------------------------------------------------------------------------------ render / qc

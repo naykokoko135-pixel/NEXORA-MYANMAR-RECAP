@@ -8,8 +8,8 @@ const VIDEO_STATUSES = ['completed', 'ready_to_publish', 'published'];
 
 export default async function page(ctx) {
   const S = { tab: 'queue', pid: null, project: null, pf: '', sf: '', alive: true };
-  const queueBox = h('div'), jobsBox = h('div'), pipeBox = h('div'), videosBox = h('div'), assetsBox = h('div');
-  const panes = { queue: h('div', { class: 'stack' }, queueBox, pipeBox, jobsBox), videos: h('div', { class: 'hide' }, videosBox), assets: h('div', { class: 'hide' }, assetsBox) };
+  const queueBox = h('div'), jobsBox = h('div'), pipeBox = h('div'), timelineBox = h('div'), videosBox = h('div'), assetsBox = h('div');
+  const panes = { queue: h('div', { class: 'stack' }, queueBox, pipeBox, timelineBox, jobsBox), videos: h('div', { class: 'hide' }, videosBox), assets: h('div', { class: 'hide' }, assetsBox) };
   const tabBar = tabs([{ id: 'queue', label: 'Queue & pipeline' }, { id: 'videos', label: 'Completed videos' }, { id: 'assets', label: 'Legal assets' }], 'queue', (id) => {
     S.tab = id; Object.entries(panes).forEach(([k, el]) => el.classList.toggle('hide', k !== id));
     if (id === 'videos' && !videosLoaded) loadVideos();
@@ -18,7 +18,7 @@ export default async function page(ctx) {
   const statSel = h('select', { id: 'jsf', 'aria-label': 'Filter jobs by status', onchange: (e) => { S.sf = e.target.value; refreshJobs(true); } }, h('option', { value: '' }, 'All statuses'), ['queued', 'running', 'done', 'failed', 'cancelled'].map((s) => h('option', { value: s }, titleCase(s))));
   let videosLoaded = false;
 
-  const picker = projectPicker(ctx, (id, p) => { S.pid = id; S.project = p; S.runStage = null; refreshPipeline(true); mountAssets(); }, { label: 'Project (pipeline & assets)' });
+  const picker = projectPicker(ctx, (id, p) => { S.pid = id; S.project = p; S.runStage = null; refreshPipeline(true); loadTimeline(); mountAssets(); }, { label: 'Project (pipeline & assets)' });
   ctx.root.append(pageHead('Video Renderer', 'Per-platform queues, pipeline progress, completed videos and legal image assets. Live data refreshes every 4 seconds.'),
     h('div', { class: 'card' }, picker.el), h('div', { style: { height: '16px' } }), tabBar, panes.queue, panes.videos, panes.assets);
   picker.ready.catch((e) => pipeBox.replaceChildren(errorState(e, () => location.reload())));
@@ -108,6 +108,47 @@ export default async function page(ctx) {
           h('a', { class: 'btn ghost', href: `#/projects?project=${pid}` }, 'Details')),
         h('div', {}, h('p', { class: 'lbl-s' }, 'Recent log lines'), logList((d.logs || []).slice(-30), { empty: 'No log lines yet.' })))));
     } catch (e) { if (pid === S.pid && !pSig) pipeBox.replaceChildren(errorState(e, () => refreshPipeline(true))); }
+  }
+
+  /* ---------- editable scene timeline ---------- */
+  async function loadTimeline() {
+    const pid = S.pid;
+    if (!pid) { timelineBox.replaceChildren(); return; }
+    try {
+      const d = await api.get(`/api/projects/${enc(pid)}/timeline`);
+      if (pid !== S.pid || !S.alive) return;
+      if (!d.has_scenes || !d.scenes?.length) {
+        timelineBox.replaceChildren(card('Editing timeline', emptyState({ icon: 'film', title: 'Timeline not ready', text: 'Run the timeline stage after narration and subtitles are generated.' })));
+        return;
+      }
+      const edits = d.scenes.map((sc) => ({ ...sc }));
+      const motionOptions = ['zoom_in', 'zoom_out', 'pan_left', 'pan_right', 'pan_up'];
+      const inOptions = ['fade', 'flash', 'dip_black'];
+      const outOptions = ['fade', 'dip_black'];
+      const rows = edits.map((sc) => {
+        const select = (key, options) => {
+          const el = h('select', { 'aria-label': `Scene ${sc.i + 1} ${key}`, write: true }, options.map((v) => h('option', { value: v }, titleCase(v))));
+          el.value = sc[key] || options[0];
+          el.addEventListener('change', () => { sc[key] = el.value; });
+          return el;
+        };
+        return h('div', { class: 'card stack sm' },
+          h('div', { class: 'row between' }, h('b', {}, `Scene ${sc.i + 1}`), badge(`${fmtDur(sc.end - sc.start)} · ${sc.start.toFixed(1)}s`, 'muted')),
+          h('p', { class: 'muted sm' }, sc.label || sc.asset_title || 'Generated background'),
+          h('div', { class: 'form-grid' },
+            h('div', { class: 'field' }, h('label', {}, 'Motion'), select('motion', motionOptions)),
+            h('div', { class: 'field' }, h('label', {}, 'Transition in'), select('transition_in', inOptions)),
+            h('div', { class: 'field' }, h('label', {}, 'Transition out'), select('transition_out', outOptions)),
+            h('div', { class: 'field' }, h('label', {}, 'Title animation'), select('title_anim', ['none', 'slide_up']))));
+      });
+      const save = h('button', { class: 'btn primary', write: true, onclick: async (e) => {
+        const result = await act(() => api.put(`/api/projects/${enc(pid)}/timeline`, { scenes: edits.map((x) => ({ i: x.i, motion: x.motion, transition_in: x.transition_in, transition_out: x.transition_out, title_anim: x.title_anim, fade: x.fade })) }), { btn: e.currentTarget, ok: 'Editing plan saved. Existing MP4/QC outputs were invalidated.' });
+        if (result) { await refreshPipeline(true); await loadTimeline(); }
+      } }, icon('save', 14), 'Save editing plan');
+      timelineBox.replaceChildren(card('CapCut-style scene timeline', h('div', { class: 'stack' },
+        h('p', { class: 'muted sm' }, `${edits.length} scenes · ${fmtDur(d.total)} total · edits are applied by NEXORA renderer`),
+        ...rows, h('div', { class: 'sticky-bar' }, save))));
+    } catch (e) { timelineBox.replaceChildren(errorState(e, loadTimeline)); }
   }
 
   /* ---------- videos ---------- */

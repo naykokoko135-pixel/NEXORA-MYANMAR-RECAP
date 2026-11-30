@@ -16,7 +16,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .base import research as research_mod, state as legacy_state
-from . import assets as assets_mod, core, db, kaggle_render, notifier, pipeline, providers, publisher, quota, security, settings, store, voice, worker
+from . import assets as assets_mod, core, db, editing, kaggle_render, notifier, pipeline, providers, publisher, quota, security, settings, store, voice, worker
 
 STATIC = Path(__file__).parent / "static"
 PUBLIC = {"/auth/login", "/auth/session", "/health"}
@@ -568,8 +568,71 @@ async def p_timeline(req):
     if not tl:
         return jr({"scenes": [], "total": 0, "has_scenes": False})
     titles = {a["id"]: a["title"] for a in assets_mod.list_assets(pid)}
-    return jr({"scenes": [{"i": s["i"], "start": s["start"], "end": s["end"], "section": s["section"], "asset_id": s.get("asset_id"), "asset_title": titles.get(s.get("asset_id")), "label": s.get("label", "")}
-                          for s in tl["scenes"]], "total": tl["total"], "has_scenes": True})
+    plan = await th(store.read_json_file, pid, "editing_plan", {})
+    return jr({"scenes": [{"i": s["i"], "start": s["start"], "end": s["end"], "section": s["section"],
+                           "asset_id": s.get("asset_id"), "asset_title": titles.get(s.get("asset_id")), "label": s.get("label", ""),
+                           "motion": s.get("motion", "zoom_in"), "transition_in": s.get("transition_in", "fade"),
+                           "transition_out": s.get("transition_out", "fade"), "fade": s.get("fade", 0.4),
+                           "title_anim": s.get("title_anim", "none")}
+                          for s in tl["scenes"]], "total": tl["total"], "has_scenes": True,
+                "editing_plan": plan or {"platform": store.get_row(pid)["platform"], "total_s": tl["total"]}})
+
+
+@routes.put("/projects/{id}/timeline")
+async def p_timeline_update(req):
+    pid = pid_of(req)
+    data = await body(req)
+    rows = data.get("scenes")
+    if not isinstance(rows, list) or not rows or len(rows) > 5000:
+        raise ApiError(400, "scenes must contain 1-5000 timeline edits", "invalid_timeline")
+    if db.one("SELECT 1 FROM jobs WHERE project_id=? AND status IN ('queued','running')", (pid,)):
+        raise ApiError(409, "Stop the active project job before editing its timeline", "project_busy")
+
+    def work():
+        tl = store.read_json_file(pid, "scenes")
+        if not tl or not tl.get("scenes"):
+            raise ApiError(404, "No generated timeline exists yet", "no_timeline")
+        current = tl["scenes"]
+        if len(rows) != len(current):
+            raise ApiError(409, "Timeline scene count changed; reload before saving", "stale_timeline")
+        allowed = {
+            "motion": set(editing.MOTIONS),
+            "transition_in": {"fade", "flash", "dip_black"},
+            "transition_out": {"fade", "dip_black"},
+            "title_anim": {"none", "slide_up"},
+        }
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("i"), int):
+                raise ApiError(400, "Every scene edit needs an integer scene index", "invalid_timeline")
+            idx = row["i"]
+            if idx < 0 or idx >= len(current) or idx in seen:
+                raise ApiError(400, "Scene indexes must be unique and in range", "invalid_timeline")
+            seen.add(idx)
+            scene = current[idx]
+            for key, choices in allowed.items():
+                if key in row:
+                    value = row[key]
+                    if value not in choices:
+                        raise ApiError(400, f"Invalid {key} for scene {idx}", "invalid_timeline")
+                    scene[key] = value
+            if "fade" in row:
+                try:
+                    fade = float(row["fade"])
+                except (TypeError, ValueError):
+                    raise ApiError(400, "fade must be a number", "invalid_timeline")
+                duration = max(0.01, float(scene["end"]) - float(scene["start"]))
+                if not 0.05 <= fade <= min(1.5, duration / 2):
+                    raise ApiError(400, "fade is outside the allowed scene duration", "invalid_timeline")
+                scene["fade"] = round(fade, 3)
+        if seen != set(range(len(current))):
+            raise ApiError(400, "Every scene must be included in the timeline update", "invalid_timeline")
+        store.write_json_file(pid, "scenes", "scenes.json", tl)
+        store.write_json_file(pid, "editing_plan", "editing_plan.json",
+                              editing.plan_doc(current, tl.get("total", current[-1]["end"]), store.get_row(pid)["platform"]))
+        store.invalidate_kinds(pid, ["video", "qc", "metadata", "credits"])
+        return {"ok": True, "scenes": len(current), "editing_plan": store.read_json_file(pid, "editing_plan", {})}
+    return jr(await th(work))
 
 
 @routes.get("/projects/{id}/publish")

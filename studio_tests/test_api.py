@@ -146,6 +146,46 @@ class ProjectFlowTests(ApiBase):
         self.assertEqual(r.status, 200)
         self.assertEqual((await self.client.get(f"/api/projects/{p['id']}")).status, 404)
 
+    async def test_timeline_editing_saves_plan_and_invalidates_rendered_outputs(self):
+        p = await self.new_project()
+        pid = p["id"]
+        store.write_json_file(pid, "scenes", "scenes.json", {
+            "scenes": [
+                {"i": 0, "start": 0.0, "end": 2.0, "section": 0, "label": "Opening", "asset_id": None},
+                {"i": 1, "start": 2.0, "end": 4.0, "section": 1, "label": "Conflict", "asset_id": None},
+            ],
+            "total": 4.0,
+            "has_scenes": True,
+        })
+        store.write_json_file(pid, "qc", "qc.json", {"ok": True})
+        store.write_json_file(pid, "metadata", "metadata.json", {"status": "draft"})
+        video = store.project_path(pid) / "old.mp4"
+        video.write_bytes(b"x" * 20000)
+        store.save_file(pid, "video", video, 4.0)
+
+        current = await (await self.client.get(f"/api/projects/{pid}/timeline")).json()
+        self.assertEqual(current["scenes"][0]["motion"], "zoom_in")
+        payload = {"scenes": [
+            {"i": 0, "motion": "pan_left", "transition_in": "dip_black", "transition_out": "fade", "title_anim": "slide_up", "fade": 0.4},
+            {"i": 1, "motion": "zoom_out", "transition_in": "flash", "transition_out": "dip_black", "title_anim": "none", "fade": 0.4},
+        ]}
+        saved = await self.client.put(f"/api/projects/{pid}/timeline", json=payload, headers=self.h)
+        self.assertEqual(saved.status, 200, await saved.text())
+        timeline = await (await self.client.get(f"/api/projects/{pid}/timeline")).json()
+        self.assertEqual(timeline["scenes"][0]["motion"], "pan_left")
+        self.assertEqual(timeline["scenes"][1]["transition_in"], "flash")
+        self.assertEqual(timeline["editing_plan"]["scenes"][0]["motion"], "pan_left")
+        self.assertIsNone(store.get_file_by_kind(pid, "video"))
+        self.assertIsNone(store.get_file_by_kind(pid, "qc"))
+        self.assertIsNone(store.get_file_by_kind(pid, "metadata"))
+
+        bad = await self.client.put(f"/api/projects/{pid}/timeline", json={"scenes": [
+            {"i": 0, "motion": "explode"}, {"i": 1, "motion": "zoom_out"},
+        ]}, headers=self.h)
+        self.assertEqual(bad.status, 400)
+        incomplete = await self.client.put(f"/api/projects/{pid}/timeline", json={"scenes": [{"i": 0, "motion": "pan_up"}]}, headers=self.h)
+        self.assertEqual(incomplete.status, 409)
+
     async def test_platform_rules(self):
         r = await self.client.put("/api/platforms/tiktok", json={"target_min": 30}, headers=self.h)
         self.assertEqual(r.status, 400)
