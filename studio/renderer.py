@@ -240,6 +240,15 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
             style = f"FontName=DejaVu Sans,FontSize={fs},Bold=1,Outline=2,Shadow=1,MarginV={int(H * 0.08)},MarginL=20,MarginR=20,Alignment=2"
             vf, cwd = (f"setpts=PTS+{s_start:.3f}/TB,subtitles={Path(srt_en).name}:force_style='{style}',setpts=PTS-STARTPTS",
                        str(Path(srt_en).parent))
+        if end_card and not (burn_subs and cues):
+            card_ass = wd / f"card_{k:03d}.ass"
+            card_from = total - 8.0
+            subtitles_ass.build_ass([], W, H, card_ass, offset=s_start, until=s_end,
+                                    end_card=end_card, card_from=card_from, total=total)
+            shutil.copy(subtitles_ass.FONT_DIR / "NotoSansMyanmar-Bold.ttf", wd / "NotoSansMyanmar-Bold.ttf")
+            card_filter = f"subtitles={card_ass.name}:fontsdir=."
+            vf = card_filter if vf == "null" else f"{vf},{card_filter}"
+            cwd = str(wd)
         enc = ["ffmpeg", "-y", "-v", "error", "-threads", THREADS, "-i", str(raw.resolve()), "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-threads", THREADS, "-crf", str(crf),
                "-pix_fmt", "yuv420p", "-profile:v", "high", "-r", str(fps), "-an", str(seg.resolve())]
         if vf == "null":
