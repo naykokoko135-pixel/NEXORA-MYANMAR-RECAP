@@ -309,6 +309,8 @@ def advance(spec, pid, log=print) -> str:
             job = _set(jid, status="submitted", remote_ref=slugs(pid)[1], error="")
             raise Wait(_now() + POLL_S, f"Kaggle job {jid[:8]} submitted")
         st = kernel_status(job)
+        if st != "unknown":
+            db.kv_set(f"kaggle_unknown_{jid}", 0)
         if st in ("queued", "running"):
             if _now() - job["updated"] > KERNEL_TIMEOUT_S:  # `updated` = moment of submission (polling does not touch the row)
                 raise KaggleError(f"Kaggle kernel did not finish within {KERNEL_TIMEOUT_S // 60} min")
