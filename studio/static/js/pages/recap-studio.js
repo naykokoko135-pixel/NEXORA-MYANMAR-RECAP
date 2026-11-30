@@ -48,11 +48,12 @@ export default async function page(ctx) {
     const data = await act(() => api.post('/api/research/verify', { title: r.title, year: r.year || undefined, category: r.category || undefined, platform: S.platform }), { btn });
     if (!data) return;
     S.verify = data; drawSteps();
-    toast(data.verified ? 'Title verified' : `Verification: ${data.status.replace(/_/g, ' ')}`, data.verified ? 'ok' : 'warn');
+    toast(data.verified ? 'Title verified' : data.retryable ? 'Sources are temporarily unavailable: try again' : `Verification: ${data.status.replace(/_/g, ' ')}`, data.verified ? 'ok' : 'warn');
     verifyBox.replaceChildren(card('Verification result', h('div', { class: 'stack' },
-      h('div', { class: 'row' }, statusBadge(data.status), data.verified ? null : h('span', { class: 'muted sm' }, 'Not verified: you can save a draft, but auto-start is disabled.')),
-      h('div', { class: 'grid cols-2' }, h('div', {}, kv('Title', data.title), kv('Original title', data.original_title), kv('Year', data.year), kv('Country', data.country), kv('Category', data.category), kv('Genres', (data.genres || []).join(', ')),
-        kv('Plot length', data.plot_chars ? `${fmtNum(data.plot_chars)} chars` : '—'), kv('Views (30d)', fmtNum(data.views_30d)), data.wiki_url ? kv('Wikipedia', h('a', { href: data.wiki_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open')) : null),
+      h('div', { class: 'row' }, statusBadge(data.status), data.verified ? null : h('span', { class: 'muted sm', id: 'vmsg' }, data.retryable ? 'A source could not be reached, so this title is NOT confirmed and NOT "not found". Nothing was changed: retry in a moment.' : 'Not verified: you can save a draft, but auto-start is disabled.'),
+        data.retryable ? h('button', { class: 'btn', id: 'retrybtn', onclick: (e) => verify(e.currentTarget) }, icon('refresh', 14), 'Retry verification') : null),
+      h('div', { class: 'grid cols-2' }, h('div', {}, kv('Title', data.title), kv('Original title', data.original_title), kv('Year', data.year), kv('Type', data.media_type ? `${data.media_type}${data.kind ? ' (' + data.kind + ')' : ''}` : '—'), kv('Country', data.country), kv('Category', data.category), kv('Genres', (data.genres || []).join(', ')),
+        kv('Plot length', data.plot_chars ? `${fmtNum(data.plot_chars)} chars` : '—'), kv('Views (30d)', fmtNum(data.views_30d)), data.wiki_url ? kv('Wikipedia', h('a', { href: data.wiki_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open')) : null, data.summary ? kv('Plot summary', h('span', { class: 'muted sm', id: 'vsum' }, data.summary.slice(0, 320) + (data.summary.length > 320 ? '…' : ''))) : null),
         h('div', {}, h('p', { class: 'lbl-s' }, 'Checks'), h('ul', { class: 'checks' }, (data.checks || []).map((c) => h('li', { class: c.ok ? 'ok' : 'bad' }, icon(c.ok ? 'check' : 'x', 16), h('div', {}, h('b', {}, c.name), c.detail ? h('span', { class: 'muted' }, ' — ' + c.detail) : null)))),
           h('p', { class: 'lbl-s', style: { marginTop: '10px' } }, 'Sources'), (data.sources || []).length ? h('ul', { class: 'stack sm' }, data.sources.map((s) => h('li', {}, h('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer' }, s.name, ' ', icon('external', 12))))) : h('p', { class: 'muted sm' }, 'No sources found.'))))));
     drawOptions();

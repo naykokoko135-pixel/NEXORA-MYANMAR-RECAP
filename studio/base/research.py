@@ -145,20 +145,53 @@ def _base(t):
     return norm(re.sub(r"\(.*?\)", "", t or ""))
 
 
+_WRONG_FORM = re.compile(r"\((?:[^)]*\b)?(manga|novel|light novel|video game|game|album|song|band|soundtrack|film series|character|franchise|comics?|disambiguation)\)", re.I)
+
+
+def _lead_ok(text, c):
+    """Does the article lead describe the right kind of work (an anime series vs the manga it is based on, a film vs a series)?"""
+    lead = text[:900].lower()
+    first = re.split(r"(?<=[a-z0-9\)])\.\s", text[:700], maxsplit=1)[0].lower()
+    if "may refer to" in lead[:300]:
+        return False
+    hint = c.get("hint", "")
+    if hint.startswith("anime"):
+        if not re.search(r"anime|animated", lead):
+            return False
+        if re.search(r"\b(manga|light novel|visual novel|video game|novel)\b", first) and not re.search(r"anime (television )?(series|film)|animated (television )?series|television anime", first):
+            return False  # the source work (manga/novel), not the anime
+        if hint == "anime film" and "film" not in lead[:400]:
+            return False
+        if hint == "anime" and re.search(r"\banime film\b|\banimated film\b", first) and not re.search(r"series", first):
+            return False
+    return True
+
+
 def wiki_lookup(c):
-    """Identity check: page title must match the catalog title and mention the release year."""
-    for name in filter(None, {c["title"], c.get("alt")}):
-        hits = get(WIKI, params=dict(action="query", list="search", srsearch=f'{name} {c["hint"]}',
-                                     srlimit=6, format="json"))["query"]["search"]
-        for h in hits:
-            if _base(h["title"]) != _base(name):
+    """Identity check: article title must equal the catalog title/alias, describe the right kind of work, and mention the release year.
+
+    Network/API failures raise (they are never a 'no article' result)."""
+    names = [n for n in dict.fromkeys([c.get("title"), c.get("alt"), *(c.get("aliases") or [])]) if n]
+    hint = c.get("hint", "")
+    suffix = ["(anime)", "(TV series)", "(anime series)"] if hint == "anime" else ["(anime film)", "(film)"] if hint == "anime film" else ["(TV series)", "(film)"]
+    for name in names[:4]:
+        cand = [f"{name} {x}" for x in suffix] + [name]  # exact article titles first (cheap, unambiguous), then search hits
+        hits = get(WIKI, params=dict(action="query", list="search", srsearch=f"{name} {hint}", srlimit=6, format="json"))["query"]["search"]
+        cand += [h["title"] for h in hits if _base(h["title"]) == _base(name)]
+        tried = set()
+        for t in cand:
+            if t in tried or _WRONG_FORM.search(t):
                 continue
-            d = get(WIKI, params=dict(action="query", prop="extracts", explaintext=1, redirects=1,
-                                      exsectionformat="wiki", titles=h["title"], format="json"))
+            tried.add(t)
+            d = get(WIKI, params=dict(action="query", prop="extracts", explaintext=1, redirects=1, exsectionformat="wiki", titles=t, format="json"))
             page = next(iter(d["query"]["pages"].values()))
             text = page.get("extract", "")
+            if not text or "missing" in page or _base(page.get("title")) != _base(name) or _WRONG_FORM.search(page.get("title", "")):
+                continue
             if c.get("year") and str(c["year"]) not in text[:4000]:
                 continue  # ambiguous: do not guess
+            if not _lead_ok(text, c):
+                continue
             return page["title"], text
     return None, None
 
@@ -184,18 +217,23 @@ def pageviews(title, days=30):
         return 0
 
 
-def verify(c, platform):
+def verify(c, platform, strict=False):
+    """Wikipedia confirmation + source text. ``strict`` raises InsufficientSource with the reason instead of returning None."""
     wt, text = wiki_lookup(c)
     if not wt:
+        if strict:
+            raise InsufficientSource(f"Found '{c['title']}' in {c['catalog']}, but no Wikipedia article for this exact work ({c.get('year') or 'year unknown'}) could be confirmed")
         return None
     intro, secs = split_sections(text)
     plot = "\n".join(v for k, v in secs.items() if k in PLOT_KEYS or k.startswith("plot"))
     extras = {k: v for k, v in secs.items() if k in EXTRA_KEYS and v}
     total = len(plot) + len(intro) + sum(len(v) for v in extras.values())
     if len(plot) < 600 or total < config.PLATFORMS[platform]["min_source"]:
+        if strict:
+            raise InsufficientSource(f"Wikipedia article '{wt}' has too little factual text (plot {len(plot)} chars, total {total}) to write a truthful script")
         return None  # not enough factual source to write a truthful script
     return {**c, "wiki_title": wt, "wiki_url": "https://en.wikipedia.org/wiki/" + wt.replace(" ", "_"),
-            "intro": intro, "plot": plot, "extras": extras, "views": pageviews(wt),
+            "intro": intro, "plot": plot, "extras": extras, "views": pageviews(wt), "summary": (plot or intro)[:700].strip(),
             "sources": [c["catalog"], "Wikipedia", "Wikimedia Pageviews"]}
 
 
@@ -246,16 +284,100 @@ def pick_daily(date=None, log=print):
     return picks
 
 
-def _tvmaze_resolve(title):
+class TitleError(RuntimeError):
+    """A definite, user-facing verification outcome. ``status`` is what the UI shows; only SourceUnavailable is retryable."""
+    status, retryable = "not_found", False
+
+
+class SourceUnavailable(TitleError):
+    status, retryable = "unavailable", True  # a catalog/Wikipedia call failed: we do NOT know whether the title exists
+
+
+class AmbiguousTitle(TitleError):
+    status = "ambiguous"
+
+
+class IneligibleTitle(TitleError):
+    status = "excluded"
+
+
+class InsufficientSource(TitleError):
+    status = "insufficient_sources"
+
+
+ANIME_SERIES = {"TV", "TV_SHORT", "ONA", "OVA", "SPECIAL", "TV Special", "Special"}
+
+
+def _year_of(v):
+    try:
+        return int(str(v)[:4])
+    except (TypeError, ValueError):
+        return None
+
+
+def _pick_exact(title, year, items, what):
+    """items: [(names, candidate)]. Exact (case/punctuation-insensitive) name or alias match, year-aware. Never guesses between several."""
+    want = norm(title)
+    hits = [c for names, c in items if want and want in {norm(n) for n in names if n}]
+    if not hits:
+        return None
+    if year:
+        same = [c for c in hits if c.get("year") == year]
+        if not same:
+            return None  # same name, different year: a different work (e.g. the 2023 live-action vs the 1999 anime); keep looking, never guess
+        hits = same
+    if len(hits) > 1:
+        opts = ", ".join(f"{c.get('title')} ({c.get('year')}, {c.get('kind')})" for c in hits[:5])
+        raise AmbiguousTitle(f"'{title}' matches several titles in {what}: {opts}. Add the year to choose one.")
+    return hits[0]
+
+
+def anilist_resolve(title, year=None):
+    q = ("query($s:String){Page(perPage:15){media(type:ANIME,search:$s,isAdult:false){id title{romaji english native} synonyms startDate{year} "
+         "countryOfOrigin format genres popularity siteUrl}}}")
+    d = get("https://graphql.anilist.co", json_body={"query": q, "variables": {"s": title}})
+    if not isinstance(d, dict) or (d.get("data") or {}).get("Page") is None:
+        raise RuntimeError(f"AniList error: {str((d or {}).get('errors'))[:150]}")  # an API error is not 'no result'
+    items = []
+    for m in d["data"]["Page"]["media"] or []:
+        t = m.get("title") or {}
+        c = dict(title=t.get("english") or t.get("romaji"), alt=t.get("romaji"), year=(m.get("startDate") or {}).get("year"), country=m.get("countryOfOrigin"),
+                 kind=m.get("format"), media_type="movie" if m.get("format") == "MOVIE" else "series", genres=m.get("genres") or [], popularity=m.get("popularity") or 0,
+                 catalog="AniList", url=m.get("siteUrl"), hint="anime film" if m.get("format") == "MOVIE" else "anime",
+                 category="Donghua" if m.get("countryOfOrigin") == "CN" else "Anime", aliases=[x for x in (m.get("synonyms") or [])][:8])
+        items.append(([t.get("english"), t.get("romaji"), t.get("native"), *(m.get("synonyms") or [])], c))
+    return _pick_exact(title, year, items, "AniList")
+
+
+def jikan_resolve(title, year=None):
+    d = get("https://api.jikan.moe/v4/anime", params={"q": title, "limit": 15, "sfw": "true"})
+    if not isinstance(d, dict) or "data" not in d:
+        raise RuntimeError("Jikan returned an unexpected response")
+    items = []
+    for m in d["data"]:
+        names = [m.get("title"), m.get("title_english"), *(m.get("title_synonyms") or []), *[x.get("title") for x in (m.get("titles") or [])]]
+        y = m.get("year") or ((((m.get("aired") or {}).get("prop") or {}).get("from") or {}).get("year"))
+        typ = m.get("type")
+        c = dict(title=m.get("title_english") or m.get("title"), alt=m.get("title"), year=y, country="JP", kind=typ, media_type="movie" if typ == "Movie" else "series",
+                 genres=[g["name"] for g in m.get("genres", [])], popularity=m.get("members") or 0, catalog="Jikan/MyAnimeList", url=m.get("url"),
+                 hint="anime film" if typ == "Movie" else "anime", category="Anime")
+        items.append((names, c))
+    return _pick_exact(title, year, items, "MyAnimeList")
+
+
+def _tvmaze_resolve(title, year=None):
     """Exactly one exact-name match, or an error. /search/shows is used (singlesearch returns an arbitrary show when names collide)."""
     hits = [r["show"] for r in get("https://api.tvmaze.com/search/shows", params={"q": title}) if norm(r["show"].get("name")) == norm(title)]
     if not hits:
         return None
     if len(hits) > 1:
-        raise RuntimeError(f"'{title}' matches {len(hits)} different TV shows; add the year or use the exact catalog title (no guessing)")
+        if year:
+            hits = [h for h in hits if _year_of(h.get("premiered")) == year]
+        if len(hits) != 1:
+            raise AmbiguousTitle(f"'{title}' matches {len(hits) or 'several'} different TV shows; add the year or use the exact catalog title (no guessing)")
     sh = hits[0]
     if (sh.get("language") or "").lower() in INDIA_NAMES:
-        raise RuntimeError("India titles မလုပ်ရပါ")
+        raise IneligibleTitle("India titles are not allowed")
     g, typ = sh.get("genres") or [], sh.get("type")
     c = _tvmaze_item(sh)
     if "Anime" in g:
@@ -265,55 +387,70 @@ def _tvmaze_resolve(title):
     elif typ in ("Scripted", None):
         c["category"] = "Drama" if "Drama" in g else "TV Series"
     else:
-        raise RuntimeError(f"'{title}' is a {typ} show; only scripted series, anime and cartoons are supported")
+        raise IneligibleTitle(f"'{title}' is a {typ} show; only scripted series, anime and cartoons are supported")
+    c["media_type"] = "series"
+    if year and c.get("year") != year:
+        return None
     return c
 
 
-def resolve_title(title, platform, log=print):
-    """User-supplied title: infer category from catalogs, then verify. No guessing on ambiguity."""
-    c = None
-    try:
-        q = 'query($s:String){Page(perPage:5){media(type:ANIME,search:$s,isAdult:false){title{romaji english} startDate{year} countryOfOrigin format genres popularity siteUrl}}}'
-        for m in get("https://graphql.anilist.co", json_body={"query": q, "variables": {"s": title}})["data"]["Page"]["media"]:
-            names = [m["title"]["english"], m["title"]["romaji"]]
-            if norm(title) in [norm(n) for n in names if n]:
-                cat = "Donghua" if m["countryOfOrigin"] == "CN" else "Anime"
-                c = dict(title=m["title"]["english"] or m["title"]["romaji"], alt=m["title"]["romaji"],
-                         year=m["startDate"]["year"], country=m["countryOfOrigin"], kind=m["format"], genres=m["genres"],
-                         popularity=m["popularity"], catalog="AniList", url=m["siteUrl"], hint="anime", category=cat)
-                break
-    except Exception as e:
-        log(f"[resolve] anilist: {e}")
-    if not c and config.TMDB_ENABLED:
+def resolve_title(title, platform, log=print, year=None, category=None):
+    """User-supplied title: infer category from catalogs, then verify against Wikipedia.
+
+    Outcomes are explicit: a verified dict, or a TitleError (not_found / ambiguous / excluded / insufficient_sources) or SourceUnavailable (retryable).
+    A catalog or network failure is NEVER reported as 'not found' and never marks anything verified."""
+    year = _year_of(year)
+    failures, c = [], None
+
+    def attempt(name, fn):
+        try:
+            return fn()
+        except TitleError:
+            raise
+        except Exception as e:  # noqa: BLE001 - timeouts, 429s, bad JSON: the title is simply unchecked at this catalog
+            failures.append(name)
+            log(f"[resolve] {name}: {e}")
+            return None
+
+    def tmdb_find():
+        hits = []
         for r in tmdb("/search/multi", query=title)["results"]:
             if r.get("media_type") in ("movie", "tv") and norm(r.get("title") or r.get("name")) == norm(title):
                 c = _tm(r, r["media_type"], "film" if r["media_type"] == "movie" else "TV series")
+                c["media_type"] = "movie" if r["media_type"] == "movie" else "series"
                 if 16 in c["genres"]:
                     c["category"] = "Cartoon"
                 elif r["media_type"] == "movie":
                     c["category"] = "International Movies"
                 else:  # live-action television goes to the series categories (TMDB genre 18 = Drama)
                     c["category"] = "Drama" if 18 in c["genres"] else "TV Series"
-                break
-    if not c:  # free fallbacks without any API key: TVmaze (series), Wikidata (films)
-        try:
-            c = _tvmaze_resolve(title)
-        except RuntimeError:
-            raise  # ambiguous / ineligible: never guess
-        except Exception as e:
-            log(f"[resolve] tvmaze: {e}")
+                hits.append(([c["title"], c.get("alt")], c))
+        return _pick_exact(title, year, hits, "TMDB")
+
+    steps = [("AniList", lambda: anilist_resolve(title, year)), ("MyAnimeList", lambda: jikan_resolve(title, year))]
+    if config.TMDB_ENABLED:
+        steps.append(("TMDB", tmdb_find))
+    steps += [("TVmaze", lambda: _tvmaze_resolve(title, year)), ("Wikidata", lambda: wikidata_film(title))]
+    for name, fn in steps:
+        c = attempt(name, fn)
+        if c and year and c.get("year") and c["year"] != year:
+            c = None
+        if c and failures and category and category != c.get("category") and not (category in ("Anime", "Cartoon") and c.get("category") in ("Anime", "Cartoon")):
+            c = None  # a higher-priority catalog was unreachable: do not accept a lower-priority look-alike of another category
+        if c:
+            break
     if not c:
-        try:
-            c = wikidata_film(title)
-        except Exception as e:
-            log(f"[resolve] wikidata: {e}")
-    if not c:
-        raise RuntimeError(f"'{title}' ကို catalog တွေမှာ တိတိကျကျ မတွေ့ပါ (ခန့်မှန်းမလုပ်ပါ)")
+        if failures:
+            raise SourceUnavailable(f"Could not reach {', '.join(dict.fromkeys(failures))} right now, so '{title}' could not be checked. This is temporary: try again in a minute.")
+        raise TitleError(f"'{title}'{f' ({year})' if year else ''} was not found in AniList, MyAnimeList, TMDB, TVmaze or Wikidata (exact title or alias; no guessing)")
     if c["country"] in INDIA_LANGS or c["country"] == "IN":
-        raise RuntimeError("India titles မလုပ်ရပါ")
-    v = verify(c, platform)
-    if not v:
-        raise RuntimeError("Wikipedia source မလုံလောက်/ရှင်းလင်းမှုမရှိပါ")
+        raise IneligibleTitle("India titles are not allowed")
+    try:
+        v = verify(c, platform, strict=True)
+    except TitleError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise SourceUnavailable(f"Found '{c['title']}' in {c['catalog']}, but Wikipedia could not be reached to confirm it ({str(e)[:100]}). Try again shortly.")
     v["category"] = c["category"]
     v["score"] = v["views"]
     return v

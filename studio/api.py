@@ -308,10 +308,13 @@ async def r_verify(req):
 
     def work():
         try:
-            src = research_mod.resolve_title(title, platform)
+            src = research_mod.resolve_title(title, platform, year=d.get("year"), category=d.get("category") if d.get("category") in core.CATEGORIES else None)
         except Exception as e:
-            return {"verified": False, "status": "not_found", "title": title, "original_title": title, "year": d.get("year"), "country": None, "category": d.get("category"), "genres": [],
-                    "wiki_url": None, "plot_chars": 0, "sources": [], "views_30d": 0, "checks": [{"name": "title found in catalogs + Wikipedia", "ok": False, "detail": str(e)[:200]}], "source_id": ""}
+            st = getattr(e, "status", None) or "unavailable"  # an unclassified failure is "unknown", never "not found"
+            retry = bool(getattr(e, "retryable", st == "unavailable"))
+            return {"verified": False, "status": st, "retryable": retry, "title": title, "original_title": title, "year": d.get("year"), "country": None, "category": d.get("category"),
+                    "genres": [], "wiki_url": None, "plot_chars": 0, "sources": [], "views_30d": 0, "media_type": None, "summary": "",
+                    "checks": [{"name": "title found in catalogs + Wikipedia", "ok": False, "detail": str(e)[:300]}], "source_id": ""}
         if d.get("category") in core.CATEGORIES:
             src["category"] = d["category"]
         v = pipeline.source_view(src, platform)

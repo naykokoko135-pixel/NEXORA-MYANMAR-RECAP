@@ -255,7 +255,7 @@ export function createPoller() {
 /* ---------- tone helpers ---------- */
 const TONES = {
   completed: 'ok', done: 'ok', published: 'ok', verified: 'ok', ready_to_publish: 'ok', draft_ready: 'ok', uploaded: 'ok', running: 'blue', queued: 'muted', paused: 'warn', draft: 'muted',
-  failed: 'err', cancelled: 'muted', not_ready: 'warn', unavailable: 'muted', partial: 'warn', insufficient_sources: 'warn', not_found: 'err', excluded: 'err',
+  failed: 'err', cancelled: 'muted', not_ready: 'warn', unavailable: 'warn', ambiguous: 'warn', partial: 'warn', insufficient_sources: 'warn', not_found: 'err', excluded: 'err',
 };
 export const toneOf = (s) => TONES[s] || 'muted';
 export const badge = (text, tone = 'muted', title) => h('span', { class: `badge b-${tone}`, title }, text);

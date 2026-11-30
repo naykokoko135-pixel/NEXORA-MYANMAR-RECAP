@@ -116,7 +116,8 @@ def source_view(src: dict, platform: str, source_id: str = "") -> dict:
     return {"verified": ok, "status": status, "title": src.get("title"), "original_title": src.get("alt") or src.get("title"), "year": src.get("year"),
             "country": src.get("country"), "category": src.get("category"), "genres": [g for g in src.get("genres", []) if isinstance(g, str)],
             "wiki_url": src.get("wiki_url"), "plot_chars": len(src.get("plot", "")), "sources": refs, "views_30d": src.get("views", 0),
-            "checks": checks, "source_id": source_id}
+            "checks": checks, "source_id": source_id, "media_type": src.get("media_type"), "kind": src.get("kind"), "summary": src.get("summary", ""),
+            "retryable": False}
 
 
 def stage_research(ctx: Ctx):
@@ -129,9 +130,9 @@ def stage_research(ctx: Ctx):
             ctx.log("Research served from the local cache (no network requests)")
         else:
             try:
-                src = research_mod.resolve_title(ctx.row["title"], ctx.platform, ctx.log)
+                src = research_mod.resolve_title(ctx.row["title"], ctx.platform, ctx.log, category=ctx.row["category"] or None)
             except Exception as e:
-                raise StageError(f"Research failed: {e}", recoverable=_is_network(e))
+                raise StageError(f"Research failed: {e}", recoverable=bool(getattr(e, "retryable", False)) or _is_network(e))
             if src.get("plot"):
                 store.cache_put_research(ckey, src)
         if ctx.row["category"]:
