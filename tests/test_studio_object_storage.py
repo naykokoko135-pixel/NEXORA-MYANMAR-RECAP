@@ -76,6 +76,17 @@ class ObjectStorageTests(unittest.TestCase):
     def test_missing_remote_object_returns_false(self):
         self.assertFalse(object_storage.download_file("projects/99/video/missing.mp4", self.root / "missing.mp4"))
 
+    def test_backblaze_region_is_inferred_from_endpoint(self):
+        self.assertEqual(object_storage.region_for_endpoint("https://s3.us-east-005.backblazeb2.com"), "us-east-005")
+        self.assertEqual(object_storage.region_for_endpoint("https://s3.us-east-005.backblazeb2.com", "custom-region"), "custom-region")
+        self.assertEqual(object_storage.region_for_endpoint("https://account.r2.cloudflarestorage.com"), "auto")
+
+    def test_private_storage_connection_test_uploads_downloads_and_deletes(self):
+        result = object_storage.test_connection()
+        self.assertTrue(result["ok"], result)
+        self.assertIn("passed", result["message"])
+        self.assertEqual(len(self.fake.deleted), 1)
+
     def test_rejects_path_traversal(self):
         with self.assertRaises(ValueError):
             object_storage._key("projects/../secrets.txt")
