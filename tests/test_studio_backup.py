@@ -48,13 +48,13 @@ class RemoteBackupTests(unittest.TestCase):
         self._make_db()
         captured = {}
 
-        def put(url, headers, data, timeout):
+        def post(url, headers, data, timeout):
             captured["url"] = url
             captured["body"] = data.read()
             captured["headers"] = headers
             return _Response()
 
-        with patch("studio.backup.requests.post", side_effect=put):
+        with patch("studio.backup.requests.post", side_effect=post):
             self.assertTrue(backup.backup_now())
 
         self.assertIn("/storage/v1/object/private-backups/nexora/studio.sqlite3", captured["url"])
