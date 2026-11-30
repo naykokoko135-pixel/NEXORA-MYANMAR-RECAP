@@ -5,7 +5,9 @@ private; this module never creates public ACLs or returns object URLs.
 """
 import mimetypes
 import os
+import re
 from pathlib import Path
+from urllib.parse import urlparse
 
 _client_instance = None
 
@@ -22,11 +24,22 @@ def configured() -> bool:
 def status() -> dict:
     return {
         "configured": configured(),
-        "provider": "S3-compatible (Cloudflare R2 supported)" if configured() else None,
+        "provider": "Backblaze B2 / S3-compatible" if configured() else None,
+        "region": _region() if configured() else None,
         "bucket_configured": bool(os.getenv("NEXORA_MEDIA_S3_BUCKET", "").strip()),
         "note": "Private object storage is enabled." if configured()
                 else "Media storage is local/ephemeral. Configure NEXORA_MEDIA_S3_ENDPOINT, BUCKET, ACCESS_KEY_ID and SECRET_ACCESS_KEY.",
     }
+
+
+def _region() -> str:
+    """Use an explicit region, or infer Backblaze region from its endpoint."""
+    configured_region = os.getenv("NEXORA_MEDIA_S3_REGION", "").strip()
+    if configured_region and configured_region.lower() != "auto":
+        return configured_region
+    host = (urlparse(os.getenv("NEXORA_MEDIA_S3_ENDPOINT", "").strip()).hostname or "").lower()
+    match = re.search(r"\\.(us-[a-z]+-\\d+)\\.backblazeb2\\.com$", host)
+    return match.group(1) if match else (configured_region or "auto")
 
 
 def _client():
@@ -41,8 +54,13 @@ def _client():
             endpoint_url=os.environ["NEXORA_MEDIA_S3_ENDPOINT"].strip().rstrip("/"),
             aws_access_key_id=os.environ["NEXORA_MEDIA_S3_ACCESS_KEY_ID"].strip(),
             aws_secret_access_key=os.environ["NEXORA_MEDIA_S3_SECRET_ACCESS_KEY"].strip(),
-            region_name=os.getenv("NEXORA_MEDIA_S3_REGION", "auto").strip() or "auto",
-            config=Config(signature_version="s3v4", s3={"addressing_style": "path"}, retries={"max_attempts": 3, "mode": "standard"}),
+            region_name=_region(),
+            config=Config(
+                signature_version="s3v4",
+                s3={"addressing_style": "path"},
+                retries={"max_attempts": 8, "mode": "standard"},
+                connect_timeout=15, read_timeout=120, max_pool_connections=10, tcp_keepalive=True,
+            ),
         )
     return _client_instance
 
@@ -62,8 +80,11 @@ def upload_file(key: str, path) -> bool:
     if not p.is_file():
         raise FileNotFoundError(str(p))
     content_type = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+    from boto3.s3.transfer import TransferConfig
+    transfer = TransferConfig(multipart_threshold=64 * 1024 * 1024, multipart_chunksize=16 * 1024 * 1024,
+                              max_concurrency=2, use_threads=True)
     _client().upload_file(str(p), os.environ["NEXORA_MEDIA_S3_BUCKET"].strip(), _key(key),
-                          ExtraArgs={"ContentType": content_type})
+                          ExtraArgs={"ContentType": content_type}, Config=transfer)
     return True
 
 
