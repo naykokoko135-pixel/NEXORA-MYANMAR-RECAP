@@ -38,7 +38,7 @@ def _region() -> str:
     if configured_region and configured_region.lower() != "auto":
         return configured_region
     host = (urlparse(os.getenv("NEXORA_MEDIA_S3_ENDPOINT", "").strip()).hostname or "").lower()
-    match = re.search(r"\\.(us-[a-z]+-\\d+)\\.backblazeb2\\.com$", host)
+    match = re.search(r"\.(us-[a-z]+-\d+)\.backblazeb2\.com$", host)
     return match.group(1) if match else (configured_region or "auto")
 
 
