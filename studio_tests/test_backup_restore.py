@@ -40,7 +40,7 @@ class BackupRestoreTests(unittest.TestCase):
 
     def test_remote_restore_failure_stops_startup_before_migration(self):
         calls = []
-        error = RuntimeError("remote snapshot unavailable")
+        error = RuntimeError("Remote Studio restore failed; startup was stopped to protect the existing backup")
         with mock.patch.object(core, "configure", side_effect=lambda: calls.append("configure")), \\
              mock.patch.object(backup, "restore_if_missing", side_effect=lambda: (_ for _ in ()).throw(error)), \\
              mock.patch.object(db, "migrate", side_effect=lambda: calls.append("migrate")), \\
