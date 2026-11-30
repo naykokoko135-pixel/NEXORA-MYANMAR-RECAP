@@ -1100,7 +1100,7 @@ def mount(app: web.Application, start_engine=True):
     if start_engine:
         async def _start(_):
             await asyncio.to_thread(worker.engine.start)
-            app[\"nexora_backup_task\"] = asyncio.create_task(backup.periodic_backup())
+            app["nexora_backup_task"] = asyncio.create_task(backup.periodic_backup())
 
         async def _stop(_):
             task = app.get(\"nexora_backup_task\")
