@@ -127,7 +127,7 @@ def candidates(category):
         return anilist("CN", ["TV", "MOVIE", "ONA"])
     if category == "Cartoon":
         r = tmdb("/discover/tv", with_genres=16, sort_by="popularity.desc")["results"]
-        return [_tm(x, "tv", "TV series") for x in r if x.get("original_language") not in {"ja", "zh", "hi"}]
+        return [_tm(x, "tv", "TV series") for x in r if x.get("original_language") not in INDIA_LANGS and x.get("original_language") not in {"ja", "zh"}]
     if category == "3D Animation":
         kw = tmdb("/search/keyword", query="computer animation")["results"]
         ids = "|".join(str(k["id"]) for k in kw[:3]) or ""
