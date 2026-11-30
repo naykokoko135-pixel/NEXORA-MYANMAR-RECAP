@@ -197,6 +197,21 @@ def migrate():
             )
         """)
         c.execute("CREATE INDEX IF NOT EXISTS ai_events_ts ON ai_events(ts)")
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS render_jobs(
+                job_id TEXT PRIMARY KEY,
+                project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                backend TEXT NOT NULL DEFAULT 'kaggle',
+                status TEXT NOT NULL,
+                attempt INTEGER NOT NULL DEFAULT 1,
+                segments_json TEXT NOT NULL DEFAULT '[]',
+                remote_ref TEXT NOT NULL DEFAULT '',
+                error TEXT NOT NULL DEFAULT '',
+                created REAL NOT NULL,
+                updated REAL NOT NULL
+            )
+        """)
+        c.execute("CREATE INDEX IF NOT EXISTS render_jobs_p ON render_jobs(project_id)")
     return len(MIGRATIONS)
 
 
