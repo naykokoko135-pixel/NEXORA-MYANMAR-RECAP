@@ -512,10 +512,11 @@ def stage_notify(ctx: Ctx):
     qc = (store.read_json_file(ctx.pid, "qc", {}) or {}).get("video", {})
     msg = (f"✅ {ctx.platform.title()} recap ready: {ctx.row['title']}\n{qc.get('duration_min', '?')} min • {qc.get('width')}x{qc.get('height')} • {qc.get('size_mb', '?')} MB • QC passed\n"
            f"Publish: {pub.get('status', 'n/a')}" + (f" {pub.get('url')}" if pub.get("url") else " (draft — upload manually)"))
+    # Telegram is an alert channel only; editing, previewing and downloading stay in Studio.
+    studio_url = "https://nexora-myanmar-recap-bot.onrender.com/studio/"
+    msg += f"\nProject: #{ctx.pid}\nOpen in Studio: {studio_url}"
     sent = notifier.send(msg)
-    if v and v.stat().st_size < 49 * 1024 * 1024:
-        sent = notifier.send_file(v, ctx.row["title"][:200]) or sent
-    ctx.log("Telegram notification sent" if sent else "Telegram not configured or unreachable; notification skipped", "info" if sent else "warn")
+    ctx.log("Telegram status alert sent" if sent else "Telegram not configured or unreachable; alert skipped", "info" if sent else "warn")
     ctx.progress(1.0, "done")
 
 
