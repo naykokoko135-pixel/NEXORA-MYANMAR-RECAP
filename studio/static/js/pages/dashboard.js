@@ -14,7 +14,7 @@ function kpi(label, key, tone, jobs) {
 function providerRow(p) {
   return h('div', { class: 'list-item' },
     h('span', { class: `dot ${p.configured ? (p.last_error && (!p.last_ok || p.last_error_at > p.last_ok) ? 'warn' : 'ok') : 'err'}` }),
-    h('div', { class: 'grow' }, h('b', {}, p.id === 'openai' ? 'OpenAI' : 'Gemini'), h('span', { class: 'muted sm' }, `${p.model || 'no model'} · ${p.calls} calls · ${p.failures} failures`),
+    h('div', { class: 'grow' }, h('b', {}, p.label || ({ openai: 'OpenAI', gemini: 'Gemini', groq: 'Groq', cloudflare: 'Cloudflare Workers AI', openrouter: 'OpenRouter', deepseek: 'DeepSeek', cohere: 'Cohere' }[p.id] || p.id)), h('span', { class: 'muted sm' }, `${p.model || 'no model'} · ${p.calls} calls · ${p.failures} failures`),
       p.last_error ? h('p', { class: 'txt-err sm' }, `Last error ${fmtRel(p.last_error_at)}: ${p.last_error}`) : p.last_ok ? h('p', { class: 'muted sm' }, `Last OK ${fmtRel(p.last_ok)}`) : null),
     h('div', { class: 'row' }, p.primary ? badge('Primary', 'gold') : null, badge(p.configured ? 'Configured' : 'Not configured', p.configured ? 'ok' : 'err')));
 }
