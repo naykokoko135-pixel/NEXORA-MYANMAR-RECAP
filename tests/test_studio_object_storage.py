@@ -13,7 +13,7 @@ class FakeS3:
         self.root = Path(root)
         self.deleted = []
 
-    def upload_file(self, filename, bucket, key, ExtraArgs=None):
+    def upload_file(self, filename, bucket, key, ExtraArgs=None, Config=None):
         dest = self.root / bucket / key
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(filename, dest)
