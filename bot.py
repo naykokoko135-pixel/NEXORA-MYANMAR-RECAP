@@ -1028,7 +1028,7 @@ async def recapvideo_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     fallback_source_notes.append(
                         f"Internet Archive: {item.get('title', 'Untitled')} | {item.get('license', 'rights unknown')} | "
                         f"{item.get('source_page', '')} | Files: {files} "
-                        ("(CC0/Public Domain Mark)" if item.get("download_enabled") else "(rights metadata မပြည့်စုံ)")
+                        + ("(CC0/Public Domain Mark)" if item.get("download_enabled") else "(rights metadata မပြည့်စုံ)")
                     )
             except Exception as exc:
                 fallback_source_errors.append("Internet Archive: " + str(exc)[:140])
