@@ -334,8 +334,8 @@ class Engine:
         free, need = s["disk"]["free_gb"], settings.automation()["storage"]["min_free_gb"]
         if free < need:
             store.raise_alert("disk_low", "error", f"Low disk space: {free} GB free, {need} GB required.")
-        if not (providers.configured("openai") or providers.configured("gemini")):
-            store.raise_alert("ai_not_configured", "error", "No AI provider is configured. Set OPENAI_API_KEY and/or GEMINI_API_KEY on the server.")
+        if not any(providers.configured(p) for p in providers.CATALOG):
+            store.raise_alert("ai_not_configured", "error", "No configured AI provider is available. Set a supported provider key in server environment.")
         if not s["executor"]["can_render_local"]:
             store.raise_alert("host_too_small", "warn", "This host has too little memory/CPU for long renders: " + "; ".join(s["executor"]["reasons"])[:200])
         else:
@@ -369,7 +369,7 @@ def set_automation_state(state: str) -> dict:
         request_cancel(ids)
         db.query("SELECT 1")
         with db.tx() as c:
-            c.execute("UPDATE projects SET status='cancelled' WHERE origin='auto' AND status IN ('queued','running') AND id NOT IN (SELECT project_id FROM jobs WHERE status='queued' AND project_id IS NOT NULL)")
+            c.execute("UPDATE projects SET status='cancelled' WHERE origin='auto' AND status IN ('queued','running','paused') AND id NOT IN (SELECT project_id FROM jobs WHERE status='queued' AND project_id IS NOT NULL)")
     core.syslog("info", f"Automation {prev} → {state}")
     db.audit("system", f"automation_{state}")
     if state == "running":
