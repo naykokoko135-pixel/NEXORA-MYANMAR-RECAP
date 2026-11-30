@@ -27,6 +27,17 @@ class BackupRestoreTests(unittest.TestCase):
                         self.assertFalse(backup.restore_if_missing())
             self.assertFalse(db_path.exists())
 
+    def test_new_secret_key_is_sent_as_apikey_not_bearer(self):
+        headers = backup._storage_headers(("https://example.supabase.co", "sb_secret_test", "nexora-backups"))
+        self.assertEqual(headers["apikey"], "sb_secret_test")
+        self.assertNotIn("Authorization", headers)
+
+    def test_legacy_service_role_jwt_keeps_bearer_compatibility(self):
+        key = "eyJlegacy-service-role"
+        headers = backup._storage_headers(("https://example.supabase.co", key, "nexora-backups"))
+        self.assertEqual(headers["apikey"], key)
+        self.assertEqual(headers["Authorization"], f"Bearer {key}")
+
     def test_plain_http_404_is_a_missing_snapshot(self):
         response = mock.Mock(status_code=404)
         self.assertTrue(backup._missing_object(response))
