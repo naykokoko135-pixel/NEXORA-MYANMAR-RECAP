@@ -3,7 +3,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from studio import backup
+from aiohttp import web
+
+from studio import api, backup, core, db
 
 
 class MissingSnapshotResponse:
@@ -18,6 +20,15 @@ class MissingSnapshotResponse:
 
 
 class BackupRestoreTests(unittest.TestCase):
+    def test_mount_restores_snapshot_before_migration(self):
+        calls = []
+        with mock.patch.object(core, "configure", side_effect=lambda: calls.append("configure")), \
+             mock.patch.object(backup, "restore_if_missing", side_effect=lambda: calls.append("restore")), \
+             mock.patch.object(db, "migrate", side_effect=lambda: calls.append("migrate")), \
+             mock.patch.object(core, "setup_logging", side_effect=lambda: calls.append("logging")):
+            api.mount(web.Application(), start_engine=False)
+        self.assertEqual(calls[:3], ["configure", "restore", "migrate"])
+
     def test_supabase_wrapped_no_such_key_is_a_normal_first_run(self):
         with tempfile.TemporaryDirectory() as directory:
             db_path = Path(directory) / "studio.sqlite3"
