@@ -337,7 +337,7 @@ def advance(spec, pid, log=print) -> str:
         raise KaggleError("; ".join(problems) or f"{len(left)} segment(s) still missing")
     except Wait:
         raise
-    except KaggleError as e:
+    except Exception as e:
         why = redact(str(e))[:300]
         job = db.one("SELECT * FROM render_jobs WHERE job_id=?", (jid,))
         if job["attempt"] < MAX_ATTEMPTS:
