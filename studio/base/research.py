@@ -61,7 +61,7 @@ def _tvmaze_item(m):
     net = m.get("network") or m.get("webChannel") or {}
     country = ((net.get("country") or {}).get("code")) or {"English": "US", "Korean": "KR", "Japanese": "JP", "Chinese": "CN", "Thai": "TH", "Spanish": "ES", "Turkish": "TR"}.get(m.get("language") or "", "")
     return dict(title=m.get("name"), alt=m.get("name"), year=int(m["premiered"][:4]) if (m.get("premiered") or "")[:4].isdigit() else None, country=country,
-                language=m.get("language") or "", kind="tv", genres=m.get("genres") or [], popularity=(m.get("weight") or 0) + ((m.get("rating") or {}).get("average") or 0) * 10,
+                language=m.get("language") or "", kind=m.get("type") or "Scripted", genres=m.get("genres") or [], popularity=(m.get("weight") or 0) + ((m.get("rating") or {}).get("average") or 0) * 10,
                 catalog="TVmaze", url=m.get("url") or f"https://www.tvmaze.com/shows/{m.get('id')}", hint="TV series")
 
 
@@ -75,7 +75,7 @@ def tvmaze_candidates(category, pages=(0, 1, 2)):
             continue
         for m in shows:
             g = m.get("genres") or []
-            if m.get("type") not in ("Scripted", None) or (m.get("language") or "").lower() in INDIA_NAMES or "Anime" in g:
+            if m.get("type") != "Scripted" or (m.get("language") or "").lower() in INDIA_NAMES or "Anime" in g:
                 continue
             if m.get("status") == "In Development" or not m.get("premiered"):
                 continue
@@ -269,10 +269,17 @@ def resolve_title(title, platform, log=print):
                 break
     if not c:  # free fallbacks without any API key: TVmaze (series), Wikidata (films)
         try:
-            sh = get("https://api.tvmaze.com/singlesearch/shows", params={"q": title})
-            if sh and norm(sh.get("name")) == norm(title):
+            matches = get("https://api.tvmaze.com/search/shows", params={"q": title})
+            exact = [x.get("show", {}) for x in matches if norm((x.get("show") or {}).get("name")) == norm(title)]
+            if len(exact) > 1:
+                raise RuntimeError(f"Ambiguous TVmaze title {title!r}: multiple exact matches; supply a year or catalog ID")
+            if len(exact) == 1:
+                sh = exact[0]
+                lang = (sh.get("language") or "").lower()
+                if lang in INDIA_NAMES or sh.get("type") != "Scripted":
+                    raise RuntimeError("TVmaze candidate is excluded by language/type policy")
                 c = _tvmaze_item(sh)
-                c["category"] = "Anime" if "Anime" in c["genres"] else ("Drama" if "Drama" in c["genres"] else "TV Series")
+                c["category"] = "Drama" if "Drama" in c["genres"] else "TV Series"
         except Exception as e:
             log(f"[resolve] tvmaze: {e}")
     if not c:
