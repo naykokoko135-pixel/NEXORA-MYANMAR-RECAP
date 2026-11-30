@@ -49,7 +49,7 @@ def main() -> int:
             shutil.rmtree(adir, ignore_errors=True)
             with zipfile.ZipFile(root / "assets.zip") as z:
                 z.extractall(adir)
-            assets = {k: dict(v, path=str(adir / v["file"])) for k, v in job.get("assets", {}).items()}
+            assets = {int(k): dict(v, path=str(adir / v["file"])) for k, v in job.get("assets", {}).items()}
         sys.path.insert(0, str(code))
         from studio import renderer  # noqa: E402  (shipped in code.zip)
         scenes = json.loads((root / "scenes.json").read_text("utf-8"))["scenes"]
