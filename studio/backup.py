@@ -29,11 +29,12 @@ def _config():
     base = os.getenv("NEXORA_BACKUP_URL", "").strip().rstrip("/")
     key = os.getenv("NEXORA_BACKUP_SERVICE_KEY", "").strip()
     bucket = os.getenv("NEXORA_BACKUP_BUCKET", "nexora-backups").strip()
+    storage_jwt = os.getenv("NEXORA_BACKUP_STORAGE_JWT", "").strip()
     if not (base and key):
         return None
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", bucket):
         raise ValueError("NEXORA_BACKUP_BUCKET must be a simple bucket name")
-    return base, key, bucket
+    return base, key, bucket, storage_jwt
 
 
 def enabled() -> bool:
@@ -44,7 +45,7 @@ def enabled() -> bool:
 
 
 def _object_url(cfg):
-    base, _, bucket = cfg
+    base, _, bucket = cfg[:3]
     return f"{base}/storage/v1/object/{quote(bucket, safe='')}/nexora/studio.sqlite3"
 
 
@@ -52,9 +53,13 @@ def _storage_headers(cfg, **extra):
     """Build headers for new opaque secret keys and legacy JWT service_role keys."""
     key = cfg[1]
     headers = {"apikey": key, **extra}
-    # sb_secret_* keys are opaque API keys, not JWTs. Supabase expects them
-    # in apikey; using them as Bearer tokens prevents service_role auth.
-    if not key.startswith("sb_secret_"):
+    # Supabase Storage evaluates storage.objects RLS from the Authorization
+    # JWT. Keep the opaque secret API key in apikey, and optionally supply the
+    # legacy service_role JWT separately for Storage elevated authorization.
+    storage_jwt = cfg[3] if len(cfg) > 3 else ""
+    if storage_jwt:
+        headers["Authorization"] = f"Bearer {storage_jwt}"
+    elif not key.startswith("sb_secret_"):
         headers["Authorization"] = f"Bearer {key}"
     return headers
 
