@@ -5,7 +5,7 @@ import shutil
 import time
 from pathlib import Path
 
-from . import core, db, settings
+from . import core, db, settings, object_storage
 
 INTERNAL_KINDS = {"cues"}
 FILE_KINDS = {"source", "script", "script_txt", "audio_mp3", "audio_wav", "srt_en", "srt_my", "scenes", "video", "metadata", "qc", "credits", "cues"}
@@ -48,6 +48,8 @@ def save_file(project_id: int, kind: str, path, duration: float | None = None) -
         c.execute("""INSERT INTO project_files(project_id,kind,path,size,duration,created) VALUES(?,?,?,?,?,?)
                      ON CONFLICT(project_id,kind) DO UPDATE SET path=excluded.path,size=excluded.size,duration=excluded.duration,created=excluded.created""",
                   (project_id, kind, str(p), size, duration, time.time()))
+    if p.is_file() and object_storage.configured():
+        object_storage.upload_file(f"projects/{project_id}/{kind}/{p.name}", p)
     return get_file_by_kind(project_id, kind)
 
 
@@ -66,8 +68,16 @@ def list_files(project_id: int, include_internal=False) -> list[dict]:
 
 def file_path(project_id: int, kind: str) -> Path | None:
     r = get_file_by_kind(project_id, kind)
-    if r and r["path"] and Path(r["path"]).exists():
-        return Path(r["path"])
+    if not r or not r["path"]:
+        return None
+    p = Path(r["path"])
+    if not core.is_within(p, core.PROJECTS_DIR):
+        return None
+    if p.is_file():
+        return p
+    if object_storage.configured():
+        if object_storage.download_file(f"projects/{project_id}/{kind}/{p.name}", p):
+            return p
     return None
 
 
@@ -96,6 +106,11 @@ def delete_file_row(file_id: int) -> bool:
     p = Path(r["path"]) if r["path"] else None
     if p and core.is_within(p, core.PROJECTS_DIR):
         p.unlink(missing_ok=True)
+        if object_storage.configured():
+            try:
+                object_storage.delete_object(f"projects/{r['project_id']}/{r['kind']}/{p.name}")
+            except Exception as exc:
+                core.log.warning("Could not delete remote media object: %s", exc)
     with db.tx() as c:
         c.execute("DELETE FROM project_files WHERE id=?", (file_id,))
     return True
