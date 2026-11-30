@@ -585,8 +585,8 @@ def _file_or_404(fid: int):
     f = store.get_file(fid)
     if not f or not f["path"]:
         raise ApiError(404, "File not found", "not_found")
-    p = Path(f["path"])
-    if not core.is_within(p, core.PROJECTS_DIR) or not p.exists():
+    p = store.file_path(f["project_id"], f["kind"])
+    if not p or not core.is_within(p, core.PROJECTS_DIR) or not p.exists():
         raise ApiError(404, "File not found", "not_found")
     return f, p
 
@@ -983,7 +983,8 @@ async def storage(req):
         per = [{"id": p["id"], "title": p["title"], "platform": p["platform"], "date": p["date"], "size": core.dir_size(core.PROJECTS_DIR / p["platform"] / p["date"] / str(p["id"]))}
                for p in db.query("SELECT id,title,platform,date FROM projects ORDER BY id DESC LIMIT 200")]
         pe = core.persistence()
-        return {"persistent": pe["persistent"], "note": pe["note"], "data_dir_gb": round(core.dir_size(core.DATA_DIR) / 1e9, 3), "free_gb": core.disk()["free_gb"],
+        return {"persistent": pe["persistent"], "note": pe["note"], "media_storage": assets_mod.object_storage.status(),
+                "data_dir_gb": round(core.dir_size(core.DATA_DIR) / 1e9, 3), "free_gb": core.disk()["free_gb"],
                 "projects": per, "temp_gb": round(core.dir_size(core.WORK_ROOT) / 1e9, 3)}
     return jr(await th(work))
 
