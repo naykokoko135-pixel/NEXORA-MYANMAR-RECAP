@@ -204,11 +204,14 @@ class Engine:
             c.execute("UPDATE jobs SET attempts=MAX(attempts-1,0) WHERE id=?", (jid,))
         store.joblog(jid, "warn", f"⏸ Paused: {msg}")
         if pid:
-            first = (store.get_row(pid) or {}).get("status") != "paused"
             store.update_project(pid, status="paused", error=msg)
-            if first:
+            notified = db.kv_get("quota_notified_projects", {}) or {}
+            pause_id = str(int(e.until // 60))
+            if notified.get(str(pid)) != pause_id:
                 r = store.get_row(pid)
                 notifier.send(f"⏸ {job['platform'].title()} • {r['title']}\nAI quota reached. Progress is saved; it resumes automatically at {core.fmt_bkk(e.until)}.")
+                notified[str(pid)] = pause_id
+                db.kv_set("quota_notified_projects", notified)
         store.raise_alert("ai_quota", "warn", f"AI quota reached; jobs resume {core.fmt_bkk(e.until)} with their saved progress.")
 
     def _on_failure(self, job, e: Exception):
