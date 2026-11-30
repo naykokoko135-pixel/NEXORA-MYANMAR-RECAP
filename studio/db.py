@@ -185,6 +185,18 @@ def migrate():
             if i > cur:
                 c.executescript(script)
                 c.execute("UPDATE schema_version SET v=?", (i,))
+        # Repair critical tables even when an older/partial snapshot already
+        # advertises the latest schema_version but is missing a migrated table.
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS ai_events(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL,
+                provider TEXT NOT NULL, event TEXT NOT NULL,
+                status INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL DEFAULT '',
+                detail TEXT NOT NULL DEFAULT '', to_provider TEXT NOT NULL DEFAULT '',
+                purpose TEXT NOT NULL DEFAULT ''
+            )
+        """)
+        c.execute("CREATE INDEX IF NOT EXISTS ai_events_ts ON ai_events(ts)")
     return len(MIGRATIONS)
 
 
