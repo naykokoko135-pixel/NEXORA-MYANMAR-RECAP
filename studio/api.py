@@ -16,7 +16,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .base import research as research_mod, state as legacy_state
-from . import assets as assets_mod, core, db, notifier, pipeline, providers, publisher, quota, security, settings, store, voice, worker
+from . import assets as assets_mod, backup, core, db, notifier, pipeline, providers, publisher, quota, security, settings, store, voice, worker
 
 STATIC = Path(__file__).parent / "static"
 PUBLIC = {"/auth/login", "/auth/session", "/health"}
@@ -1086,6 +1086,8 @@ def build_api_app() -> web.Application:
 
 def mount(app: web.Application, start_engine=True):
     """Attach the studio to an existing aiohttp app (the Telegram bot's web server)."""
+    # On ephemeral hosts, recover the latest private snapshot before creating a new DB.
+    backup.restore_if_missing()
     db.migrate()
     core.configure()
     core.setup_logging()
@@ -1098,8 +1100,17 @@ def mount(app: web.Application, start_engine=True):
     if start_engine:
         async def _start(_):
             await asyncio.to_thread(worker.engine.start)
+            app["nexora_backup_task"] = asyncio.create_task(backup.periodic_backup())
 
         async def _stop(_):
+            task = app.get("nexora_backup_task")
+            if task:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+            await asyncio.to_thread(backup.backup_now)
             await asyncio.to_thread(worker.engine.stop)
         app.on_startup.append(_start)
         app.on_cleanup.append(_stop)
