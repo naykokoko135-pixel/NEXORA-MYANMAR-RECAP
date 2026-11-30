@@ -508,7 +508,6 @@ def stage_notify(ctx: Ctx):
     pub = store.read_json_file(ctx.pid, "metadata", {}) or {}
     status = "published" if pub.get("status") in ("uploaded", "verified") else "ready_to_publish"
     store.update_project(ctx.pid, status=status, stage="notify", progress=100, error="")
-    v = store.file_path(ctx.pid, "video")
     qc = (store.read_json_file(ctx.pid, "qc", {}) or {}).get("video", {})
     msg = (f"✅ {ctx.platform.title()} recap ready: {ctx.row['title']}\n{qc.get('duration_min', '?')} min • {qc.get('width')}x{qc.get('height')} • {qc.get('size_mb', '?')} MB • QC passed\n"
            f"Publish: {pub.get('status', 'n/a')}" + (f" {pub.get('url')}" if pub.get("url") else " (draft — upload manually)"))
