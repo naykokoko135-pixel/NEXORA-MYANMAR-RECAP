@@ -332,8 +332,11 @@ def _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose):
                     wait = p["until"] - time.time()
                     _event(prov, "paused", e.status, p["kind"], f"paused until {core.fmt_bkk(p['until'])}", purpose=purpose)
                     if p["kind"] == "rate" and wait <= SHORT_WAIT_MAX_S and attempt < retries:
-                        quota.clear_pause(prov)  # a per-minute limit: wait it out once, then try the same provider again
                         time.sleep(max(1.0, wait))
+                        later = quota.get_pause(prov)
+                        if later and later["until"] > time.time():
+                            time.sleep(max(1.0, later["until"] - time.time()))
+                        quota.clear_pause(prov)  # clear only after the shared cooldown has elapsed
                         continue
                     break  # daily limit / no credits: stay away until the reset, try the other provider now
                 if e.kind in ("auth", "bad_request"):
