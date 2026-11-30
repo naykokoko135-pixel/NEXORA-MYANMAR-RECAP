@@ -38,6 +38,30 @@ class BackupRestoreTests(unittest.TestCase):
                         self.assertFalse(backup.restore_if_missing())
             self.assertFalse(db_path.exists())
 
+    def test_remote_restore_failure_stops_startup_before_migration(self):
+        calls = []
+        error = RuntimeError("remote snapshot unavailable")
+        with mock.patch.object(core, "configure", side_effect=lambda: calls.append("configure")), \\
+             mock.patch.object(backup, "restore_if_missing", side_effect=lambda: (_ for _ in ()).throw(error)), \\
+             mock.patch.object(db, "migrate", side_effect=lambda: calls.append("migrate")), \\
+             mock.patch.object(core, "setup_logging", side_effect=lambda: calls.append("logging")):
+            with self.assertRaisesRegex(RuntimeError, "protect the existing backup"):
+                api.mount(web.Application(), start_engine=False)
+        self.assertEqual(calls, ["configure"])
+
+    def test_restore_http_failure_does_not_allow_empty_database_fallback(self):
+        response = mock.Mock(status_code=401, text="unauthorized")
+        response.json.return_value = {"statusCode": "401", "code": "Unauthorized"}
+        response.raise_for_status.side_effect = __import__("requests").HTTPError("401")
+        with tempfile.TemporaryDirectory() as directory:
+            db_path = Path(directory) / "studio.sqlite3"
+            with mock.patch.object(backup.db, "DB_PATH", db_path), \\
+                 mock.patch.object(backup, "_config", return_value=("https://example.supabase.co", "secret", "nexora-backups")), \\
+                 mock.patch.object(backup.requests, "get", return_value=response):
+                with self.assertRaisesRegex(RuntimeError, "protect the existing backup"):
+                    backup.restore_if_missing()
+            self.assertFalse(db_path.exists())
+
     def test_new_secret_key_is_sent_as_apikey_not_bearer(self):
         headers = backup._storage_headers(("https://example.supabase.co", "sb_secret_test", "nexora-backups"))
         self.assertEqual(headers["apikey"], "sb_secret_test")
