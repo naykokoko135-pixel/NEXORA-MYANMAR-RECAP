@@ -164,7 +164,7 @@ def pending_calls_estimate() -> dict:
 
 
 def overview() -> dict:
-    from . import providers
+    from . import providers, settings
     now = time.time()
     pend = pending_calls_estimate()
     out = []
@@ -178,8 +178,10 @@ def overview() -> dict:
                     "paused": bool(p), "paused_until": p["until"] if p else None, "pause_kind": p["kind"] if p else None, "pause_reason": p["reason"] if p else None,
                     "last_429_at": last429["ts"] if last429 else None,
                     "window": "per day, resets 00:00 Pacific time" if pid == "gemini" else "provider-specific limits (see provider console)"})
-    usable = [p for p in out if p["configured"] and not p["paused"]]
-    cfg = [p for p in out if p["configured"]]
+    ai_cfg = settings.ai_settings()
+    eligible = set(ai_cfg["order"] if ai_cfg["fallback"] else [ai_cfg["primary"]])
+    usable = [p for p in out if p["id"] in eligible and p["configured"] and not p["paused"]]
+    cfg = [p for p in out if p["id"] in eligible and p["configured"]]
     if not cfg:
         state = "not_configured"
     elif usable:
