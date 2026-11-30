@@ -242,8 +242,13 @@ def _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose):
                         quota.clear_pause(prov)
                         continue
                     break  # daily limit / no credits: stay away until the reset, try the other provider now
-                if e.kind in ("auth", "bad_request"):
-                    break  # retrying the same provider will not help; fall back
+                if e.kind in ("auth", "bad_request", "server", "network"):
+                    # A 5xx (including Gemini HTTP 503 overload) or network failure is
+                    # unlikely to improve by hammering the same provider. Fail over
+                    # immediately so the next configured provider gets a chance.
+                    # If every provider is unavailable, the worker-level retry/backoff
+                    # will retry the stage while preserving completed script sections.
+                    break
                 time.sleep(2 * (attempt + 1))
     paused = [quota.get_pause(p) for p in usable if quota.get_pause(p)]
     if paused and len(paused) == len(usable):
