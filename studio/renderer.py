@@ -133,8 +133,19 @@ def plan_segments(scenes, fps, seg_s=None):
     return out
 
 
+def _render_extra(title, channel, burn_subs, srt_en=None, assets=None):
+    srt_hash = hashlib.sha1(Path(srt_en).read_bytes()).hexdigest() if srt_en and Path(srt_en).is_file() else ""
+    asset_rows = []
+    for aid, asset in sorted((assets or {}).items(), key=lambda x: str(x[0])):
+        path = Path(asset.get("path", "")) if isinstance(asset, dict) else Path("")
+        digest = hashlib.sha1(path.read_bytes()).hexdigest() if path.is_file() else ""
+        meta = {k: asset.get(k) for k in ("title", "attribution", "license", "attribution_required")} if isinstance(asset, dict) else {}
+        asset_rows.append([str(aid), digest, meta])
+    return json.dumps({"title": title, "channel": channel, "burn_subs": bool(burn_subs), "srt": srt_hash, "assets": asset_rows}, ensure_ascii=False, sort_keys=True)
+
+
 def _signature(scenes, W, H, fps, crf, cues, end_card, extra="") -> str:
-    raw = json.dumps([[round(s["start"], 3), round(s["end"], 3), s.get("section"), s.get("asset_id"), s.get("motion"), s.get("transition_in"), s.get("title_anim"), s.get("label")] for s in scenes], separators=(",", ":"))
+    raw = json.dumps([[round(s["start"], 3), round(s["end"], 3), s.get("section"), s.get("asset_id"), s.get("motion"), s.get("transition_in"), s.get("transition_out"), s.get("fade"), s.get("title_anim"), s.get("label")] for s in scenes], separators=(",", ":"))
     raw += f"|{W}x{H}@{fps}|{crf}|{extra}|{json.dumps(end_card)}|" + json.dumps([[c.get("start"), c.get("end"), c.get("my")] for c in (cues or [])], ensure_ascii=False)
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
@@ -147,10 +158,11 @@ def _duration(path) -> float:
         return 0.0
 
 
-def signature_of(scenes, W, H, fps, crf, cues, end_card, burn_subs=True):
+def signature_of(scenes, W, H, fps, crf, cues, end_card, burn_subs=True, title="", channel="", assets=None):
     """Public: what a remote worker must echo so the control plane can tell its segments belong to the current inputs."""
     editing.annotate(scenes, vertical=H > W)
-    return _signature(scenes, W, H, fps or FPS, crf, cues if burn_subs else None, end_card, extra="my" if cues else "en")
+    extra = _render_extra(title, channel, burn_subs, assets=assets)
+    return _signature(scenes, W, H, fps or FPS, crf, cues if burn_subs else None, end_card, extra=extra)
 
 
 def _segment_ok(path, expect_s) -> bool:
@@ -173,7 +185,7 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
     total_frames = round(scenes[-1]["end"] * fps)
     total = total_frames / fps
     segs = plan_segments(scenes, fps, segment_s)
-    sig = _signature(scenes, W, H, fps, crf, cues if burn_subs else None, end_card, extra="my" if cues else "en")
+    sig = _signature(scenes, W, H, fps, crf, cues if burn_subs else None, end_card, extra=_render_extra(title, channel, burn_subs, srt_en, assets))
     mf = wd / "manifest.json"
     done = {}
     try:
