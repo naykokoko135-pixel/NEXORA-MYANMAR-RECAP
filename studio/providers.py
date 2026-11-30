@@ -278,14 +278,16 @@ def _singleflight(key: str, fn):
 
 
 # ------------------------------------------------------------------------------------------------ router
-def _live_order() -> tuple[list, list]:
+def _live_order(exclude_providers=(), force_fallback: bool = False) -> tuple[list, list]:
     cfg = settings.ai_settings()
-    order = cfg["order"] if cfg["fallback"] else [cfg["primary"]]
-    usable = [p for p in order if configured(p)]
+    order = cfg["order"] if (cfg["fallback"] or force_fallback) else [cfg["primary"]]
+    excluded = set(exclude_providers or ())
+    usable = [p for p in order if p not in excluded and configured(p)]
     return cfg, usable
 
 
-def complete(prompt: str, system: str = "", json_mode: bool = True, *, retries: int = 2, purpose: str = "script") -> str:
+def complete(prompt: str, system: str = "", json_mode: bool = True, *, retries: int = 2,
+             purpose: str = "script", exclude_providers=(), force_fallback: bool = False) -> str:
     """Generate text with the primary provider, falling back to the other on quota/API errors.
 
     Raises ``QuotaPause`` (no request sent) when every configured provider is paused, or became limited during this call.
@@ -294,7 +296,7 @@ def complete(prompt: str, system: str = "", json_mode: bool = True, *, retries: 
         from . import mock_ai
         _record("mock", True)
         return mock_ai.respond(prompt, system, json_mode)
-    cfg, usable = _live_order()
+    cfg, usable = _live_order(exclude_providers, force_fallback)
     if not usable:
         store.raise_alert("ai_not_configured", "error", "No eligible AI provider is configured. Set a supported provider key in the server environment and check the selected provider order.")
         raise ProviderError("none", "not_configured", "No AI provider configured (set OPENAI_API_KEY or GEMINI_API_KEY)")
