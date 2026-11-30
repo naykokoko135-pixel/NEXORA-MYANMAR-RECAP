@@ -345,6 +345,10 @@ def generate_burmese_synopsis_preview(topic: str, synopsis: str, source_url: str
                     topic, notes, platform="tiktok", duration="1-3"
                 )
             except GeminiScriptError as gemini_error:
+                if "HTTP 404" in str(gemini_error) or "permission မမှန်" in str(gemini_error):
+                    raise AIScriptError(
+                        "OpenAI Quota ပြည့်နေပြီး Gemini Preview မအောင်မြင်ပါ: " + str(gemini_error)
+                    ) from None
                 from multi_provider_script_fallback import generate_multi_provider_fallback
                 try:
                     script = generate_multi_provider_fallback(
