@@ -133,7 +133,7 @@ def plan_segments(scenes, fps, seg_s=None):
     return out
 
 
-def _render_extra(title, channel, burn_subs, srt_en=None, assets=None):
+def _render_extra(title, channel, burn_subs, srt_en=None, assets=None, segment_s=None):
     srt_hash = hashlib.sha1(Path(srt_en).read_bytes()).hexdigest() if srt_en and Path(srt_en).is_file() else ""
     asset_rows = []
     for aid, asset in sorted((assets or {}).items(), key=lambda x: str(x[0])):
@@ -141,8 +141,15 @@ def _render_extra(title, channel, burn_subs, srt_en=None, assets=None):
         digest = hashlib.sha1(path.read_bytes()).hexdigest() if path.is_file() else ""
         meta = {k: asset.get(k) for k in ("title", "attribution", "license", "attribution_required")} if isinstance(asset, dict) else {}
         asset_rows.append([str(aid), digest, meta])
-    return json.dumps({"title": title, "channel": channel, "burn_subs": bool(burn_subs), "srt": srt_hash, "assets": asset_rows}, ensure_ascii=False, sort_keys=True)
+    return json.dumps({"title": title, "channel": channel, "burn_subs": bool(burn_subs), "srt": srt_hash, "assets": asset_rows, "segment_s": segment_s}, ensure_ascii=False, sort_keys=True)
 
+
+
+def _audio_signature(audio, bgm, sfx) -> str:
+    p = Path(audio) if audio else None
+    digest = hashlib.sha1(p.read_bytes()).hexdigest() if p and p.is_file() else ""
+    raw = json.dumps({"audio": digest, "bgm": bool(bgm), "sfx": bool(sfx)}, sort_keys=True)
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 def _signature(scenes, W, H, fps, crf, cues, end_card, extra="") -> str:
     raw = json.dumps([[round(s["start"], 3), round(s["end"], 3), s.get("section"), s.get("asset_id"), s.get("motion"), s.get("transition_in"), s.get("transition_out"), s.get("fade"), s.get("title_anim"), s.get("label")] for s in scenes], separators=(",", ":"))
@@ -158,10 +165,10 @@ def _duration(path) -> float:
         return 0.0
 
 
-def signature_of(scenes, W, H, fps, crf, cues, end_card, burn_subs=True, title="", channel="", assets=None):
+def signature_of(scenes, W, H, fps, crf, cues, end_card, burn_subs=True, title="", channel="", assets=None, segment_s=None):
     """Public: what a remote worker must echo so the control plane can tell its segments belong to the current inputs."""
     editing.annotate(scenes, vertical=H > W)
-    extra = _render_extra(title, channel, burn_subs, assets=assets)
+    extra = _render_extra(title, channel, burn_subs, assets=assets, segment_s=segment_s)
     return _signature(scenes, W, H, fps or FPS, crf, cues if burn_subs else None, end_card, extra=extra)
 
 
@@ -185,13 +192,16 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
     total_frames = round(scenes[-1]["end"] * fps)
     total = total_frames / fps
     segs = plan_segments(scenes, fps, segment_s)
-    sig = _signature(scenes, W, H, fps, crf, cues if burn_subs else None, end_card, extra=_render_extra(title, channel, burn_subs, srt_en, assets))
+    sig = _signature(scenes, W, H, fps, crf, cues if burn_subs else None, end_card, extra=_render_extra(title, channel, burn_subs, srt_en, assets, segment_s))
     mf = wd / "manifest.json"
+    audio_sig = _audio_signature(audio, bgm, sfx)
     done = {}
     try:
         old = json.loads(mf.read_text())
         if old.get("sig") == sig:
             done = old.get("done", {})
+            if old.get("audio_sig") != audio_sig:
+                done.pop("audio", None)
     except (OSError, ValueError):
         pass
     if not done:  # input changed (or first run): stale segments must not leak into this video
@@ -261,7 +271,7 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
             seg.unlink(missing_ok=True)
             raise RuntimeError(f"segment {k + 1} failed verification (length {_duration(seg):.2f}s, expected {expect:.2f}s)")
         done[str(k)] = True
-        mf.write_text(json.dumps({"sig": sig, "done": done}))
+        mf.write_text(json.dumps({"sig": sig, "done": done, "audio_sig": audio_sig}))
         progress(0.85 * (k + 1) / len(segs), f"segment {k + 1}/{len(segs)}")
     cancel()
     if segments_only:  # remote worker: video-only segments + manifest; the control plane mixes audio and muxes
@@ -295,7 +305,7 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
         if rc != 0:
             raise RuntimeError("audio mix failed: " + err[-400:])
         done["audio"] = True
-        mf.write_text(json.dumps({"sig": sig, "done": done}))
+        mf.write_text(json.dumps({"sig": sig, "done": done, "audio_sig": audio_sig}))
     progress(0.92, "joining segments")
     lst = wd / "segments.txt"
     lst.write_text("".join(f"file '{p.resolve()}'\n" for p in seg_paths))
