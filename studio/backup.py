@@ -45,7 +45,7 @@ def enabled() -> bool:
 
 
 def _object_url(cfg):
-    base, _, bucket = cfg
+    base, _, bucket = cfg[:3]
     return f"{base}/storage/v1/object/{quote(bucket, safe='')}/nexora/studio.sqlite3"
 
 
