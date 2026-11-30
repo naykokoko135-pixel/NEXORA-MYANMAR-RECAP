@@ -127,3 +127,14 @@ Asset: `{id, project_id, origin:"commons"|"openverse"|"upload", title, page_url,
 
 ## Static frontend
 Served at `/studio/` (SPA, hash routing `#/dashboard`, `#/recap-studio`, ...). `GET /` redirects to `/studio/`.
+
+
+## Durable media storage (optional)
+Configure the following Render environment variables to enable private S3-compatible object storage (Cloudflare R2 is supported):
+- `NEXORA_MEDIA_S3_ENDPOINT`: account endpoint, e.g. `https://<account-id>.r2.cloudflarestorage.com`
+- `NEXORA_MEDIA_S3_BUCKET`: private bucket name
+- `NEXORA_MEDIA_S3_ACCESS_KEY_ID`: R2 S3 API access key ID
+- `NEXORA_MEDIA_S3_SECRET_ACCESS_KEY`: R2 S3 API secret access key
+- `NEXORA_MEDIA_S3_REGION`: `auto` for Cloudflare R2
+
+The bucket must remain private. The Studio mirrors generated project files and authorised source assets to object storage when they are saved, restores local cache files on demand after a restart, and removes remote objects when individual files/assets are deleted. The `GET /api/storage` response includes `media_storage.configured`; secrets are never returned. Existing Supabase SQLite backups remain separate and unchanged. This does not back up temporary render workspaces, voice profiles, or preview audio.

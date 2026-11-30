@@ -299,7 +299,11 @@ def system_info() -> dict:
         ("NEXORA_BACKUP_STORAGE_JWT", "Optional legacy service-role JWT for Supabase Storage authorization (secret; never displayed)", "remote backup"),
         ("NEXORA_BACKUP_BUCKET", "Private Supabase Storage bucket name", "remote backup"),
         ("NEXORA_CRON_TOKEN", "Token for the external scheduler tick endpoint", "wake-up scheduling"),
-        ("R2_BUCKET", "Cloudflare R2 bucket for large files", "large-file delivery"),
+        ("NEXORA_MEDIA_S3_ENDPOINT", "S3-compatible endpoint (Cloudflare R2 endpoint)", "durable media storage"),
+        ("NEXORA_MEDIA_S3_BUCKET", "Private media bucket name", "durable media storage"),
+        ("NEXORA_MEDIA_S3_ACCESS_KEY_ID", "S3-compatible access key ID (never displayed)", "durable media storage"),
+        ("NEXORA_MEDIA_S3_SECRET_ACCESS_KEY", "S3-compatible secret access key (never displayed)", "durable media storage"),
+        ("NEXORA_MEDIA_S3_REGION", "S3 region (Cloudflare R2 uses auto)", "durable media storage"),
     ]
     env_aliases = {"TMDB_API_READ_ACCESS_TOKEN": ("TMDB_API_READ_ACCESS_TOKEN", "TMDB_API_KEY")}
     return {
