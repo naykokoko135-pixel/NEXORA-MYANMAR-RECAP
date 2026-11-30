@@ -8,7 +8,7 @@ from pathlib import Path
 from . import core, db, settings, object_storage
 
 INTERNAL_KINDS = {"cues"}
-FILE_KINDS = {"source", "script", "script_txt", "audio_mp3", "audio_wav", "srt_en", "srt_my", "scenes", "video", "metadata", "qc", "credits", "cues"}
+FILE_KINDS = {"source", "script", "script_txt", "audio_mp3", "audio_wav", "srt_en", "srt_my", "scenes", "editing_plan", "video", "metadata", "qc", "credits", "cues"}
 PROJECT_STATUSES = {"draft", "queued", "running", "paused", "failed", "completed", "ready_to_publish", "published", "cancelled"}
 TERMINAL_JOB = ("done", "failed", "cancelled")
 
