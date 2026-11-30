@@ -184,15 +184,60 @@ def test_highlight_cut_is_in_range_and_splices_audio(tmp_path):
     assert abs(engine.probe_duration(dst) - dur) < 0.2
 
 
-def test_package_contents_and_honest_capcut_status(media, tmp_path):
+def _srts(media):
+    from studio.base import subs
+    rows = [{"start": c["start"], "end": c["end"], "en": c["en"], "my": c["my"]} for c in media["cues"]]
+    subs.write_srt(rows, media["dir"] / "my.srt", "my")
+    subs.write_srt(rows, media["dir"] / "en.srt", "en")
+    return media["dir"] / "my.srt", media["dir"] / "en.srt"
+
+
+def _package(media, tmp_path, **kw):
     tl = build_tl(media)
-    z = packaging.build_package(tmp_path / "p.zip", title="T", tl=tl, narration=media["mp3"], srt_my=None, srt_en=None, ass_text="x")["path"]
+    my, en = _srts(media)
+    sfx = {k: v for k, v in __import__("studio.autoedit.audiofx", fromlist=["x"]).ensure_sfx(tmp_path / "sfx", engine.default_run).items()}
+    z = packaging.build_package(tmp_path / "p.zip", title="T", tl=tl, narration=media["mp3"], srt_my=my, srt_en=en, ass_text="x", sfx_files=sfx, **kw)["path"]
+    return tl, z
+
+
+def test_package_contents_verified_and_labelled_as_import_package(media, tmp_path):
+    tl, z = _package(media, tmp_path)
+    res = packaging.verify_package(z)
+    assert res["ok"], res["issues"]
+    assert res["burmese_cues"] == res["english_cues"] == len(media["cues"]) and res["scenes"] == len(tl["scenes"])
     with zipfile.ZipFile(z) as zf:
         names = set(zf.namelist())
-        assert {"audio/narration.mp3", "timeline/timeline.json", "timeline/timeline.csv", "README_IMPORT.txt", "capcut_status.json", "images/a.jpg"} <= names
+        assert {"audio/narration.mp3", "subtitles/burmese.srt", "subtitles/english.srt", "timeline/timeline.json", "timeline/timeline.csv", "README_IMPORT.txt",
+                "capcut_status.json", "images/a.jpg", "audio/sfx/whoosh.wav", "audio/sfx/chime.wav"} <= names
         st = json.loads(zf.read("capcut_status.json"))
-        assert not any(n.endswith((".draft", "draft_content.json", "draft_meta_info.json")) for n in names)
+        readme = zf.read("README_IMPORT.txt").decode()
     assert st["integration"] == "asset_package_only" and st["verified_on_authorized_capcut_workflow"] is False and st["official_automation_available"] is False
+    assert "NOT a CapCut project" in readme and "NOT a CapCut integration" in readme
+
+
+def test_package_verifier_catches_draft_files_wrong_labels_and_missing_parts(media, tmp_path):
+    _, z = _package(media, tmp_path)
+    bad = tmp_path / "bad.zip"
+    with zipfile.ZipFile(z) as src, zipfile.ZipFile(bad, "w") as dst:
+        for n in src.namelist():
+            if n in ("subtitles/english.srt", "audio/narration.mp3"):
+                continue
+            data = src.read(n)
+            if n == "capcut_status.json":
+                data = json.dumps({"integration": "native", "verified_on_authorized_capcut_workflow": True, "official_automation_available": True}).encode()
+            dst.writestr(n, data)
+        dst.writestr("draft_content.json", "{}")
+    issues = " | ".join(packaging.verify_package(bad)["issues"])
+    assert "forbidden CapCut project/draft file draft_content.json" in issues
+    assert "missing subtitles/english.srt" in issues and "missing audio/narration.mp3" in issues
+    assert "does not state asset_package_only" in issues
+
+
+def test_fps_setting_default_30_and_validated():
+    from studio import settings
+    assert settings.validate_platform_config("youtube", {})["fps"] == 30
+    with pytest.raises(ValueError):
+        settings.validate_platform_config("youtube", {"fps": 60})
 
 
 def test_settings_defaults_and_validation():
@@ -204,3 +249,17 @@ def test_settings_defaults_and_validation():
     with pytest.raises(ValueError):
         settings.validate_platform_config("youtube", {"export_platforms": ["vimeo"]})
     assert settings.validate_platform_config("youtube", {"export_platforms": ["tiktok", "youtube"]})["export_platforms"] == ["tiktok"]
+
+
+def test_splice_audio_seeks_one_input_per_span_to_bound_memory(tmp_path):
+    """Fanning one input into many atrim branches buffers the whole narration (~450 MB at 25 min); each span must be its own seeked input."""
+    from studio.autoedit import variants
+    seen = []
+
+    def fake(cmd, *a, **k):
+        seen.append(cmd)
+        return 0, ""
+    variants.splice_audio("n.mp3", [(0.0, 10.0), (100.0, 110.0), (500.0, 520.0)], tmp_path / "o.mp3", fake)
+    cmd = seen[0]
+    assert cmd.count("-i") == 3 and cmd.count("-ss") == 3
+    assert "atrim=start" not in " ".join(cmd)

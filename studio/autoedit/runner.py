@@ -12,8 +12,8 @@ from pathlib import Path
 from . import assfx, engine, packaging, timeline as T, variants as V, verify
 from .quota import Budget, RenderPaused, from_env
 
-FPS = 24
-EDIT_DEFAULTS = {"auto_edit": True, "edit_subtitles": "my", "edit_style": "auto", "export_platforms": []}
+FPS = 30  # default output frame rate (720p30); configurable per project with the "fps" setting
+EDIT_DEFAULTS = {"auto_edit": True, "edit_subtitles": "my", "edit_style": "auto", "export_platforms": [], "fps": FPS}
 _variant_lock = threading.Lock()
 
 
@@ -21,6 +21,7 @@ _variant_lock = threading.Lock()
 def options(cfg: dict) -> dict:
     o = {**EDIT_DEFAULTS, **{k: cfg[k] for k in EDIT_DEFAULTS if k in cfg}}
     o["auto_edit"] = bool(o["auto_edit"])
+    o["fps"] = int(o["fps"]) if int(o["fps"]) in (24, 25, 30) else FPS
     return o
 
 
@@ -70,10 +71,11 @@ def scenes_from_cues(cues: list[dict], titles: list[str], usable_asset_ids: list
 
 
 def timeline_for(*, cues, scenes, asset_map, cfg, platform, title, W, H, category="") -> dict:
+    fps = int(options(cfg)["fps"])
     from ..base import config
     o = options(cfg)
     l1, l2 = cta_lines(platform, config.CHANNEL_NAME)
-    tl = T.build_edit_timeline(scenes, cues, title=title, channel=config.CHANNEL_NAME, category=category, platform=platform, width=W, height=H, fps=FPS, assets=asset_map,
+    tl = T.build_edit_timeline(scenes, cues, title=title, channel=config.CHANNEL_NAME, category=category, platform=platform, width=W, height=H, fps=fps, assets=asset_map,
                                subtitles=o["edit_subtitles"], style=o["edit_style"], cta=l1)
     tl["cta2"] = l2
     return tl
@@ -158,7 +160,7 @@ def stage_render_edit(ctx):
 
 
 def write_edit_assets(pid: int, platform: str, tl: dict, cache: Path, log=print):
-    """Editing assets next to the video: styled ASS captions, cue sheet, and the CapCut-importable asset package."""
+    """Editing assets next to the video: styled ASS captions, cue sheet, and the CapCut import package (plain media files for manual import; NOT a CapCut project or integration)."""
     from .. import pipeline, store
     pdir = store.project_path(pid)
     lay = assfx.Layout(tl["width"], tl["height"], platform)
@@ -174,11 +176,11 @@ def write_edit_assets(pid: int, platform: str, tl: dict, cache: Path, log=print)
     sfx_dir = cache / "sfx"
     sfx = {p.stem: str(p) for p in sfx_dir.glob("*.wav")} if sfx_dir.exists() else {}
     bgm = cache / "bgm.mp3"
-    res = packaging.build_package(pdir / f"capcut_asset_package_{platform}.zip", title=tl["title"], tl=tl, narration=store.file_path(pid, "audio_mp3"),
+    res = packaging.build_package(pdir / f"capcut_import_package_{platform}.zip", title=tl["title"], tl=tl, narration=store.file_path(pid, "audio_mp3"),
                                   srt_my=store.file_path(pid, "srt_my"), srt_en=store.file_path(pid, "srt_en"), ass_text=ass_text, bgm=bgm if bgm.exists() else None,
                                   sfx_files=sfx, credits=[c for c in credits if c["id"] in used])
     store.save_file(pid, "capcut_package", res["path"])
-    log(f"Asset package: {len(res['files'])} files, {res['bytes'] / 1e6:.1f} MB (import-ready media only; no CapCut integration is claimed)")
+    log(f"CapCut import package: {len(res['files'])} files, {res['bytes'] / 1e6:.1f} MB (ordinary media files for manual import; NOT a CapCut project and not CapCut integration)")
 
 
 # ------------------------------------------------------------------------------------------------ per-platform variants
@@ -275,7 +277,7 @@ def render_variants(pid: int, platforms: list[str], run=None, log=print, budget=
             ass_text = assfx.render_ass(assfx.Layout(W, H, plat), assfx.subtitle_events(tl["subtitle_cues"], assfx.Layout(W, H, plat), "my"))
             sfx = {p.stem: str(p) for p in (cache / "sfx").glob("*.wav")} if (cache / "sfx").exists() else {}
             bg = cache / "bgm.mp3"
-            pk = packaging.build_package(pdir / f"capcut_asset_package_{plat}.zip", title=row["title"], tl=tl, narration=audio, srt_my=pj, srt_en=pe, ass_text=ass_text,
+            pk = packaging.build_package(pdir / f"capcut_import_package_{plat}.zip", title=row["title"], tl=tl, narration=audio, srt_my=pj, srt_en=pe, ass_text=ass_text,
                                          bgm=bg if bg.exists() else None, sfx_files=sfx)
             store.save_file(pid, f"package_{plat}", pk["path"])
             shutil.rmtree(cache, ignore_errors=True)

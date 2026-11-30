@@ -84,15 +84,18 @@ def select_cut(cues: list[dict], target_s: float, min_s: float, max_s: float) ->
 
 def splice_audio(src, spans: list[tuple[float, float]], out_path, run, gap: float = GAP) -> float:
     """Cut the narration to the chosen spans (with short silences between) and encode to MP3. Returns the new duration."""
-    parts, labels = [], []
+    # One seeked input per span (-ss/-t before -i). Fanning a single input out to many atrim branches makes ffmpeg buffer the
+    # whole narration as PCM (~450 MB for 25 min), which does not fit Render Free's 512 MB.
+    cmd, parts, labels = ["ffmpeg", "-y", "-v", "error"], [], []
     for k, (a, z) in enumerate(spans):
-        parts.append(f"[0:a]atrim=start={a:.3f}:end={z:.3f},asetpts=PTS-STARTPTS,aresample=44100[p{k}]")
+        cmd += ["-ss", f"{a:.3f}", "-t", f"{z - a:.3f}", "-i", str(src)]
+        parts.append(f"[{k}:a]asetpts=PTS-STARTPTS,aformat=sample_rates=44100:channel_layouts=mono[p{k}]")
         labels.append(f"[p{k}]")
         if k < len(spans) - 1:
             parts.append(f"anullsrc=r=44100:cl=mono,atrim=0:{gap},asetpts=PTS-STARTPTS[g{k}]")
             labels.append(f"[g{k}]")
     fc = ";".join(parts) + ";" + "".join(labels) + f"concat=n={len(labels)}:v=0:a=1[o]"
-    rc, err = run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-filter_complex", fc, "-map", "[o]", "-c:a", "libmp3lame", "-b:a", "128k", str(out_path)])
+    rc, err = run(cmd + ["-filter_complex", fc, "-map", "[o]", "-c:a", "libmp3lame", "-b:a", "128k", str(out_path)])
     if rc != 0:
         raise EditError("could not splice narration: " + err[-300:])
     return sum(z - a for a, z in spans) + gap * (len(spans) - 1)

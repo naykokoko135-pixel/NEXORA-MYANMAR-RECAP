@@ -54,7 +54,7 @@ def platform_defaults(platform: str) -> dict:
         "voice": "story_female", "voice_profile": "", "srt_langs": ["en", "my"], "burn_subs": "en",
         "cta": default_cta(platform), "publish_mode": "draft", "export_wav": False, "use_assets": True,
         # NEXORA automatic editor (studio/autoedit): own renderer; set auto_edit false for the legacy simple renderer
-        "auto_edit": True, "edit_subtitles": "my", "edit_style": "auto", "export_platforms": [],
+        "auto_edit": True, "edit_subtitles": "my", "edit_style": "auto", "export_platforms": [], "fps": 30,
     }
 
 
@@ -106,6 +106,8 @@ def validate_platform_config(platform: str, cfg: dict) -> dict:
     if st != "auto" and ALIASES.get(st, st) not in CATEGORY_PROFILES:
         raise ValueError("edit_style must be 'auto' or one of: " + ", ".join(sorted(k for k in CATEGORY_PROFILES if k != "default")))
     c["edit_style"] = st
+    if c["fps"] not in (24, 25, 30):
+        raise ValueError("fps must be 24, 25 or 30")
     ex = c["export_platforms"]
     if not isinstance(ex, list) or any(x not in core.PLATFORMS for x in ex):
         raise ValueError("export_platforms must be a list of youtube/facebook/tiktok")
