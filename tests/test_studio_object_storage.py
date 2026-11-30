@@ -13,7 +13,7 @@ class FakeS3:
         self.root = Path(root)
         self.deleted = []
 
-    def upload_file(self, filename, bucket, key, ExtraArgs=None):
+    def upload_file(self, filename, bucket, key, ExtraArgs=None, Config=None):
         dest = self.root / bucket / key
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(filename, dest)
@@ -52,6 +52,15 @@ class ObjectStorageTests(unittest.TestCase):
         object_storage.reset_client_for_tests()
         self.temp.cleanup()
 
+    def test_backblaze_region_is_inferred_from_endpoint(self):
+        with patch.dict(os.environ, {"NEXORA_MEDIA_S3_ENDPOINT": "https://s3.us-east-005.backblazeb2.com",
+                                     "NEXORA_MEDIA_S3_REGION": "auto"}):
+            self.assertEqual(object_storage._region(), "us-east-005")
+
+    def test_explicit_region_takes_precedence(self):
+        with patch.dict(os.environ, {"NEXORA_MEDIA_S3_ENDPOINT": "https://s3.us-east-005.backblazeb2.com",
+                                     "NEXORA_MEDIA_S3_REGION": "us-west-004"}):
+            self.assertEqual(object_storage._region(), "us-west-004")
     def test_storage_is_opt_in(self):
         with patch.dict(os.environ, {
             "NEXORA_MEDIA_S3_ENDPOINT": "",
