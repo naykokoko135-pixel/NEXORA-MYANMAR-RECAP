@@ -226,7 +226,8 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
         elif burn_subs and srt_en:
             fs = 20 if W > H else 14
             style = f"FontName=DejaVu Sans,FontSize={fs},Bold=1,Outline=2,Shadow=1,MarginV={int(H * 0.08)},MarginL=20,MarginR=20,Alignment=2"
-            vf, cwd = f"subtitles={Path(srt_en).name}:force_style='{style}'", str(Path(srt_en).parent)
+            vf, cwd = (f"setpts=PTS+{s_start:.3f}/TB,subtitles={Path(srt_en).name}:force_style='{style}',setpts=PTS-STARTPTS",
+                       str(Path(srt_en).parent))
         enc = ["ffmpeg", "-y", "-v", "error", "-threads", THREADS, "-i", str(raw.resolve()), "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-threads", THREADS, "-crf", str(crf),
                "-pix_fmt", "yuv420p", "-profile:v", "high", "-r", str(fps), "-an", str(seg.resolve())]
         if vf == "null":
