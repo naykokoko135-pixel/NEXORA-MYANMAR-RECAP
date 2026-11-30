@@ -23,8 +23,8 @@ CHARS_PER_SEC = float(os.getenv("CHARS_PER_SEC", "10"))  # initial estimate only
 CATEGORIES = ["Anime", "Donghua", "Cartoon", "3D Animation", "International Movies", "Drama", "TV Series"]
 
 PLATFORMS = {
-    "youtube": dict(min=20, max=30, target=25, w=1280, h=720, min_source=5000),
-    "facebook": dict(min=20, max=30, target=25, w=1280, h=720, min_source=5000),
+    "youtube": dict(min=25, max=25, target=25, w=1280, h=720, min_source=2500),
+    "facebook": dict(min=25, max=25, target=25, w=1280, h=720, min_source=2500),
     "tiktok": dict(min=4, max=7, target=5, w=720, h=1280, min_source=1500),
 }
 PLATFORM_ORDER = ["youtube", "facebook", "tiktok"]
