@@ -404,7 +404,9 @@ def stage_render(ctx: Ctx):
     wd.mkdir(parents=True, exist_ok=True)
     if mode == "en" and srt:
         shutil.copy(srt, wd / "subs.srt")
-    if kaggle_render.enabled():
+    # Kaggle worker does not receive the English SRT; keep English burn-in local.
+    use_kaggle = kaggle_render.enabled() and not (mode == "en" and srt is not None)
+    if use_kaggle:
         spec = dict(scenes=tl["scenes"], cues=cues, title=ctx.row["title"], channel=config.CHANNEL_NAME, W=W, H=H, fps=renderer.FPS, crf=24, burn=burn, end_card=end_card,
                     segment_s=renderer.SEGMENT_S, assets=_asset_map(ctx.pid), wd=str(wd))
         try:
