@@ -175,7 +175,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "/voiceprofile export|import - အသံ Profile Backup ထုတ်/ပြန်သွင်းရန်\n"
             "/platform youtube|tiktok|facebook - Platform ရွေးရန်\n"
             "/duration <ကြာချိန်> - Platform အလိုက် ကြာချိန်ရွေးရန်\n"
-            "YouTube: 8-10, 12-15, 15-20, 20-30, 25, 30-45 မိနစ်\\nFacebook: 3-5, 5-7, 8-10, 10-15, 20-30, 25 မိနစ်\\nTikTok: 4-7 မိနစ်\\n"
+            "YouTube: 8-10, 12-15, 15-20, 20-30, 25, 30-45 မိနစ်\nFacebook: 3-5, 5-7, 8-10, 10-15, 20-30, 25 မိနစ်\nTikTok: 4-7 မိနစ်\n"
             "/settings - လက်ရှိရွေးချယ်မှုကြည့်ရန်\n"
             "/commentstatus - Comment Auto-Reply အခြေအနေ\n"
             "/commentdraft <platform> <comment> - Reply Draft ထုတ်ရန်\n"
