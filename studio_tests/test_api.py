@@ -1,7 +1,9 @@
 import asyncio
 import json
+import os
 import re
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from aiohttp import web
@@ -242,6 +244,22 @@ class AutomationApiTests(ApiBase):
         self.assertEqual(db.one("SELECT COUNT(*) n FROM jobs WHERE idem_key LIKE 'daily:%'")["n"], 1)
         await self.post("/api/automation/stop")  # cancels queued automatic jobs
         self.assertEqual(db.one("SELECT status FROM jobs WHERE idem_key LIKE 'daily:%'")["status"], "cancelled")
+
+    async def test_internal_tick_only_autostarts_when_explicitly_enabled(self):
+        with patch.dict(os.environ, {"NEXORA_CRON_TOKEN": "x" * 32}, clear=False):
+            with patch.dict(os.environ, {"NEXORA_CRON_AUTO_START": ""}, clear=False):
+                with patch.object(worker, "set_automation_state") as start:
+                    r = await self.client.post("/api/internal/tick", headers={"X-NEXORA-Cron-Token": "x" * 32})
+                    self.assertEqual(r.status, 200)
+                    self.assertFalse((await r.json())["auto_start_enabled"])
+                    start.assert_not_called()
+            with patch.dict(os.environ, {"NEXORA_CRON_AUTO_START": "1"}, clear=False):
+                with patch.object(worker, "set_automation_state") as start:
+                    r = await self.client.post("/api/internal/tick", headers={"X-NEXORA-Cron-Token": "x" * 32})
+                    self.assertEqual(r.status, 200)
+                    payload = await r.json()
+                    self.assertTrue(payload["auto_start_enabled"])
+                    start.assert_called_once_with("running")
 
     async def test_settings_validation(self):
         for bad in ({"schedule": "25:99"}, {"platforms": {"youtube": False, "facebook": False, "tiktok": False}}, {"retry": {"max_attempts": 99}}, {"publish_mode": "yolo"}):

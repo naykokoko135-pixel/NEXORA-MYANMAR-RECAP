@@ -222,8 +222,13 @@ async def internal_tick(req):
     tok = os.getenv("NEXORA_CRON_TOKEN", "")
     if len(tok) < 16 or not hmac.compare_digest(req.headers.get("X-NEXORA-Cron-Token", ""), tok):
         raise ApiError(403, "Invalid cron token", "forbidden")
+    # GitHub Actions can safely re-enable draft-only automation after a Render restart.
+    # This is opt-in via a Render environment flag; ordinary ticks never change a user's stopped state.
+    auto_start = os.getenv("NEXORA_CRON_AUTO_START", "").strip().lower() in ("1", "true", "yes", "on")
+    if auto_start and settings.automation()["state"] != "running":
+        await th(worker.set_automation_state, "running")
     await th(worker.engine.tick)
-    return jr({"ok": True, "automation": settings.automation()["state"], "workers": worker.engine.status()})
+    return jr({"ok": True, "automation": settings.automation()["state"], "auto_start_enabled": auto_start, "workers": worker.engine.status()})
 
 
 # ------------------------------------------------------------------------------------------------ research
