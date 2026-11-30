@@ -27,7 +27,7 @@ def configured() -> bool:
 
 
 def region_for_endpoint(endpoint: str, configured_region: str = "") -> str:
-    if configured_region.strip():
+    if configured_region.strip() and configured_region.strip().lower() != "auto":
         return configured_region.strip()
     host = (urlparse(endpoint).hostname or "").lower()
     match = re.fullmatch(r"s3\.([a-z0-9-]+)\.backblazeb2\.com", host)
