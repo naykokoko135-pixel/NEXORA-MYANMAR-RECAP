@@ -34,7 +34,6 @@ CTA = {
 
 
 LLM_HOOK = None  # set by studio.providers to route generation through OpenAI/Gemini with fallback, quota pause and dedupe
-LLM_HOOK_PROVIDER = None  # returns the provider used by the most recent LLM call in this worker thread
 
 
 def llm(prompt, system="", json_mode=True, tries=5):
@@ -65,7 +64,7 @@ def llm(prompt, system="", json_mode=True, tries=5):
     raise RuntimeError(f"LLM failed: {last}")
 
 
-def parse_json(t, unwrap=True):
+def parse_json(t):
     t = re.sub(r"^```(?:json)?|```$", "", t.strip(), flags=re.M).strip()
     try:
         data = json.loads(t)
@@ -76,8 +75,6 @@ def parse_json(t, unwrap=True):
             data = json.loads(t[: end + 1].rstrip(", \n") + "]")
         else:
             raise
-    if unwrap and isinstance(data, dict):  # section answers are sometimes wrapped as {"items":[...]}; other callers (fact-check) need the dict itself
-        data = next((v for v in data.values() if isinstance(v, list)), data)
     return data
 
 
@@ -138,6 +135,10 @@ Write about {chars} Burmese characters of narration for this section.{tk}
 Return JSON array. Each item: {{"my": "one Burmese sentence ending with ။", "en": "natural English subtitle, max 84 chars"}}.
 Keep names exactly as in SOURCE (English spelling) inside Burmese text."""
     items = parse_json(llm(prompt, sys))
+    if isinstance(items, dict):
+        items = next((v for v in items.values() if isinstance(v, list)), [])
+    if not isinstance(items, list):
+        raise ValueError("Narration response must be a JSON array")
     return [dict(my=i["my"].strip(), en=i["en"].strip()) for i in items if isinstance(i, dict) and i.get("my") and i.get("en")]
 
 
@@ -147,20 +148,14 @@ _STOP = {"the", "this", "that", "these", "those", "and", "but", "when", "while",
          "suddenly", "together", "instead", "because", "although", "though", "since", "during", "from", "into", "over", "under", "what", "who", "why", "how",
          "part", "story", "chapter", "episode", "season", "opinion", "in", "on", "at", "as", "for", "of", "to", "by", "it", "if", "so", "yet", "not", "no", "yes",
          "myanmar", "burmese", "english"}
-_PROPER = re.compile(r"(?<![.!?]\s)(?<!^)\b([A-Z][A-Za-z'\u2019\-]{2,})\b")
+_PROPER = re.compile(r"\b([A-Z][A-Za-z'\u2019\-]{2,})\b")
 _LATIN = re.compile(r"[A-Za-z][A-Za-z'\u2019\-]{2,}")
 _NUM = re.compile(r"(?<![\w.])\d{2,4}(?![\w])")
 
 
-def _has_token(w, facts_l):
-    return bool(w) and re.search(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])", facts_l) is not None
-
-
 def _supported(word, facts_l):
-    """Whole-token match: 'Ann' is not supported by 'Joanna'. Possessive and plural forms of a name in the source still count."""
     w = word.lower().strip("'\u2019-")
-    return (_has_token(w, facts_l) or (w.endswith("s") and _has_token(w[:-1], facts_l)) or (w.endswith("'s") and _has_token(w[:-2], facts_l))
-            or (w.endswith("\u2019s") and _has_token(w[:-2], facts_l)))
+    return w in facts_l or (w.endswith("s") and w[:-1] in facts_l) or (w.endswith("'s") and w[:-2] in facts_l)
 
 
 def local_check(items, facts):
@@ -199,7 +194,7 @@ def llm_factcheck(items, facts):
 Return JSON {{"unsupported": [indexes]}} listing lines that state concrete facts (names, events, places, numbers)
 NOT supported by SOURCE. Opinion/mood lines are fine. If all fine return {{"unsupported": []}}."""
     try:
-        bad = set(parse_json(llm(prompt), unwrap=False).get("unsupported", []))
+        bad = set(parse_json(llm(prompt)).get("unsupported", []))
     except Exception as e:
         if type(e).__name__ in ("QuotaPause",) or getattr(e, "kind", "") == "quota_wait":
             raise  # never silently skip the check because the quota ran out
@@ -233,19 +228,15 @@ def generate(src, platform, target_min=None, log=print, store=None):
             reused += 1
             log(f"[script] {idx + 1}/{len(secs)} {focus[:40]} — reused from saved progress (no request)")
             if saved["items"]:
-                out.append({"title": saved["title"], "kind": saved["kind"], "items": saved["items"], "_provider": saved.get("provider", "unknown")})
+                out.append(saved)
                 prev = saved["items"][-1]["my"]
             continue
         log(f"[script] {idx + 1}/{len(secs)} {focus[:40]}")
         items = factcheck(write_section(ctx, focus, facts, kind, per, prev, platform), facts) if kind in ("story", "intro", "extra", "analysis") else \
             write_section(ctx, focus, facts, kind, per, prev, platform)
-        used_provider = LLM_HOOK_PROVIDER() if callable(LLM_HOOK_PROVIDER) else "unknown"
-        sec = dict(title=focus, kind=kind, items=items, _provider=used_provider)
+        sec = dict(title=focus, kind=kind, items=items)
         if store:
-            if callable(LLM_HOOK_PROVIDER):
-                store.put(idx, key, sec, provider=used_provider)
-            else:
-                store.put(idx, key, sec)  # compatible with existing custom stores
+            store.put(idx, key, sec)  # saved immediately, before the next request
         if items:
             out.append(sec)
             prev = items[-1]["my"]

@@ -385,19 +385,19 @@ def titles_used_on(date: str) -> list[str]:
 
 
 # =============================================================== script sections (saved the moment each one is written)
-def put_script_section(project_id: int, idx: int, key: str, section: dict, provider: str = "unknown"):
+def put_script_section(project_id: int, idx: int, key: str, section: dict):
     with db.tx() as c:
-        c.execute("""INSERT INTO script_sections(project_id,idx,key,title,kind,items_json,created,provider) VALUES(?,?,?,?,?,?,?,?)
-                     ON CONFLICT(project_id,idx) DO UPDATE SET key=excluded.key,title=excluded.title,kind=excluded.kind,items_json=excluded.items_json,created=excluded.created,provider=excluded.provider""",
-                  (project_id, idx, key, section.get("title", ""), section.get("kind", "story"), json.dumps(section.get("items", []), ensure_ascii=False), time.time(), provider))
+        c.execute("""INSERT INTO script_sections(project_id,idx,key,title,kind,items_json,created) VALUES(?,?,?,?,?,?,?)
+                     ON CONFLICT(project_id,idx) DO UPDATE SET key=excluded.key,title=excluded.title,kind=excluded.kind,items_json=excluded.items_json,created=excluded.created""",
+                  (project_id, idx, key, section.get("title", ""), section.get("kind", "story"), json.dumps(section.get("items", []), ensure_ascii=False), time.time()))
 
 
 def get_script_section(project_id: int, idx: int, key: str) -> dict | None:
-    """A saved section is reused only when its content key matches; provider origin is returned with it."""
+    """A saved section is reused only when its key (work + focus + source facts + size + platform) still matches."""
     r = db.one("SELECT * FROM script_sections WHERE project_id=? AND idx=? AND key=?", (project_id, idx, key))
     if not r:
         return None
-    return {"title": r["title"], "kind": r["kind"], "items": json.loads(r["items_json"]), "provider": r.get("provider", "unknown")}
+    return {"title": r["title"], "kind": r["kind"], "items": json.loads(r["items_json"])}
 
 
 def script_sections_count(project_id: int) -> int:

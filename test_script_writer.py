@@ -30,19 +30,19 @@ class TitleClassificationTests(unittest.TestCase):
         self.assertIn("South Korea", plan)
         self.assertNotIn("Anime / 3D Animation / Cartoon / Donghua", plan)
 
-    def test_youtube_plan_is_three_parts_of_15_to_20_minutes(self):
+    def test_youtube_plan_is_three_parts_of_8_to_9_minutes(self):
         plan = generate_all_platform_plan("Pororo")
-        self.assertIn("၃ ပိုင်း | တစ်ပိုင်းလျှင် ၁၅–၂၀ မိနစ် | စုစုပေါင်း ၄၆–၆၀ မိနစ်", plan)
-        self.assertIn("Part 1 (၁၅–၂၀ မိနစ်)", plan)
-        self.assertIn("Part 2 (၁၅–၂၀ မိနစ်)", plan)
-        self.assertIn("Part 3 (၁၅–၂၀ မိနစ်)", plan)
+        self.assertIn("၃ ပိုင်း | တစ်ပိုင်းလျှင် ၈–၉ မိနစ် | စုစုပေါင်း ၂၅ မိနစ်", plan)
+        self.assertIn("Part 1 (၈–၉ မိနစ်)", plan)
+        self.assertIn("Part 2 (၈–၉ မိနစ်)", plan)
+        self.assertIn("Part 3 (၈–၉ မိနစ်)", plan)
 
     def test_youtube_default_duration_and_outline_are_longform_three_parts(self):
-        self.assertEqual(DEFAULT_DURATIONS["youtube"], "46-60")
+        self.assertEqual(DEFAULT_DURATIONS["youtube"], "25")
         outline = generate_recap_outline("Pororo")
-        self.assertIn("ရည်မှန်းချိန်: ၄၆–၆၀ မိနစ်", outline)
-        self.assertIn("Extended Long-form", outline)
-        self.assertEqual(DEFAULT_DURATIONS["facebook"], "46-60")
+        self.assertIn("ရည်မှန်းချိန်: ၂၅ မိနစ်", outline)
+        self.assertIn("Detailed Cinematic Long-form", outline)
+        self.assertEqual(DEFAULT_DURATIONS["facebook"], "25")
         self.assertEqual(DEFAULT_DURATIONS["tiktok"], "4-7")
         plan = generate_all_platform_plan("Pororo")
         self.assertIn("တစ်ပုဒ်တည်း | ၄–၇ မိနစ်", plan)

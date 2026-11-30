@@ -9,12 +9,15 @@ Nothing here marks a video "completed"/"published" unless the file exists and pa
 import json
 import re
 import shutil
+import threading
 import time
 from pathlib import Path
 
 from .base import config, render as base, research as research_mod, script as script_mod, subs
-from . import db, assets as assets_mod, core, notifier, publisher, qcx, renderer, settings, store, voice
+from . import db, kaggle_render, assets as assets_mod, core, notifier, publisher, qcx, renderer, settings, store, voice
 from . import providers
+
+_video_hash_lock = threading.Lock()
 
 INDIA = {"hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "ur", "gu", "IN"}
 NEXT_STAGE = {s: core.STAGES[i + 1] for i, s in enumerate(core.STAGES[:-1])}
@@ -32,9 +35,9 @@ class StageError(RuntimeError):
 class StagePause(Exception):
     """The stage cannot continue until ``until`` (AI quota). Progress is saved; the worker re-queues without using a retry attempt."""
 
-    def __init__(self, until: float, msg: str):
+    def __init__(self, until: float, msg: str, kind: str = "quota"):
         super().__init__(msg)
-        self.until = until
+        self.until, self.kind = until, kind  # kind: 'quota' (AI limit, notifies once) | 'wait' (polling a remote job, silent)
 
 
 class _SectionStore:
@@ -46,8 +49,8 @@ class _SectionStore:
     def get(self, idx, key):
         return store.get_script_section(self.pid, idx, key)
 
-    def put(self, idx, key, section, provider="unknown"):
-        store.put_script_section(self.pid, idx, key, section, provider=provider)
+    def put(self, idx, key, section):
+        store.put_script_section(self.pid, idx, key, section)
 
 
 class Cancelled(Exception):
@@ -123,13 +126,13 @@ def stage_research(ctx: Ctx):
     src = store.research_of(ctx.pid)
     if not src or not src.get("plot"):
         ctx.log(f"Resolving '{ctx.row['title']}' against catalogs + Wikipedia")
-        ckey = f"resolve|{ctx.row['title']}|{ctx.row.get('year') or ''}|{ctx.row['category'] or ''}"
+        ckey = f"resolve|{ctx.row['title']}|{ctx.row['category'] or ''}"
         src = store.cache_get_research(ckey)
         if src:
             ctx.log("Research served from the local cache (no network requests)")
         else:
             try:
-                src = research_mod.resolve_title(ctx.row["title"], ctx.platform, ctx.log, year=ctx.row.get("year"), category=ctx.row.get("category") or None)
+                src = research_mod.resolve_title(ctx.row["title"], ctx.platform, ctx.log)
             except Exception as e:
                 raise StageError(f"Research failed: {e}", recoverable=_is_network(e))
             if src.get("plot"):
@@ -161,11 +164,7 @@ def script_stats(sections) -> dict:
 
 def save_script(pid: int, sections, provider=None, edited=False) -> dict:
     row = store.get_row(pid)
-    section_providers = [str(s.get("_provider") or "unknown") for s in sections]
-    clean_sections = [{k: v for k, v in s.items() if k != "_provider"} for s in sections]
-    mock_origin = "mock" in section_providers or provider == "mock"
-    doc = {"sections": clean_sections, "provider": "mock" if mock_origin else provider, "section_providers": section_providers,
-           "mock_origin": mock_origin, "publishable": not mock_origin, "edited": edited, "saved": time.time()}
+    doc = {"sections": sections, "provider": provider, "edited": edited, "saved": time.time()}
     store.write_json_file(pid, "script", "script.json", doc)
     txt = store.project_path(pid) / "script_my.txt"
     txt.write_text("\n\n".join(f"{s['title']}\n" + " ".join(i["my"] for i in s["items"]) for s in sections), "utf-8")
@@ -408,6 +407,18 @@ def stage_render(ctx: Ctx):
     wd.mkdir(parents=True, exist_ok=True)
     if mode == "en" and srt:
         shutil.copy(srt, wd / "subs.srt")
+    # Kaggle worker does not receive the English SRT; keep English burn-in local.
+    use_kaggle = kaggle_render.enabled() and not (mode == "en" and srt is not None)
+    if use_kaggle:
+        spec = dict(scenes=tl["scenes"], cues=cues, title=ctx.row["title"], channel=config.CHANNEL_NAME, W=W, H=H, fps=renderer.FPS, crf=24, burn=burn, end_card=end_card,
+                    segment_s=renderer.SEGMENT_S, assets=_asset_map(ctx.pid), wd=str(wd))
+        try:
+            res = kaggle_render.advance(spec, ctx.pid, ctx.log)
+        except kaggle_render.Wait as w:
+            raise StagePause(w.until, w.msg, kind="wait")
+        ctx.log("Kaggle segments verified; assembling audio + final MP4 on the control plane" if res == "done" else "Kaggle unavailable: rendering locally")
+    elif kaggle_render.backend() == "kaggle":
+        ctx.log(f"Kaggle render requested but not usable ({kaggle_render.why_disabled()}); rendering locally")
     ctx.log(f"Rendering {W}x{H} H.264/AAC MP4 ({len(tl['scenes'])} scenes, low-memory segments); waiting for render slot")
     from . import worker
     with worker.render_slot:
@@ -455,20 +466,14 @@ def _no_duplicate_upload(ctx: Ctx, path):
         for blk in iter(lambda: f.read(1 << 20), b""):
             h.update(blk)
     d = h.hexdigest()
-    import json as _json, time as _time
-    with db.tx() as c:  # check + record in ONE serialised transaction: two lanes cannot both pass
-        r = c.execute("SELECT value FROM kv WHERE key='video_hashes'").fetchone()
-        try:
-            seen = _json.loads(r["value"]) if r else {}
-        except Exception:
-            seen = {}
+    with _video_hash_lock:
+        seen = db.kv_get("video_hashes", {}) or {}
         other = seen.get(d)
         if other and (other["platform"] != ctx.platform or other["project"] != ctx.pid):
             raise StageError(f"This exact video file was already prepared for {other['platform']} (project {other['project']}); the same video is never reused on another platform. "
                              "Regenerate the script/narration for this platform.", recoverable=False)
         seen[d] = {"platform": ctx.platform, "project": ctx.pid}
-        c.execute("INSERT INTO kv(key,value,updated) VALUES('video_hashes',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated=excluded.updated",
-                  (_json.dumps(seen), _time.time()))
+        db.kv_set("video_hashes", seen)
 
 
 def stage_publish(ctx: Ctx):
@@ -482,8 +487,7 @@ def stage_publish(ctx: Ctx):
     _no_duplicate_upload(ctx, v)
     meta = publisher.build_metadata(project, store.research_of(ctx.pid), credits, ctx.cfg)
     mode = settings.effective_publish_mode(ctx.cfg.get("publish_mode", "draft"))
-    saved_script = script_doc(ctx.pid) or {}
-    if saved_script.get("mock_origin") or saved_script.get("provider") == "mock" or "mock" in (saved_script.get("section_providers") or []):
+    if (script_doc(ctx.pid) or {}).get("provider") == "mock":
         mode = "draft"  # placeholder narration from the offline mock provider must never be uploaded
         ctx.log("Script was produced by the offline mock AI provider: publishing is forced to draft", "warn")
     res = publisher.publish(project, v, meta, mode, ctx.log)

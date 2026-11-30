@@ -16,7 +16,6 @@ import requests
 from .base import config
 from . import quota, settings, store, core, db
 
-OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 # Same endpoint/shape as the production gemini_script_provider.py: newer Flash models are served through the Interactions API.
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 GEMINI_TIMEOUT = 240
@@ -24,11 +23,23 @@ SHORT_WAIT_MAX_S = 90  # a per-minute limit that clears within this time is wait
 _gem_lock = threading.Lock()
 _gem_last = [0.0]
 _stats_lock = threading.Lock()
-_call_context = threading.local()
 
-
-def last_provider() -> str:
-    return getattr(_call_context, "provider", "unknown")
+# Provider catalog. Endpoints/shapes follow each vendor's public API docs; model names are only DEFAULTS (editable in Studio > Settings) because
+# free-tier model lists change often. None of these has been called with a live key from this repository's tests.
+CATALOG = {
+    "gemini": {"label": "Google Gemini", "kind": "gemini", "env": ("GEMINI_API_KEY",), "models": list(dict.fromkeys(config.GEMINI_MODELS + [config.GEMINI_DEFAULT_MODEL]))},
+    "groq": {"label": "Groq", "kind": "chat", "url": "https://api.groq.com/openai/v1/chat/completions", "env": ("GROQ_API_KEY",),
+             "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]},
+    "cloudflare": {"label": "Cloudflare Workers AI", "kind": "cloudflare", "env": ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"),
+                   "models": ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct"]},
+    "openrouter": {"label": "OpenRouter", "kind": "chat", "url": "https://openrouter.ai/api/v1/chat/completions", "env": ("OPENROUTER_API_KEY",),
+                   "models": ["meta-llama/llama-3.3-70b-instruct:free", "google/gemma-2-9b-it:free"]},
+    "deepseek": {"label": "DeepSeek", "kind": "chat", "url": "https://api.deepseek.com/chat/completions", "env": ("DEEPSEEK_API_KEY",), "models": ["deepseek-chat", "deepseek-reasoner"]},
+    "cohere": {"label": "Cohere", "kind": "cohere", "url": "https://api.cohere.com/v2/chat", "env": ("COHERE_API_KEY",), "models": ["command-r-plus-08-2024", "command-r-08-2024"]},
+    "openai": {"label": "OpenAI", "kind": "chat", "url": "https://api.openai.com/v1/chat/completions", "env": ("OPENAI_API_KEY",),
+               "models": list(dict.fromkeys(([os.environ["OPENAI_MODEL"]] if os.environ.get("OPENAI_MODEL") else []) + ["gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini", "gpt-4o"]))},
+}
+assert tuple(CATALOG) == quota.PROVIDERS
 
 
 class ProviderError(RuntimeError):
@@ -51,17 +62,34 @@ def mock_enabled() -> bool:
     return os.getenv("NEXORA_AI_MOCK") == "1" and not os.getenv("RENDER")
 
 
+def _secrets(provider: str) -> list:
+    return [os.getenv(e, "") for e in CATALOG[provider]["env"] if os.getenv(e, "")]
+
+
 def key_for(provider: str) -> str:
-    return os.getenv("OPENAI_API_KEY", "") if provider == "openai" else (os.getenv("GEMINI_API_KEY", "") or config.GEMINI_KEY)
+    if provider == "gemini":
+        return os.getenv("GEMINI_API_KEY", "") or config.GEMINI_KEY
+    return os.getenv(CATALOG[provider]["env"][0], "")
 
 
 def configured(provider: str) -> bool:
-    return bool(key_for(provider))
+    if provider == "gemini":
+        return bool(key_for("gemini"))
+    return all(os.getenv(e, "") for e in CATALOG[provider]["env"])
+
+
+def _redact(text: str, provider: str = "") -> str:
+    """Remove every configured secret (of ANY provider) from text that may be logged, stored or returned."""
+    text = text or ""
+    secrets = [x for p in CATALOG for x in _secrets(p)] + [key_for(p) for p in CATALOG] + ([config.GEMINI_KEY] if config.GEMINI_KEY else [])
+    for sec in sorted({x for x in secrets if x and len(x) >= 6}, key=len, reverse=True):
+        text = text.replace(sec, "***")
+    return text
 
 
 def _classify(status: int, text: str) -> str:
     t = (text or "").lower()
-    if status == 429 or "quota" in t or "resource_exhausted" in t or "rate limit" in t or "insufficient_quota" in t:
+    if status in (429, 402) or "quota" in t or "resource_exhausted" in t or "rate limit" in t or "insufficient_quota" in t:
         return "quota"
     if status in (401, 403):
         return "auth"
@@ -77,20 +105,65 @@ def _retry_after_header(r) -> float | None:
         return None
 
 
-def _call_openai(prompt, system, model, timeout=120):
-    msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
+def _err(provider, r, shown):
+    txt = _redact(r.text, provider)
+    return ProviderError(provider, _classify(r.status_code, r.text), f"HTTP {r.status_code} {txt[:200]}", status=r.status_code, text=txt, retry_after=_retry_after_header(r))
+
+
+def _post(provider, url, headers, body, timeout):
     try:
-        r = requests.post(OPENAI_URL, headers={"Authorization": f"Bearer {key_for('openai')}"},
-                          json={"model": model, "messages": msgs, "temperature": 0.7}, timeout=timeout)
+        return requests.post(url, headers=headers, json=body, timeout=timeout)
     except requests.RequestException as e:
-        raise ProviderError("openai", "network", str(e)[:200])
+        raise ProviderError(provider, "network", _redact(str(e), provider)[:200])
+
+
+def _call_chat(provider, prompt, system, model, timeout=120):
+    """OpenAI-compatible /chat/completions (OpenAI, Groq, OpenRouter, DeepSeek)."""
+    msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
+    h = {"Authorization": f"Bearer {key_for(provider)}"}
+    if provider == "openrouter":
+        h["X-Title"] = "NEXORA Myanmar Recap"
+    r = _post(provider, CATALOG[provider]["url"], h, {"model": model, "messages": msgs, "temperature": 0.7}, timeout)
     if r.status_code != 200:
-        raise ProviderError("openai", _classify(r.status_code, r.text), f"HTTP {r.status_code} {r.text[:200]}", status=r.status_code, text=r.text,
-                            retry_after=_retry_after_header(r))
+        raise _err(provider, r, None)
     try:
-        return r.json()["choices"][0]["message"]["content"]
+        return r.json()["choices"][0]["message"]["content"] or ""
     except Exception:
-        raise ProviderError("openai", "bad_request", "unexpected response shape", status=200)
+        raise ProviderError(provider, "bad_request", "unexpected response shape", status=200)
+
+
+def _call_openai(prompt, system, model, timeout=120):  # kept for callers/tests of the original two-provider router
+    return _call_chat("openai", prompt, system, model, timeout)
+
+
+def _call_cloudflare(prompt, system, model, timeout=120):
+    acct = os.getenv("CLOUDFLARE_ACCOUNT_ID", "")
+    msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
+    r = _post("cloudflare", f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/run/{model}", {"Authorization": f"Bearer {os.getenv('CLOUDFLARE_API_TOKEN', '')}"},
+              {"messages": msgs, "max_tokens": 4096}, timeout)
+    if r.status_code != 200:
+        raise _err("cloudflare", r, None)
+    try:
+        out = r.json()["result"]["response"]
+    except Exception:
+        out = None
+    if not out:
+        raise ProviderError("cloudflare", "bad_request", "unexpected response shape", status=200)
+    return out if isinstance(out, str) else str(out)
+
+
+def _call_cohere(prompt, system, model, timeout=120):
+    msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
+    r = _post("cohere", CATALOG["cohere"]["url"], {"Authorization": f"Bearer {key_for('cohere')}"}, {"model": model, "messages": msgs}, timeout)
+    if r.status_code != 200:
+        raise _err("cohere", r, None)
+    try:
+        out = "".join(c.get("text", "") for c in r.json()["message"]["content"])
+    except Exception:
+        out = ""
+    if not out.strip():
+        raise ProviderError("cohere", "bad_request", "unexpected response shape", status=200)
+    return out
 
 
 def _gemini_text(result: dict) -> str:
@@ -117,10 +190,9 @@ def _call_gemini(prompt, system, model, json_mode, timeout=GEMINI_TIMEOUT):
         r = requests.post(GEMINI_URL, headers={"x-goog-api-key": key, "Content-Type": "application/json", "Accept": "application/json"},
                           json=body, timeout=timeout)
     except requests.RequestException as e:
-        raise ProviderError("gemini", "network", str(e).replace(key, "***")[:200])
+        raise ProviderError("gemini", "network", _redact(str(e), "gemini")[:200])
     if r.status_code != 200:
-        raise ProviderError("gemini", _classify(r.status_code, r.text), f"HTTP {r.status_code} {r.text[:200]}".replace(key, "***"), status=r.status_code,
-                            text=r.text.replace(key, "***"), retry_after=_retry_after_header(r))
+        raise _err("gemini", r, None)
     try:
         out = _gemini_text(r.json())
     except (ValueError, TypeError):  # invalid JSON, or null "steps"/"content" fields
@@ -131,9 +203,16 @@ def _call_gemini(prompt, system, model, json_mode, timeout=GEMINI_TIMEOUT):
 
 
 def _call(provider, prompt, system, json_mode, model):
-    if provider == "openai":
-        return _call_openai(prompt + ("\n\nRespond with raw JSON only, no markdown." if json_mode else ""), system, model)
-    return _call_gemini(prompt, system, model, json_mode)
+    if json_mode and provider != "gemini":
+        prompt += "\n\nRespond with raw JSON only, no markdown."
+    kind = CATALOG[provider]["kind"]
+    if kind == "gemini":
+        return _call_gemini(prompt, system, model, json_mode)
+    if kind == "cloudflare":
+        return _call_cloudflare(prompt, system, model)
+    if kind == "cohere":
+        return _call_cohere(prompt, system, model)
+    return _call_chat(provider, prompt, system, model)
 
 
 def stats() -> dict:
@@ -151,6 +230,21 @@ def _record(provider, ok, err=None):
             d["failures"] += 1
             d["last_error"], d["last_error_at"] = str(err)[:240], time.time()
         db.kv_set("ai_stats", s)
+
+
+def _event(provider, event, status=0, kind="", detail="", to="", purpose=""):
+    """Fallback / error history shown on the dashboard. Details are redacted and truncated; never contains a key."""
+    try:
+        with db.tx() as c:
+            c.execute("INSERT INTO ai_events(ts,provider,event,status,kind,detail,to_provider,purpose) VALUES(?,?,?,?,?,?,?,?)",
+                      (time.time(), provider, event, status or 0, kind, _redact(detail, provider)[:240], to, purpose[:40]))
+            c.execute("DELETE FROM ai_events WHERE ts < ?", (time.time() - 30 * 86400,))
+    except Exception:
+        pass
+
+
+def history(limit=60) -> list:
+    return db.query("SELECT ts,provider,event,status,kind,detail,to_provider,purpose FROM ai_events ORDER BY id DESC LIMIT ?", (limit,))
 
 
 # ------------------------------------------------------------------------------------------------ duplicate suppression
@@ -177,18 +271,16 @@ def _singleflight(key: str, fn):
             with _sf_lock:
                 _sf.pop(key, None)
     if not ent["ev"].wait(timeout=GEMINI_TIMEOUT * 3):
-        raise ProviderError("all", "server", "Timed out waiting for the identical in-flight AI request")
+        raise ProviderError("all", "timeout", "Timed out waiting for an identical in-flight AI request")
     if ent["err"] is not None:
         raise ent["err"]
-    if ent["out"] is None:
-        raise ProviderError("all", "server", "The identical in-flight AI request returned nothing")
     return ent["out"]
 
 
 # ------------------------------------------------------------------------------------------------ router
 def _live_order() -> tuple[list, list]:
     cfg = settings.ai_settings()
-    order = [cfg["primary"]] + ([p for p in quota.PROVIDERS if p != cfg["primary"]] if cfg["fallback"] else [])
+    order = cfg["order"] if cfg["fallback"] else [cfg["primary"]]
     usable = [p for p in order if configured(p)]
     return cfg, usable
 
@@ -200,22 +292,21 @@ def complete(prompt: str, system: str = "", json_mode: bool = True, *, retries: 
     """
     if mock_enabled():
         from . import mock_ai
-        _call_context.provider = "mock"
         _record("mock", True)
         return mock_ai.respond(prompt, system, json_mode)
     cfg, usable = _live_order()
     if not usable:
-        store.raise_alert("ai_not_configured", "error", "No AI provider is configured. Set OPENAI_API_KEY and/or GEMINI_API_KEY on the server.")
+        store.raise_alert("ai_not_configured", "error", "No eligible AI provider is configured. Set a supported provider key in the server environment and check the selected provider order.")
         raise ProviderError("none", "not_configured", "No AI provider configured (set OPENAI_API_KEY or GEMINI_API_KEY)")
     live = [p for p in usable if not quota.get_pause(p)]
     if not live:
-        raise QuotaPause(max(quota.get_pause(p)["until"] for p in usable), "No request was sent.")
+        raise QuotaPause(min(quota.get_pause(p)["until"] for p in usable), "No request was sent.")
     key = hashlib.sha256(f"{system}\x00{prompt}\x00{json_mode}".encode("utf-8")).hexdigest()
     return _singleflight(key, lambda: _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose))
 
 
 def _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose):
-    errors = []
+    errors, tried = [], []
     for prov in usable:
         if quota.get_pause(prov):
             continue  # paused by an earlier 429 (possibly a moment ago in another lane): do not send anything
@@ -223,36 +314,37 @@ def _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose):
         for attempt in range(retries + 1):
             try:
                 out = _call(prov, prompt, system, json_mode, model)
-                _call_context.provider = prov
                 _record(prov, True)
                 quota.record(prov, True, 200, purpose)
                 store.clear_alert("ai_not_configured")
                 store.clear_alert("ai_quota")
+                if tried:
+                    _event(tried[-1], "fallback", kind="served", to=prov, detail=f"{tried[-1]} failed; {prov} answered", purpose=purpose)
                 return out
             except ProviderError as e:
                 _record(prov, False, e)
-                errors.append(str(e))
+                errors.append(_redact(str(e), prov))
+                _event(prov, "error", e.status, e.kind, str(e), purpose=purpose)
                 if e.kind != "not_configured":
                     quota.record(prov, False, e.status or 0, purpose)
                 if e.kind == "quota":
                     p = quota.on_http_429(prov, e.text or str(e), e.retry_after)
                     wait = p["until"] - time.time()
+                    _event(prov, "paused", e.status, p["kind"], f"paused until {core.fmt_bkk(p['until'])}", purpose=purpose)
                     if p["kind"] == "rate" and wait <= SHORT_WAIT_MAX_S and attempt < retries:
-                        time.sleep(max(1.0, wait))  # per-minute limit: the pause stays recorded while we wait, so other lanes send nothing
-                        quota.clear_pause(prov)
+                        time.sleep(max(1.0, wait))
+                        later = quota.get_pause(prov)
+                        if later and later["until"] > time.time():
+                            time.sleep(max(1.0, later["until"] - time.time()))
                         continue
                     break  # daily limit / no credits: stay away until the reset, try the other provider now
-                if e.kind in ("auth", "bad_request", "server", "network"):
-                    # A 5xx (including Gemini HTTP 503 overload) or network failure is
-                    # unlikely to improve by hammering the same provider. Fail over
-                    # immediately so the next configured provider gets a chance.
-                    # If every provider is unavailable, the worker-level retry/backoff
-                    # will retry the stage while preserving completed script sections.
-                    break
+                if e.kind in ("auth", "bad_request"):
+                    break  # retrying the same provider will not help; fall back
                 time.sleep(2 * (attempt + 1))
+        tried.append(prov)
     paused = [quota.get_pause(p) for p in usable if quota.get_pause(p)]
     if paused and len(paused) == len(usable):
-        until = max(p["until"] for p in paused)
+        until = min(p["until"] for p in paused)
         store.raise_alert("ai_quota", "warn", f"AI quota reached on every provider; jobs are paused until {core.fmt_bkk(until)} and keep their saved progress.")
         raise QuotaPause(until, " | ".join(errors)[:160])
     raise ProviderError("all", "server", "All providers failed: " + " | ".join(errors)[:500])
@@ -284,18 +376,18 @@ def test(provider: str) -> dict:
 def overview() -> dict:
     cfg, st = settings.ai_settings(), stats()
     provs = []
-    for pid, suggested in (("openai", settings.OPENAI_MODELS), ("gemini", settings.GEMINI_MODELS)):
+    for pid, meta in CATALOG.items():
         d = st.get(pid, {})
         p = quota.get_pause(pid)
-        provs.append({"id": pid, "configured": configured(pid), "model": cfg["models"][pid], "primary": cfg["primary"] == pid,
-                      "models_suggested": suggested, "last_ok": d.get("last_ok"), "last_error": d.get("last_error"),
-                      "last_error_at": d.get("last_error_at"), "calls": d.get("calls", 0), "failures": d.get("failures", 0),
-                      "paused_until": p["until"] if p else None, "used_today": quota.used_today(pid), "remaining_est": quota.remaining(pid)})
-    return {"primary": cfg["primary"], "fallback": cfg["fallback"], "providers": provs}
+        err24 = db.one("SELECT COUNT(*) n FROM ai_calls WHERE provider=? AND ts>? AND status NOT IN (0,200)", (pid, time.time() - 86400))["n"]
+        provs.append({"id": pid, "label": meta["label"], "configured": configured(pid), "needs": list(meta["env"]), "model": cfg["models"][pid], "primary": cfg["primary"] == pid,
+                      "priority": cfg["order"].index(pid) + 1, "models_suggested": meta["models"], "last_ok": d.get("last_ok"), "last_error": d.get("last_error"),
+                      "last_error_at": d.get("last_error_at"), "calls": d.get("calls", 0), "failures": d.get("failures", 0), "errors_24h": err24,
+                      "paused_until": p["until"] if p else None, "pause_kind": p["kind"] if p else None, "used_today": quota.used_today(pid), "remaining_est": quota.remaining(pid)})
+    return {"primary": cfg["primary"], "fallback": cfg["fallback"], "order": cfg["order"], "providers": provs, "history": history(40)}
 
 
 def install_script_hook():
     """Route the existing script generator through this router (Telegram/GitHub-Actions flows are unaffected)."""
     from .base import script
     script.LLM_HOOK = complete
-    script.LLM_HOOK_PROVIDER = last_provider

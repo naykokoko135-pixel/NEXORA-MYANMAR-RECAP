@@ -16,7 +16,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .base import research as research_mod, state as legacy_state
-from . import assets as assets_mod, backup, core, db, notifier, pipeline, providers, publisher, quota, security, settings, store, voice, worker
+from . import assets as assets_mod, core, db, kaggle_render, notifier, pipeline, providers, publisher, quota, security, settings, store, voice, worker
 
 STATIC = Path(__file__).parent / "static"
 PUBLIC = {"/auth/login", "/auth/session", "/health"}
@@ -205,7 +205,7 @@ async def dashboard(req):
         return {"now": time.time(), "tz": core.TZ_NAME,
                 "backend": {"ok": True, "version": core.VERSION, "uptime_s": round(time.time() - core.STARTED, 1), "studio_workers": worker.engine.status()["running"], "db_schema": db.schema_version()},
                 "telegram": {k: tg[k] for k in ("configured", "connected", "bot_username", "webhook_url", "pending_updates", "error", "chat_configured")},
-                "providers": providers.overview()["providers"], "quota": quota.overview(),
+                "providers": providers.overview()["providers"], "quota": quota.overview(), "ai_history": providers.history(15), "render_backend": kaggle_render.status(),
                 "automation": {"state": a["state"], "schedule": a["schedule"], "next_run": a["next_run"], "last_run_date": a["last_run_date"], "today": {"date": a["today"]["date"], "picks": a["today"]["picks"]}},
                 "jobs": store.job_counts(), "recent_projects": projects, "recent_videos": _recent_videos(), "recent_errors": store.recent_errors(8), "running_jobs": running,
                 "alerts": store.alerts(), "resources": core.resources_brief()}
@@ -308,18 +308,10 @@ async def r_verify(req):
 
     def work():
         try:
-            src = research_mod.resolve_title(title, platform, year=d.get("year"), category=d.get("category"))
+            src = research_mod.resolve_title(title, platform)
         except Exception as e:
-            detail = str(e)[:200]
-            low = detail.lower()
-            status = ("insufficient_sources" if "wikipedia source" in low or "source text" in low else
-                      "ambiguous" if "matches" in low and "different" in low else
-                      "excluded" if "india titles" in low else
-                      "mismatch" if "year mismatch" in low or "category mismatch" in low else
-                      "not_found" if "တိတိကျကျ မတွေ့" in detail or "no verifiable title" in low else
-                      "provider_unavailable")
-            return {"verified": False, "status": status, "title": title, "original_title": title, "year": d.get("year"), "country": None, "category": d.get("category"), "genres": [],
-                    "wiki_url": None, "plot_chars": 0, "sources": [], "views_30d": 0, "checks": [{"name": "title found in catalogs + Wikipedia", "ok": False, "detail": detail}], "source_id": ""}
+            return {"verified": False, "status": "not_found", "title": title, "original_title": title, "year": d.get("year"), "country": None, "category": d.get("category"), "genres": [],
+                    "wiki_url": None, "plot_chars": 0, "sources": [], "views_30d": 0, "checks": [{"name": "title found in catalogs + Wikipedia", "ok": False, "detail": str(e)[:200]}], "source_id": ""}
         if d.get("category") in core.CATEGORIES:
             src["category"] = d["category"]
         v = pipeline.source_view(src, platform)
@@ -950,26 +942,16 @@ async def tg_action(req):
     return jr({"ok": True})
 
 
-def _render_env_url():
-    """Build this deployment's Render Environment URL from Render's runtime service ID."""
-    service_id = os.getenv("RENDER_SERVICE_ID", "").strip()
-    if not re.fullmatch(r"srv-[A-Za-z0-9]+", service_id):
-        return None
-    return f"https://dashboard.render.com/web/{service_id}/env"
-
-
 @routes.get("/ai")
 async def ai_get(req):
-    data = await th(providers.overview)
-    return jr({**data, "render_env_url": _render_env_url()})
+    return jr(await th(providers.overview))
 
 
 @routes.put("/ai")
 async def ai_put(req):
     await th(settings.update_ai, await body(req))
     await th(db.audit, "admin", "ai_settings")
-    data = await th(providers.overview)
-    return jr({**data, "render_env_url": _render_env_url()})
+    return jr(await th(providers.overview))
 
 
 @routes.post("/ai/test")
@@ -987,9 +969,7 @@ async def ai_test(req):
 async def st_get(req):
     def work():
         return {"audit": db.query("SELECT ts,actor,action,detail FROM audit ORDER BY id DESC LIMIT 50"), "env": core.system_info()["env"], "limits": {"max_upload_mb": security.MAX_UPLOAD_BYTES // 1024 // 1024}, "version": core.VERSION}
-    data = await th(work)
-    data["render_env_url"] = _render_env_url()
-    return jr(data)
+    return jr(await th(work))
 
 
 @routes.get("/storage")
@@ -1086,8 +1066,6 @@ def build_api_app() -> web.Application:
 
 def mount(app: web.Application, start_engine=True):
     """Attach the studio to an existing aiohttp app (the Telegram bot's web server)."""
-    # On ephemeral hosts, recover the latest private snapshot before creating a new DB.
-    backup.restore_if_missing()
     db.migrate()
     core.configure()
     core.setup_logging()
@@ -1100,17 +1078,8 @@ def mount(app: web.Application, start_engine=True):
     if start_engine:
         async def _start(_):
             await asyncio.to_thread(worker.engine.start)
-            app["nexora_backup_task"] = asyncio.create_task(backup.periodic_backup())
 
         async def _stop(_):
-            task = app.get("nexora_backup_task")
-            if task:
-                task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
-            await asyncio.to_thread(backup.backup_now)
             await asyncio.to_thread(worker.engine.stop)
         app.on_startup.append(_start)
         app.on_cleanup.append(_stop)

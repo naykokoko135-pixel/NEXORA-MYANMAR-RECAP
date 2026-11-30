@@ -187,32 +187,41 @@ OPENAI_MODELS = list(dict.fromkeys(([os.environ["OPENAI_MODEL"]] if os.environ.g
 GEMINI_MODELS = list(dict.fromkeys(config.GEMINI_MODELS + [config.GEMINI_DEFAULT_MODEL]))
 
 
+def _catalog():
+    from . import providers  # late import: providers imports settings
+    return providers.CATALOG
+
+
 def ai_settings() -> dict:
-    s = {"primary": "openai", "fallback": True, "models": {"openai": OPENAI_MODELS[0], "gemini": config.GEMINI_MODELS[0] if config.GEMINI_MODELS else GEMINI_MODELS[0]}}
+    cat = _catalog()
+    s = {"primary": "gemini", "fallback": True, "models": {k: v["models"][0] for k, v in cat.items()}}
     stored = db.kv_get("ai", {}) or {}
-    s["primary"] = stored.get("primary", s["primary"])
+    s["primary"] = stored.get("primary", s["primary"]) if stored.get("primary") in cat else s["primary"]
     s["fallback"] = stored.get("fallback", s["fallback"])
-    s["models"].update(stored.get("models", {}))
+    s["models"].update({k: v for k, v in (stored.get("models") or {}).items() if k in cat})
+    s["order"] = [s["primary"]] + [p for p in cat if p != s["primary"]]  # chosen primary first, the others in catalog priority order
     return s
 
 
 def update_ai(patch: dict) -> dict:
+    cat = _catalog()
     s = ai_settings()
+    s.pop("order", None)
     if "primary" in patch:
-        if patch["primary"] not in ("openai", "gemini"):
-            raise ValueError("primary must be 'openai' or 'gemini'")
+        if patch["primary"] not in cat:
+            raise ValueError("primary must be one of: " + ", ".join(cat))
         s["primary"] = patch["primary"]
     if "fallback" in patch:
         s["fallback"] = bool(patch["fallback"])
     for k, v in (patch.get("models") or {}).items():
-        if k not in ("openai", "gemini"):
+        if k not in cat:
             raise ValueError("Unknown provider in models")
         v = str(v or "").strip()
-        if not re.fullmatch(r"[A-Za-z0-9._:-]{2,80}", v):
+        if not re.fullmatch(r"[A-Za-z0-9._:@/-]{2,80}", v):
             raise ValueError("Model name has invalid characters")
         s["models"][k] = v
     db.kv_set("ai", s)
-    return s
+    return ai_settings()
 
 
 # ------------------------------------------------------------------ voice defaults

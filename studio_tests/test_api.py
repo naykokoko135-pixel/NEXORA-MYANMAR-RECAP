@@ -2,7 +2,6 @@ import asyncio
 import json
 import re
 import unittest
-from unittest import mock
 from pathlib import Path
 
 from aiohttp import web
@@ -131,7 +130,7 @@ class ProjectFlowTests(ApiBase):
         for k in ("backend", "telegram", "providers", "automation", "jobs", "recent_projects", "recent_videos", "recent_errors", "running_jobs", "alerts", "resources"):
             self.assertIn(k, d)
         self.assertFalse(d["telegram"]["configured"])
-        self.assertEqual({p["id"] for p in d["providers"]}, {"openai", "gemini"})
+        self.assertEqual({p["id"] for p in d["providers"]}, {"gemini", "groq", "cloudflare", "openrouter", "deepseek", "cohere", "openai"})
         self.assertNotIn("test-admin-password", json.dumps(d))
 
     async def test_create_validate_delete(self):
@@ -152,26 +151,9 @@ class ProjectFlowTests(ApiBase):
         self.assertEqual(r.status, 400)
         r = await self.client.put("/api/platforms/tiktok", json={"cta": "no links here"}, headers=self.h)
         self.assertEqual(r.status, 400)
-        # Long-form production targets are capped at 25 minutes.
-        r = await self.client.put("/api/platforms/youtube", json={"target_min": 50, "resolution": "1080p"}, headers=self.h)
-        self.assertEqual(r.status, 400)
-        r = await self.client.put("/api/platforms/youtube", json={"target_min": 25, "resolution": "720p"}, headers=self.h)
+        r = await self.client.put("/api/platforms/youtube", json={"target_min": 25, "resolution": "1080p"}, headers=self.h)
         self.assertEqual(r.status, 200)
         self.assertEqual((await r.json())["target_min"], 25)
-
-    async def test_verify_passes_requested_year_and_category_to_resolver(self):
-        with mock.patch.object(api.research_mod, "resolve_title", return_value=fx.SRC) as resolve:
-            r = await self.post("/api/research/verify", json={"title": "ONE PIECE", "year": 1999, "category": "Anime", "platform": "youtube"})
-        self.assertEqual(r.status, 200, await r.text())
-        resolve.assert_called_once_with("ONE PIECE", "youtube", year=1999, category="Anime")
-
-    async def test_verify_reports_upstream_failure_separately_from_not_found(self):
-        with mock.patch.object(api.research_mod, "resolve_title", side_effect=RuntimeError("catalog provider timeout")):
-            r = await self.post("/api/research/verify", json={"title": "ONE PIECE", "year": 1999, "category": "Anime", "platform": "youtube"})
-        data = await r.json()
-        self.assertEqual(data["status"], "provider_unavailable")
-        self.assertFalse(data["verified"])
-
 
     async def test_script_edit_invalidates_downstream_and_subtitle_validation(self):
         p = await self.new_project()

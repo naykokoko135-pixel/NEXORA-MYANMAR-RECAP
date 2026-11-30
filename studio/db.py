@@ -117,9 +117,20 @@ MIGRATIONS = [
         key TEXT PRIMARY KEY, value_json TEXT NOT NULL, created REAL NOT NULL
     );
     """,
-    # 6: persist the provider origin of every resumable script section
+    # 6: multi-provider AI manager: fallback / error history; Kaggle render job ledger
     """
-    ALTER TABLE script_sections ADD COLUMN provider TEXT NOT NULL DEFAULT 'unknown';
+    CREATE TABLE ai_events(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, provider TEXT NOT NULL, event TEXT NOT NULL,
+        status INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '',
+        to_provider TEXT NOT NULL DEFAULT '', purpose TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX ai_events_ts ON ai_events(ts);
+    CREATE TABLE render_jobs(
+        job_id TEXT PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE, backend TEXT NOT NULL DEFAULT 'kaggle',
+        status TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 1, segments_json TEXT NOT NULL DEFAULT '[]', remote_ref TEXT NOT NULL DEFAULT '',
+        error TEXT NOT NULL DEFAULT '', created REAL NOT NULL, updated REAL NOT NULL
+    );
+    CREATE INDEX render_jobs_p ON render_jobs(project_id);
     """,
 ]
 

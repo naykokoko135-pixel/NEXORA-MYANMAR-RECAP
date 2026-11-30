@@ -193,16 +193,25 @@ class Engine:
         """AI quota: keep progress, do not burn a retry attempt, wake up when the quota resets."""
         jid, pid = job["id"], job["project_id"]
         msg = str(e)[:400]
+        if getattr(e, "kind", "quota") == "wait":  # polling a remote render job: re-queue quietly, no alert, no notification
+            store.requeue_job(jid, msg, e.until)
+            with db.tx() as c:
+                c.execute("UPDATE jobs SET attempts=MAX(attempts-1,0) WHERE id=?", (jid,))
+            store.joblog(jid, "info", f"⏳ {msg}")
+            return
         store.requeue_job(jid, msg, e.until + 5)
         with db.tx() as c:
             c.execute("UPDATE jobs SET attempts=MAX(attempts-1,0) WHERE id=?", (jid,))
         store.joblog(jid, "warn", f"⏸ Paused: {msg}")
         if pid:
-            first = (store.get_row(pid) or {}).get("status") != "paused"
             store.update_project(pid, status="paused", error=msg)
-            if first:
+            notified = db.kv_get("quota_notified_projects", {}) or {}
+            pause_id = str(int(e.until // 60))
+            if notified.get(str(pid)) != pause_id:
                 r = store.get_row(pid)
                 notifier.send(f"⏸ {job['platform'].title()} • {r['title']}\nAI quota reached. Progress is saved; it resumes automatically at {core.fmt_bkk(e.until)}.")
+                notified[str(pid)] = pause_id
+                db.kv_set("quota_notified_projects", notified)
         store.raise_alert("ai_quota", "warn", f"AI quota reached; jobs resume {core.fmt_bkk(e.until)} with their saved progress.")
 
     def _on_failure(self, job, e: Exception):
@@ -328,8 +337,8 @@ class Engine:
         free, need = s["disk"]["free_gb"], settings.automation()["storage"]["min_free_gb"]
         if free < need:
             store.raise_alert("disk_low", "error", f"Low disk space: {free} GB free, {need} GB required.")
-        if not (providers.configured("openai") or providers.configured("gemini")):
-            store.raise_alert("ai_not_configured", "error", "No AI provider is configured. Set OPENAI_API_KEY and/or GEMINI_API_KEY on the server.")
+        if not any(providers.configured(p) for p in providers.CATALOG):
+            store.raise_alert("ai_not_configured", "error", "No configured AI provider is available. Set a supported provider key in server environment.")
         if not s["executor"]["can_render_local"]:
             store.raise_alert("host_too_small", "warn", "This host has too little memory/CPU for long renders: " + "; ".join(s["executor"]["reasons"])[:200])
         else:
@@ -363,7 +372,7 @@ def set_automation_state(state: str) -> dict:
         request_cancel(ids)
         db.query("SELECT 1")
         with db.tx() as c:
-            c.execute("UPDATE projects SET status='cancelled' WHERE origin='auto' AND status IN ('queued','running') AND id NOT IN (SELECT project_id FROM jobs WHERE status='queued' AND project_id IS NOT NULL)")
+            c.execute("UPDATE projects SET status='cancelled' WHERE origin='auto' AND status IN ('queued','running','paused') AND id NOT IN (SELECT project_id FROM jobs WHERE status='queued' AND project_id IS NOT NULL)")
     core.syslog("info", f"Automation {prev} → {state}")
     db.audit("system", f"automation_{state}")
     if state == "running":
