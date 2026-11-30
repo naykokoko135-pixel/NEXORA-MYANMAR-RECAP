@@ -48,6 +48,19 @@ def _object_url(cfg):
     return f"{base}/storage/v1/object/{quote(bucket, safe='')}/nexora/studio.sqlite3"
 
 
+def _missing_object(response) -> bool:
+    """Supabase Storage may wrap a missing object (NoSuchKey) in HTTP 400."""
+    if getattr(response, "status_code", 0) == 404:
+        return True
+    try:
+        body = response.json()
+    except (ValueError, TypeError, AttributeError):
+        return False
+    if not isinstance(body, dict):
+        return False
+    return str(body.get("statusCode", "")) == "404" or body.get("code") == "NoSuchKey"
+
+
 def _failure_detail(exc, cfg) -> str:
     """Expose a short upstream diagnostic without ever logging the service key."""
     response = getattr(exc, "response", None)
@@ -70,7 +83,7 @@ def restore_if_missing() -> bool:
         response = requests.get(_object_url(cfg), headers={
             "Authorization": f"Bearer {cfg[1]}", "apikey": cfg[1],
         }, timeout=TIMEOUT)
-        if response.status_code == 404:
+        if _missing_object(response):
             log.info("No remote Studio backup exists yet; starting with a new database")
             return False
         response.raise_for_status()
