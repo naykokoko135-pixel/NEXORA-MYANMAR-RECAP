@@ -9,12 +9,15 @@ Nothing here marks a video "completed"/"published" unless the file exists and pa
 import json
 import re
 import shutil
+import threading
 import time
 from pathlib import Path
 
 from .base import config, render as base, research as research_mod, script as script_mod, subs
 from . import db, kaggle_render, assets as assets_mod, core, notifier, publisher, qcx, renderer, settings, store, voice
 from . import providers
+
+_video_hash_lock = threading.Lock()
 
 INDIA = {"hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "ur", "gu", "IN"}
 NEXT_STAGE = {s: core.STAGES[i + 1] for i, s in enumerate(core.STAGES[:-1])}
@@ -463,13 +466,14 @@ def _no_duplicate_upload(ctx: Ctx, path):
         for blk in iter(lambda: f.read(1 << 20), b""):
             h.update(blk)
     d = h.hexdigest()
-    seen = db.kv_get("video_hashes", {}) or {}
-    other = seen.get(d)
-    if other and (other["platform"] != ctx.platform or other["project"] != ctx.pid):
-        raise StageError(f"This exact video file was already prepared for {other['platform']} (project {other['project']}); the same video is never reused on another platform. "
-                         "Regenerate the script/narration for this platform.", recoverable=False)
-    seen[d] = {"platform": ctx.platform, "project": ctx.pid}
-    db.kv_set("video_hashes", seen)
+    with _video_hash_lock:
+        seen = db.kv_get("video_hashes", {}) or {}
+        other = seen.get(d)
+        if other and (other["platform"] != ctx.platform or other["project"] != ctx.pid):
+            raise StageError(f"This exact video file was already prepared for {other['platform']} (project {other['project']}); the same video is never reused on another platform. "
+                             "Regenerate the script/narration for this platform.", recoverable=False)
+        seen[d] = {"platform": ctx.platform, "project": ctx.pid}
+        db.kv_set("video_hashes", seen)
 
 
 def stage_publish(ctx: Ctx):
