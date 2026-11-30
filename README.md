@@ -128,10 +128,10 @@ Use `/draft3 <movie title>` and put your checked research notes on the following
 The selected YouTube duration is divided approximately across the three parts. These are editable planning worksheets, not three finished scripts or videos. The bot only uses the notes supplied by the creator; it does not invent missing plot facts or independently verify them. Check all notes against the film and reliable sources before publishing.
 
 ## Platform duration presets
-- YouTube: `25` minutes (20–30 min range). Default: `25`.
-- Facebook: `25` minutes (20–30 min range). Default: `25`.
-- TikTok: `1-3`, `3-5`, `4-7` minutes. Default: `4-7`.
-- YouTube and Facebook target 25-minute recaps (20–30 minute range). TikTok 4–7 minute clips are rendered vertically.
+- YouTube: exactly `25` minutes. Default: `25`.
+- Facebook: exactly `25` minutes. Default: `25`.
+- TikTok: `4-7` minutes. Default: `4-7`.
+- YouTube and Facebook render 25-minute 720p landscape recaps; TikTok renders 4–7-minute 720p vertical clips.
 
 YouTube long-form worksheets include chapter-based story development, character/background prompts, plot progression, turning points, climax, ending, and review. Duration presets guide the outline; they do not automatically write a timed or fact-checked script. Platform and duration selections are stored in Telegram's per-user session data and may reset when the service restarts.
 
