@@ -296,7 +296,7 @@ def complete(prompt: str, system: str = "", json_mode: bool = True, *, retries: 
         return mock_ai.respond(prompt, system, json_mode)
     cfg, usable = _live_order()
     if not usable:
-        store.raise_alert("ai_not_configured", "error", "No AI provider is configured. Set OPENAI_API_KEY and/or GEMINI_API_KEY on the server.")
+        store.raise_alert("ai_not_configured", "error", "No eligible AI provider is configured. Set a supported provider key in the server environment and check the selected provider order.")
         raise ProviderError("none", "not_configured", "No AI provider configured (set OPENAI_API_KEY or GEMINI_API_KEY)")
     live = [p for p in usable if not quota.get_pause(p)]
     if not live:
