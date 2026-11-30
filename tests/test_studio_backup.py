@@ -54,7 +54,7 @@ class RemoteBackupTests(unittest.TestCase):
             captured["headers"] = headers
             return _Response()
 
-        with patch("studio.backup.requests.put", side_effect=put):
+        with patch("studio.backup.requests.post", side_effect=put):
             self.assertTrue(backup.backup_now())
 
         self.assertIn("/storage/v1/object/private-backups/nexora/studio.sqlite3", captured["url"])
