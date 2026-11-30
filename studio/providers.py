@@ -270,7 +270,8 @@ def _singleflight(key: str, fn):
             ent["ev"].set()
             with _sf_lock:
                 _sf.pop(key, None)
-    ent["ev"].wait(timeout=GEMINI_TIMEOUT * 3)
+    if not ent["ev"].wait(timeout=GEMINI_TIMEOUT * 3):
+        raise ProviderError("all", "timeout", "Timed out waiting for an identical in-flight AI request")
     if ent["err"] is not None:
         raise ent["err"]
     return ent["out"]
