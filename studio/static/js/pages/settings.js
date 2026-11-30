@@ -3,6 +3,25 @@ import { h, icon, badge, act, loadView, emptyState, confirmDialog, toast, fmtDat
 import { pageHead, card, kv, field, toggle, dataTable } from '../comp.js';
 import { gauge } from '../charts.js';
 
+const KEY_PORTALS = {
+  GEMINI_API_KEY: ['Google AI Studio', 'https://aistudio.google.com/apikey'],
+  GROQ_API_KEY: ['Groq Console', 'https://console.groq.com/keys'],
+  OPENROUTER_API_KEY: ['OpenRouter', 'https://openrouter.ai/settings/keys'],
+  DEEPSEEK_API_KEY: ['DeepSeek', 'https://platform.deepseek.com/api_keys'],
+  COHERE_API_KEY: ['Cohere', 'https://dashboard.cohere.com/api-keys'],
+  CLOUDFLARE_API_TOKEN: ['Cloudflare Workers AI', 'https://dash.cloudflare.com/profile/api-tokens'],
+  OPENAI_API_KEY: ['OpenAI', 'https://platform.openai.com/api-keys'],
+  TMDB_API_KEY: ['TMDB API', 'https://www.themoviedb.org/settings/api'],
+  TMDB_API_READ_ACCESS_TOKEN: ['TMDB API', 'https://www.themoviedb.org/settings/api'],
+  KAGGLE_API_TOKEN: ['Kaggle Settings', 'https://www.kaggle.com/settings'],
+  KAGGLE_KEY: ['Kaggle Settings', 'https://www.kaggle.com/settings'],
+  TELEGRAM_BOT_TOKEN: ['BotFather', 'https://t.me/BotFather'],
+};
+function renderEnvLink(url) { return url ? externalLink(url, 'Change on Render ↗') : h('span', { class: 'muted sm' }, 'Render service link unavailable; open the correct service in Render Dashboard.'); }
+function externalLink(url, label) {
+  return h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', class: 'link sm' }, label);
+}
+
 export default async function page(ctx) {
   const sysBox = h('div'), resBox = h('div'), envBox = h('div'), aiBox = h('div'), tgBox = h('div'), stoBox = h('div'), auditBox = h('div'), persistBox = h('div');
   ctx.root.append(pageHead('Settings', 'System information, providers, Telegram, storage and audit log. Secret values are never shown; only whether they are set.', h('button', { class: 'btn', onclick: () => loadAll() }, icon('refresh', 16), 'Reload all')),
@@ -40,9 +59,18 @@ export default async function page(ctx) {
     await loadView(envBox, () => api.get('/api/settings'), (s) => {
       const env = s.env || [];
       auditBox.replaceChildren(auditView(s.audit || []));
-      return h('div', { class: 'stack' }, env.length ? dataTable([
-        { label: 'Name', render: (e) => h('code', { class: 'mono' }, e.name) }, { label: 'Status', render: (e) => badge(e.present ? 'Set' : 'Missing', e.present ? 'ok' : 'warn') },
-        { label: 'Purpose', render: (e) => e.purpose || '—' }, { label: 'Required for', render: (e) => e.required_for || '—' }], env) : emptyState({ icon: 'lock', title: 'No environment variables listed' }),
+      return h('div', { class: 'stack' },
+        h('div', { class: 'banner info' }, icon('key'), h('div', {},
+          h('b', {}, 'API Key ပြောင်းရန်'),
+          h('p', { class: 'sm' }, 'Key အသစ်ရယူရန် Link ကို အောက်မှာနှိပ်ပါ။ Key ကို Render Environment ထဲမှာ ပြောင်းပြီး Save လုပ်ပါ။ ဒီစာမျက်နှာက Key အပြည့်အစုံကို မဖတ်/မဖော်ပြပါ။'),
+          h('p', { class: 'sm txt-warn' }, 'မှတ်ချက် — Groq, Cloudflare, OpenRouter, DeepSeek နဲ့ Cohere တို့ရဲ့ key ရှိ/မရှိကို ဒီနေရာမှာ စစ်ပြနိုင်ပါတယ်။ AI request တွေကို အမှန်တကယ် ပို့ပြီး fallback လုပ်နိုင်ဖို့ multi-provider router ကို main branch ထဲ ပေါင်းစည်းပြီး deploy လုပ်ဖို့ ကျန်ပါသေးတယ်။'),
+          renderEnvLink(s.render_env_url))),
+        env.length ? dataTable([
+          { label: 'Name', render: (e) => h('code', { class: 'mono' }, e.name) },
+          { label: 'Status', render: (e) => badge(e.present ? 'Set' : 'Missing', e.present ? 'ok' : 'warn') },
+          { label: 'Purpose', render: (e) => e.purpose || '—' },
+          { label: 'Key Link', render: (e) => KEY_PORTALS[e.name] ? externalLink(KEY_PORTALS[e.name][1], 'Get key ↗') : (e.name.startsWith('KAGGLE_') ? externalLink('https://www.kaggle.com/settings', 'Kaggle Settings ↗') : '—') },
+          { label: 'Required for', render: (e) => e.required_for || '—' }], env) : emptyState({ icon: 'lock', title: 'No environment variables listed' }),
         h('p', { class: 'faint sm' }, `Max upload size ${s.limits?.max_upload_mb ?? '—'} MB · server version ${s.version ?? '—'}`));
     }, { n: 4 });
     if (!auditBox.firstChild) auditBox.replaceChildren(emptyState({ icon: 'list', title: 'Audit log unavailable', text: 'It is loaded together with the environment list above.' }));
@@ -66,7 +94,10 @@ export default async function page(ctx) {
           if (!r) { res.textContent = 'Test could not run.'; res.className = 'sm txt-err'; return; }
           res.textContent = r.ok ? `OK · ${r.latency_ms} ms` : `Failed: ${r.error || 'unknown error'}`; res.className = `sm ${r.ok ? 'txt-ok' : 'txt-err'}`;
         } }, icon('zap', 14), 'Test');
+        const keyName = ({gemini:'GEMINI_API_KEY',groq:'GROQ_API_KEY',cloudflare:'CLOUDFLARE_API_TOKEN',openrouter:'OPENROUTER_API_KEY',deepseek:'DEEPSEEK_API_KEY',cohere:'COHERE_API_KEY',openai:'OPENAI_API_KEY'})[p.id];
+        const keyPortal = KEY_PORTALS[keyName];
         return h('div', { class: 'prov' }, h('div', { class: 'row between' }, h('b', {}, (p.label || p.id)), badge(p.configured ? 'Configured' : 'Not configured', p.configured ? 'ok' : 'err')),
+          keyPortal ? h('p', { class: 'sm muted' }, 'API key: ', externalLink(keyPortal[1], 'Get / manage key ↗'), ' · ', renderEnvLink(d.render_env_url)) : null,
           field('Model', inp), dl, h('p', { class: 'muted sm' }, `${p.calls ?? 0} calls · ${p.failures ?? 0} failures${p.last_ok ? ' · last OK ' + fmtRel(p.last_ok) : ''}`),
           p.last_error ? h('p', { class: 'txt-err sm' }, `Last error: ${p.last_error}`) : null, h('div', { class: 'row' }, test, res));
       });

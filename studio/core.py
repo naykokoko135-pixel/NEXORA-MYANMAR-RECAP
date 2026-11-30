@@ -278,6 +278,12 @@ def system_info() -> dict:
         ("TELEGRAM_CHAT_ID", "Chat that receives reports", "notifications"),
         ("OPENAI_API_KEY", "OpenAI script provider", "script generation"),
         ("GEMINI_API_KEY", "Gemini script provider", "script generation"),
+        ("GROQ_API_KEY", "Groq AI provider key", "AI provider fallback"),
+        ("CLOUDFLARE_ACCOUNT_ID", "Cloudflare Workers AI account ID", "AI provider fallback"),
+        ("CLOUDFLARE_API_TOKEN", "Cloudflare Workers AI token", "AI provider fallback"),
+        ("OPENROUTER_API_KEY", "OpenRouter AI provider key", "AI provider fallback"),
+        ("DEEPSEEK_API_KEY", "DeepSeek AI provider key", "AI provider fallback"),
+        ("COHERE_API_KEY", "Cohere AI provider key", "AI provider fallback"),
         ("TMDB_API_READ_ACCESS_TOKEN", "TMDB catalogue (Cartoon / 3D / Movies trends); TMDB_API_KEY also works", "research"),
         ("VOICE_GPU_URL", "GPU voice worker (reference-conditioned synthesis)", "voice profiles"),
         ("VOICE_GPU_TOKEN", "GPU voice worker token", "voice profiles"),
@@ -288,16 +294,21 @@ def system_info() -> dict:
         ("FB_PAGE_TOKEN", "Facebook Page token", "Facebook auto-publish"),
         ("AUTO_UPLOAD", "Set to 1 to allow auto-publish", "auto-publish"),
         ("DATA_DIR", "Persistent data directory", "persistence"),
+        ("NEXORA_BACKUP_URL", "Supabase project URL for private database snapshots", "remote backup"),
+        ("NEXORA_BACKUP_SERVICE_KEY", "Supabase Storage API key (secret; never displayed)", "remote backup"),
+        ("NEXORA_BACKUP_STORAGE_JWT", "Optional legacy service-role JWT for Supabase Storage authorization (secret; never displayed)", "remote backup"),
+        ("NEXORA_BACKUP_BUCKET", "Private Supabase Storage bucket name", "remote backup"),
         ("NEXORA_CRON_TOKEN", "Token for the external scheduler tick endpoint", "wake-up scheduling"),
         ("R2_BUCKET", "Cloudflare R2 bucket for large files", "large-file delivery"),
     ]
+    env_aliases = {"TMDB_API_READ_ACCESS_TOKEN": ("TMDB_API_READ_ACCESS_TOKEN", "TMDB_API_KEY")}
     return {
         "ffmpeg": {"ok": bool(ffmpeg), "version": ver}, "ffprobe": bool(shutil.which("ffprobe")),
         "cpu_count": cpus, "mem_total_mb": total_mb, "mem_free_mb": avail_mb, "disk": dk,
         "gpu": gpu_info(), "persistence": persistence(),
         "executor": {"can_render_local": not reasons, "reasons": reasons},
         "resolutions": resolution_support(total_mb, cpus),
-        "env": [{"name": n, "present": bool(os.getenv(n)), "purpose": p, "required_for": r} for n, p, r in env_catalog],
+        "env": [{"name": n, "present": any(bool(os.getenv(k, "").strip()) for k in env_aliases.get(n, (n,))), "purpose": p, "required_for": r} for n, p, r in env_catalog],
         "timezone": TZ_NAME, "python": sys.version.split()[0], "version": VERSION,
     }
 

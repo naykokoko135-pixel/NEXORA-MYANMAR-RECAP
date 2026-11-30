@@ -1,0 +1,58 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from studio import backup
+
+
+class MissingSnapshotResponse:
+    status_code = 400
+    text = '{"statusCode":"404","error":"not_found","message":"Object not found","code":"NoSuchKey"}'
+
+    def json(self):
+        return {"statusCode": "404", "error": "not_found", "message": "Object not found", "code": "NoSuchKey"}
+
+    def raise_for_status(self):
+        raise AssertionError("missing object should be treated as an empty first-run restore")
+
+
+class BackupRestoreTests(unittest.TestCase):
+    def test_supabase_wrapped_no_such_key_is_a_normal_first_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db_path = Path(directory) / "studio.sqlite3"
+            with mock.patch.object(backup.db, "DB_PATH", db_path):
+                with mock.patch.object(backup, "_config", return_value=("https://example.supabase.co", "secret", "nexora-backups")):
+                    with mock.patch.object(backup.requests, "get", return_value=MissingSnapshotResponse()):
+                        self.assertFalse(backup.restore_if_missing())
+            self.assertFalse(db_path.exists())
+
+    def test_new_secret_key_is_sent_as_apikey_not_bearer(self):
+        headers = backup._storage_headers(("https://example.supabase.co", "sb_secret_test", "nexora-backups"))
+        self.assertEqual(headers["apikey"], "sb_secret_test")
+        self.assertNotIn("Authorization", headers)
+
+    def test_legacy_service_role_jwt_keeps_bearer_compatibility(self):
+        key = "eyJlegacy-service-role"
+        headers = backup._storage_headers(("https://example.supabase.co", key, "nexora-backups", ""))
+        self.assertEqual(headers["apikey"], key)
+        self.assertEqual(headers["Authorization"], f"Bearer {key}")
+
+    def test_secret_key_can_pair_with_legacy_storage_service_role_jwt(self):
+        cfg = ("https://example.supabase.co", "sb_secret_test", "nexora-backups", "eyJlegacy-service-role")
+        headers = backup._storage_headers(cfg)
+        self.assertEqual(headers["apikey"], "sb_secret_test")
+        self.assertEqual(headers["Authorization"], "Bearer eyJlegacy-service-role")
+
+    def test_plain_http_404_is_a_missing_snapshot(self):
+        response = mock.Mock(status_code=404)
+        self.assertTrue(backup._missing_object(response))
+
+    def test_other_http_errors_are_not_misclassified_as_missing(self):
+        response = mock.Mock(status_code=400)
+        response.json.return_value = {"statusCode": "400", "code": "InvalidRequest"}
+        self.assertFalse(backup._missing_object(response))
+
+
+if __name__ == "__main__":
+    unittest.main()
