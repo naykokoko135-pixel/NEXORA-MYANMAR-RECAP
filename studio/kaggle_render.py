@@ -219,7 +219,7 @@ def accept_output(dest: Path, spec, job, segs_plan) -> tuple[list, list]:
         return [], ["result.json belongs to a different job"]
     if res.get("status") != "complete":
         return [], ["worker reported an error: " + str(res.get("error", ""))[-200:]]
-    want = renderer.signature_of(spec["scenes"], spec["W"], spec["H"], spec["fps"], spec["crf"], spec.get("cues"), spec.get("end_card"), spec["burn"])
+    want = renderer.signature_of(spec["scenes"], spec["W"], spec["H"], spec["fps"], spec["crf"], spec.get("cues"), spec.get("end_card"), spec["burn"], title=spec["title"], channel=spec["channel"], assets=spec.get("assets"))
     if res.get("sig") != want:
         return [], ["input signature mismatch (worker rendered different inputs)"]
     ok, problems = [], []
@@ -285,7 +285,7 @@ def advance(spec, pid, log=print) -> str:
     """Drive one step of the remote render. Returns 'done' (all segments verified locally) or 'fallback' (give up on Kaggle, render locally);
     raises Wait while the remote job is running."""
     segs_plan = renderer.plan_segments(spec["scenes"], spec["fps"], spec["segment_s"])
-    sig = renderer.signature_of(spec["scenes"], spec["W"], spec["H"], spec["fps"], spec["crf"], spec.get("cues"), spec.get("end_card"), spec["burn"])
+    sig = renderer.signature_of(spec["scenes"], spec["W"], spec["H"], spec["fps"], spec["crf"], spec.get("cues"), spec.get("end_card"), spec["burn"], title=spec["title"], channel=spec["channel"], assets=spec.get("assets"))
     missing = _missing(spec, segs_plan, sig)
     job = active_job(pid)
     if not missing:
