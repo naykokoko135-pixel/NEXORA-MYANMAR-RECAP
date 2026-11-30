@@ -1052,6 +1052,13 @@ async def storage(req):
     return jr(await th(work))
 
 
+@routes.post("/storage/test")
+async def storage_test(req):
+    result = await th(assets_mod.object_storage.test_connection)
+    await th(db.audit, "admin", "media_storage_test", "passed" if result.get("ok") else "failed")
+    return jr(result)
+
+
 @routes.post("/storage/cleanup")
 async def cleanup(req):
     r = await th(worker.cleanup_temp, 0)
