@@ -345,10 +345,16 @@ def generate_burmese_synopsis_preview(topic: str, synopsis: str, source_url: str
                     topic, notes, platform="tiktok", duration="1-3"
                 )
             except GeminiScriptError as gemini_error:
-                raise AIScriptError(
-                    "OpenAI Quota ပြည့်နေပြီး Gemini Preview လည်း မအောင်မြင်ပါ: "
-                    + str(gemini_error)
-                ) from None
+                from multi_provider_script_fallback import generate_multi_provider_fallback
+                try:
+                    script = generate_multi_provider_fallback(
+                        topic, notes, platform="tiktok", duration="1-3"
+                    )
+                except AIScriptError as fallback_error:
+                    raise AIScriptError(
+                        "OpenAI Quota ပြည့်နေပြီး Gemini Preview လည်း မအောင်မြင်ပါ။ "
+                        "Multi-provider fallback: " + str(fallback_error)
+                    ) from None
         else:
             raise
     return script.strip(), source_url
