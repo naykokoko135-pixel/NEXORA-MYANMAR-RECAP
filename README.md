@@ -271,7 +271,7 @@ Example:
 [Keep them in story order and include source references]
 ```
 
-This remains a deterministic free formatter, not an AI writer, translator, or fact-checker. It does not invent missing plot events or guarantee a 15–20 minute runtime. Wikipedia search snippets alone are not enough; review facts against the film and reliable sources, and add original commentary before recording.
+This remains a deterministic free formatter, not an AI writer, translator, or fact-checker. It does not invent missing plot events or guarantee a 25-minute runtime. Wikipedia search snippets alone are not enough; review facts against the film and reliable sources, and add original commentary before recording.
 
 For three separate downloads, use `/voiceover3 Avatar` as the first line and put checked facts on new lines in story order. Do not paste the complete `/auto` result as if it were a script: search headings, related results, and source links are not plot facts, and short Wikipedia excerpts alone will be rejected if fewer than six usable fact lines remain.
 
@@ -564,7 +564,7 @@ The command does not upload the file elsewhere, retain it as a user library item
 
 ## Platform script, duration, and subtitle QA
 
-Use Telegram `/productionqa <category>|<title>|<platform>` and include explicit `[PART 1]`, `[PART 2]`, and `[PART 3]` sections for YouTube/Facebook, or only `[PART 1]` for TikTok, followed by an `[SRT]` block containing the SRT text. YouTube and Facebook are checked against exactly 3 parts, approximately 15–20 minutes per part and 25 minutes total. TikTok is checked against one 4–7 minute part. The checker estimates script duration using 12 characters/second (the existing subtitle-builder planning rate), checks SRT sequence numbers, timestamp order/overlaps, caption line length (42 characters), and compares the final SRT timestamp with the estimated script length.
+Use Telegram `/productionqa <category>|<title>|<platform>` and include explicit `[PART 1]`, `[PART 2]`, and `[PART 3]` sections for YouTube/Facebook, or only `[PART 1]` for TikTok, followed by an `[SRT]` block containing the SRT text. YouTube and Facebook are checked against a 25-minute target (20–30 minute allowed range); TikTok is checked against one 4–7 minute part. TikTok is checked against one 4–7 minute part. The checker estimates script duration using 12 characters/second (the existing subtitle-builder planning rate), checks SRT sequence numbers, timestamp order/overlaps, caption line length (42 characters), and compares the final SRT timestamp with the estimated script length.
 
 The duration estimate is a planning heuristic, not a measured voice recording. The command does not inspect an MP3/WAV file, prove that the SRT matches spoken words, fact-check plot events, or determine copyright status. Listen to the final narration and review subtitles before publishing. The separate `/recapqa` command remains available for editorial structure, source URL, and media-rights-note checks.
 
@@ -605,7 +605,7 @@ The universal anime track now includes Kitsu's public read-only JSON:API alongsi
 
 The scheduled GitHub Actions workflow `.github/workflows/daily-auto.yml` runs `daily_auto.py`: it selects three distinct platform/category/title research briefs and delivers them to Telegram. It does **not** invoke the Telegram `/dailyrecap all` command, does not upload videos to YouTube/Facebook/TikTok, and does not have access to a full-length movie asset. A successful daily research message is not evidence that an MP4 was rendered.
 
-The Telegram `/dailyrecap all` command separately attempts the existing recap pipeline for today's three picks. It can produce a narration/subtitle draft when sources allow, but a final YouTube/Facebook long-form render requires a creator-owned or otherwise licensed source video long enough to cover the complete 25 minute narration. The renderer splits that source into exactly three non-overlapping 15–20 minute parts and fails closed if the source is too short. TikTok uses one 4–7 minute output. Short Commons clips are not stretched or looped to fake a full-length recap.
+The Telegram `/dailyrecap all` command separately attempts the existing recap pipeline for today's three picks. It can produce a narration/subtitle draft when sources allow, but a final YouTube/Facebook long-form render requires a creator-owned or otherwise licensed source video long enough to cover the complete 25 minute narration. The renderer creates one 25-minute output and fails closed if the source is too short. TikTok uses one 4–7 minute output. Short Commons clips are not stretched or looped to fake a full-length recap.
 
 To render from your own or licensed full-length media:
 1. Select the platform with `/platform youtube`, `/platform facebook`, or `/platform tiktok`.
@@ -618,7 +618,7 @@ Render Free uses temporary storage; download links expire after 24 hours and can
 
 ### Automatic three-part output from fully licensed source footage
 
-For YouTube/Facebook, `/recapvideo <exact title>` now attempts a complete automatic render when all gates pass: verified title/country and plot research, narration/SRT within 25 minutes, a strong exact-title Commons video match with an allowed CC0/CC BY/CC BY-SA/Public Domain license, and an HTTPS Render public URL. NEXORA downloads that Commons file server-side, checks that the actual source video covers the entire narration, then renders three non-overlapping 15–20 minute MP4 parts with matching narration and SRT. It also sends the source attribution note and short-lived download links.
+For YouTube/Facebook, `/recapvideo <exact title>` now attempts a complete automatic render when all gates pass: verified title/country and plot research, narration/SRT within 25 minutes, a strong exact-title Commons video match with an allowed CC0/CC BY/CC BY-SA/Public Domain license, and an HTTPS Render public URL. NEXORA downloads that Commons file server-side, checks that the actual source video covers the entire narration, then renders a 25-minute MP4 with matching narration and SRT. It also sends the source attribution note and short-lived download links.
 
 This automatic path is intentionally narrow. A trailer, short clip, Europeana record, or YouTube CC search result is not treated as a downloadable full movie. Europeana and YouTube CC are fallback discovery leads only; obtain the original file and confirm the uploader/provider's rights before using it. If no full-length reusable source is found, or the source is too short, NEXORA sends the MP3/SRT draft and explains why it did not create an MP4. It never loops short footage or downloads DRM-protected Netflix/Crunchyroll streams. TikTok remains a single 4–7 minute output.
 
