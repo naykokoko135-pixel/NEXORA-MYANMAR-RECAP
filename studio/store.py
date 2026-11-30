@@ -49,7 +49,15 @@ def save_file(project_id: int, kind: str, path, duration: float | None = None) -
                      ON CONFLICT(project_id,kind) DO UPDATE SET path=excluded.path,size=excluded.size,duration=excluded.duration,created=excluded.created""",
                   (project_id, kind, str(p), size, duration, time.time()))
     if p.is_file() and object_storage.configured():
-        object_storage.upload_file(f"projects/{project_id}/{kind}/{p.name}", p)
+        try:
+            object_storage.upload_file(f"projects/{project_id}/{kind}/{p.name}", p)
+            clear_alert("media_storage_upload_failed")
+        except Exception as exc:
+            # Remote storage outages must never abort the recap pipeline; keep
+            # the local artifact and surface a persistent warning in Studio.
+            raise_alert("media_storage_upload_failed", "warning",
+                        f"Backblaze/S3 media upload failed; this file remains on ephemeral local storage. Check endpoint, region and credentials. ({type(exc).__name__})")
+            core.log.warning("Remote media upload failed for project %s kind %s: %s", project_id, kind, exc)
     return get_file_by_kind(project_id, kind)
 
 
@@ -76,8 +84,13 @@ def file_path(project_id: int, kind: str) -> Path | None:
     if p.is_file():
         return p
     if object_storage.configured():
-        if object_storage.download_file(f"projects/{project_id}/{kind}/{p.name}", p):
-            return p
+        try:
+            if object_storage.download_file(f"projects/{project_id}/{kind}/{p.name}", p):
+                return p
+        except Exception as exc:
+            raise_alert("media_storage_download_failed", "warning",
+                        f"Remote media restore failed; the requested file is unavailable locally. Check object storage settings. ({type(exc).__name__})")
+            core.log.warning("Remote media restore failed for project %s kind %s: %s", project_id, kind, exc)
     return None
 
 
