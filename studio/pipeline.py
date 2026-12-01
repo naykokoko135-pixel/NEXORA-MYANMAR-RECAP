@@ -532,7 +532,12 @@ def stage_publish(ctx: Ctx):
         raise StageError("No video to publish", recoverable=False)
     project = store.get_project(ctx.pid, with_files=False)
     # Recap scenes use only the uploaded source video; legacy still-image assets are never credited as footage.
-    credits = []
+    source_meta = video_recap.source_for_project(ctx.pid) or {}
+    credits = ([{"title": source_meta.get("title", "User-provided source video"),
+                 "attribution": source_meta.get("attribution", ""),
+                 "license": source_meta.get("license", "User-declared authorised use"),
+                 "page_url": source_meta.get("source_url", "")}]
+               if source_meta.get("attribution_required") else [])
     _no_duplicate_upload(ctx, v)
     meta = publisher.build_metadata(project, store.research_of(ctx.pid), credits, ctx.cfg)
     mode = settings.effective_publish_mode(ctx.cfg.get("publish_mode", "draft"))
