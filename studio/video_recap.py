@@ -145,9 +145,15 @@ Use source timestamps in seconds. Include as many meaningful scenes as possible 
         )
         if response.status_code != 200:
             raise VideoSourceError(f"Full-video understanding failed (HTTP {response.status_code}): {response.text[:180]}")
-        raw = "".join(x.get("text", "") for x in response.json()["candidates"][0]["content"]["parts"])
-        data = json.loads(raw)
-        scenes = data.get("scenes", [])
+        try:
+            payload = response.json()
+            candidates = payload.get("candidates") or []
+            parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
+            raw = "".join(x.get("text", "") for x in parts if isinstance(x, dict))
+            data = json.loads(raw)
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            raise VideoSourceError("Gemini returned an empty, incomplete or invalid JSON scene analysis; retry the video analysis.") from exc
+        scenes = data.get("scenes", []) if isinstance(data, dict) else []
         if not isinstance(scenes, list) or len(scenes) < 5:
             raise VideoSourceError("AI did not return enough chronological scene observations from the full video")
         return data, file_name
