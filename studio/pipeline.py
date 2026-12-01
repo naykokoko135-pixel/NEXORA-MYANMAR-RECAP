@@ -161,7 +161,7 @@ def stage_research(ctx: Ctx):
         analysis["path_size"] = source_path.stat().st_size
         store.write_json_file(ctx.pid, "video_analysis", "video_analysis.json", analysis)
     # Add timestamped visual observations as a second factual grounding source for the narrator.
-    src["plot"] = (src.get("plot", "") + "\\n\\nFULL-VIDEO AI ANALYSIS — BEST-FIT RECAP STYLE: " + analysis.get("recap_style", "mixed") + "\\nVIDEO SUMMARY: " + analysis.get("overall_summary", "") + "\\nAUDIO / DIALOGUE NOTES: " + analysis.get("audio_notes", "") + "\\nCHRONOLOGICAL VISUAL AND DIALOGUE OBSERVATIONS (timestamps in seconds):\\n" + analysis["story_notes"])[:24000]
+    src["plot"] = (src.get("plot", "") + "\n\nFULL-VIDEO AI ANALYSIS — BEST-FIT RECAP STYLE: " + analysis.get("recap_style", "mixed") + "\nVIDEO SUMMARY: " + analysis.get("overall_summary", "") + "\nAUDIO / DIALOGUE NOTES: " + analysis.get("audio_notes", "") + "\nCHRONOLOGICAL VISUAL AND DIALOGUE OBSERVATIONS (timestamps in seconds):\n" + analysis["story_notes"])[:24000]
     store.set_research(ctx.pid, src)
     store.write_json_file(ctx.pid, "source", "source.json", {k: v for k, v in view.items()} | {"fetched": time.time()})
     ctx.log(f"Verified: {src['title']} ({src.get('year')}) [{src.get('category')}] from {', '.join(src.get('sources', []))}")
@@ -381,7 +381,7 @@ def build_scenes(pid: int) -> dict:
         sc["label"] = titles[sc["section"]] if sc["section"] < len(titles) else ""
         chosen = video_recap.choose_frame(sc, analysis["frames"])
         sc["asset_id"] = 1
-        sc["video_start"] = max(0.0, chosen["time"] - 1.0)
+        clip_len = max(0.1, sc["end"] - sc["start"])\n        source_duration = float(analysis["video"]["duration"])\n        sc["video_start"] = max(0.0, min(chosen["time"] - 1.0, max(0.0, source_duration - clip_len - 0.05)))
         sc["video_observation"] = chosen.get("description", "")[:240]
         sc["i"] = i
     return {"scenes": scenes, "total": scenes[-1]["end"] if scenes else 0.0, "has_scenes": bool(scenes), "media_mode": "video_only"}
@@ -399,5 +399,5 @@ def _asset_map(pid: int) -> dict:
         return {}
     return {1: {"path": str(path), "media_type": "video", "title": meta.get("title", "Authorised source video"),
                 "attribution": meta.get("attribution", ""), "license": meta.get("license", "User-declared authorised use"),
-                "attribution_required": bool(meta.get("attribution_required", False))}}
+                "attribution_required": bool(meta.get("attribution_required", False)), "duration": float(meta.get("duration", 0))}}
 
