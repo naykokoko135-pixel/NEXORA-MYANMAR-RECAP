@@ -896,7 +896,8 @@ async def vs_put(req):
 @routes.get("/projects/{id}/video-source")
 async def p_video_source(req):
     pid = pid_of(req)
-    meta = await th(store.read_json_file, pid, "source_video")
+    from . import video_recap
+    meta = await th(video_recap.source_for_project, pid)
     if not meta:
         return jr({"ready": False, "message": "Upload an authorised source video to begin."})
     path = Path(meta.get("path", ""))
