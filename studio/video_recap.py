@@ -16,6 +16,7 @@ from pathlib import Path
 import requests
 
 from .base import config
+from . import store
 
 
 MAX_SOURCE_BYTES = 500 * 1024 * 1024
@@ -24,6 +25,17 @@ MAX_ANALYSIS_FRAMES = 24
 
 class VideoSourceError(RuntimeError):
     pass
+
+
+def source_for_project(project_id):
+    """Return source metadata and restore the original video from private object storage when configured."""
+    meta = store.read_json_file(project_id, "source_video")
+    if not meta:
+        return None
+    media = store.file_path(project_id, "source_video_media")
+    if media and media.is_file():
+        meta["path"] = str(media)
+    return meta
 
 
 def probe(path):
