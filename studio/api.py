@@ -950,8 +950,10 @@ async def p_video_source_upload(req):
             raise ApiError(400, "Confirm that you own this video or have permission to edit and publish it (declaration=yes)", "rights_declaration_required")
         kind = security.sniff_video(header)
         if not kind:
-            raise ApiError(400, "Unsupported video container. Use MP4, MOV, MKV, WebM, AVI or MPEG.", "invalid_video")
+            raise ApiError(400, "Unsupported video container. Use MP4, MOV, WebM, AVI or MPEG.", "invalid_video")
         ext = {"mp4": ("mov" if ext_hint == ".mov" else "mp4"), "webm-mkv": ("webm" if file_mime == "video/webm" or ext_hint == ".webm" else "mkv"), "avi": "avi", "mpeg": "mpg"}[kind]
+        if ext == "mkv":
+            raise ApiError(415, "MKV is not accepted by the full-video AI analyser. Convert it to MP4 or WebM first.", "unsupported_video_format")
         final_path = project_dir / f"source_video.{ext}"
         from . import video_recap
         try:
