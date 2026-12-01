@@ -146,13 +146,19 @@ def plan(src, platform):
     public_plot = str(src.get("catalog_plot") or src.get("plot") or "").strip()[:3500]
     video_summary = str(src.get("video_summary") or "").strip()[:2500]
     audio_notes = str(src.get("video_audio_notes") or "").strip()[:1200]
-    intro_facts = "\\n\\n".join(x for x in (video_summary, str(src.get("intro") or "")[:2000]) if x)
+    intro_facts = "\n\n".join(x for x in (video_summary, str(src.get("intro") or "")[:2000]) if x)
     secs = [("Hook and introduction", intro_facts[:4000], "intro")]
     if audio_notes:
         secs.append(("Original audio, dialogue and sound cues", audio_notes, "extra"))
+    character_profiles = json.dumps(src.get("video_characters", []), ensure_ascii=False)[:4500]
+    if character_profiles not in ("[]", "null", ""):
+        secs.append(("Character profiles, relationships and motivations observed in the video", character_profiles, "extra"))
+    story_arc = json.dumps(src.get("video_story_sequence", []), ensure_ascii=False)[:4500]
+    if story_arc not in ("[]", "null", ""):
+        secs.append(("Chronological story arc and key turning points", story_arc, "story"))
     story_material = video_notes or public_plot
     if video_notes and public_plot:
-        story_material += "\\n\\nSECONDARY PUBLIC TITLE CONTEXT (not a substitute for the observed video):\\n" + public_plot
+        story_material += "\n\nSECONDARY PUBLIC TITLE CONTEXT (not a substitute for the observed video):\n" + public_plot
     n_story = 3 if platform == "tiktok" else max(8, min(len(story_material) // 600, 16))
     for i, ch in enumerate(chunk_text(story_material, n_story), 1):
         secs.append((f"Story part {i}/{n_story}, in chronological order", ch, "story"))
