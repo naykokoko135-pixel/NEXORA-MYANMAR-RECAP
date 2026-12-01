@@ -165,7 +165,7 @@ Use source timestamps in seconds. Include as many meaningful scenes as possible 
             parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
             raw = "".join(x.get("text", "") for x in parts if isinstance(x, dict))
             data = json.loads(raw)
-        except (ValueError, KeyError, IndexError, TypeError) as exc:
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
             raise VideoSourceError("Gemini returned an empty, incomplete or invalid JSON scene analysis; retry the video analysis.") from exc
         scenes = data.get("scenes", []) if isinstance(data, dict) else []
         if not isinstance(scenes, list) or len(scenes) < 5:
