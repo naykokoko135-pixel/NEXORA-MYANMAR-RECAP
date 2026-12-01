@@ -156,18 +156,16 @@ def stage_research(ctx: Ctx):
                 ctx.log(f"Public title research unavailable; using full-video analysis as the primary source: {str(exc)[:140]}", "warn")
                 src = {}
     src = dict(src or {})
-    src.setdefault("title", ctx.row["title"])
-    src.setdefault("alt", ctx.row["title"])
-    src.setdefault("year", ctx.row.get("year"))
-    src.setdefault("country", ctx.row.get("country") or "")
-    src.setdefault("category", ctx.row.get("category") or "")
-    src.setdefault("genres", [])
-    src.setdefault("intro", "")
-    src.setdefault("plot", "")
-    src.setdefault("extras", {})
-    src.setdefault("sources", [])
-    if ctx.row.get("category"):
-        src["category"] = ctx.row["category"]
+    src["title"] = ctx.row["title"]
+    src["alt"] = src.get("alt") or src["title"]
+    src["year"] = src.get("year") or ctx.row.get("year")
+    src["country"] = src.get("country") or ctx.row.get("country") or ""
+    src["category"] = ctx.row.get("category") or src.get("category") or ""
+    src["genres"] = src.get("genres") if isinstance(src.get("genres"), list) else []
+    src["intro"] = src.get("intro") if isinstance(src.get("intro"), str) else ""
+    src["plot"] = src.get("plot") if isinstance(src.get("plot"), str) else ""
+    src["extras"] = src.get("extras") if isinstance(src.get("extras"), dict) else {}
+    src["sources"] = src.get("sources") if isinstance(src.get("sources"), list) else []
 
     src["recap_style"] = analysis.get("recap_style", "mixed")
     src["video_analysis_ready"] = True
