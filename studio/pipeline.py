@@ -176,7 +176,8 @@ def stage_research(ctx: Ctx):
     src["plot"] = src.get("plot") if isinstance(src.get("plot"), str) else ""
     # Keep the catalog plot separate so retries never append video observations repeatedly.
     if not isinstance(src.get("catalog_plot"), str):
-        src["catalog_plot"] = src["plot"].split("\n\nFULL-VIDEO AI ANALYSIS", 1)[0]
+        src["catalog_plot"] = re.split(r"\n\nFULL-VIDEO AI ANALYSIS", src["plot"], maxsplit=1)[0]
+    src["plot"] = src["catalog_plot"]
     src["extras"] = src.get("extras") if isinstance(src.get("extras"), dict) else {}
     src["sources"] = src.get("sources") if isinstance(src.get("sources"), list) else []
 
