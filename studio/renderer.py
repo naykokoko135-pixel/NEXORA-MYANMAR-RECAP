@@ -86,7 +86,7 @@ def _clip(args):
         raise RuntimeError(f"scene {i} has no authorised moving-video source; image and generated-graphic fallbacks are disabled")
     clip_start = max(0.0, float(sc.get("video_start", 0.0) or 0.0))
     bw, bh = _even(W * 1.5), _even(Bh * 1.5)
-    src = ["-stream_loop", "-1", "-ss", f"{clip_start:.3f}", "-i", asset["path"]]
+    src = (["-stream_loop", "-1"] if d > float(asset.get("duration", 0) or 0) else []) + ["-ss", f"{clip_start:.3f}", "-i", asset["path"]]
     vf.append(f"scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},fps={fps},setpts=PTS-STARTPTS")
     vf.append("drawbox=x=0:y=0:w=iw:h=ih*0.2:color=black@0.5:t=fill")
     if base.FONT:
@@ -109,7 +109,7 @@ def _clip(args):
     vf += _transition_filters(sc, d)
     if Bh != H:
         vf.append(f"pad={W}:{H}:0:{(H - Bh) // 2}:black")
-    cmd = ["ffmpeg", "-y", "-v", "error", "-threads", THREADS, *src, "-frames:v", str(frames), "-vf", ",".join(vf), "-r", str(fps), "-c:v", "libx264", "-preset", "veryfast",
+    cmd = ["ffmpeg", "-y", "-v", "error", "-threads", THREADS, *src, "-t", f"{d:.3f}", "-frames:v", str(frames), "-vf", ",".join(vf), "-r", str(fps), "-c:v", "libx264", "-preset", "veryfast",
            "-threads", THREADS, "-crf", "26", "-pix_fmt", "yuv420p", "-an", str(out)]
     rc, err = run(cmd)
     if rc != 0:
