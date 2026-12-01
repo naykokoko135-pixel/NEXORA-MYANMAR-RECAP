@@ -76,6 +76,7 @@ export default async function page(ctx) {
       const selectedTitle = v?.title || S.picked?.title || q.value.trim();
       const selectedCategory = v?.category || S.picked?.category || cat.value || undefined;
       if (!selectedTitle) { toast('Enter a movie, anime or series title.', 'warn'); q.focus(); return; }
+      if (!selectedCategory) { toast('Choose the correct recap category for this title.', 'warn'); cat.focus(); return; }
       if (!(v?.country || videoOrigin.value.trim())) { toast('Enter the title country of origin (ISO code), even when the title is catalog-verified.', 'warn'); videoOrigin.focus(); return; }
       const body = { title: selectedTitle, platform: S.platform, category: selectedCategory, country: v?.country || videoOrigin.value.trim(), source_id: v?.source_id, config: S.form.value(), autostart: false };
       const nextDraftKey = `${body.title}|${body.platform}|${body.category || ''}`;
