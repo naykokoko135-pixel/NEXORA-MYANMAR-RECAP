@@ -25,7 +25,7 @@ CATEGORIES = ["Anime", "Donghua", "Cartoon", "3D Animation", "International Movi
 PLATFORMS = {
     "youtube": dict(min=25, max=25, target=25, w=1280, h=720, min_source=2500),
     "facebook": dict(min=25, max=25, target=25, w=1280, h=720, min_source=2500),
-    "tiktok": dict(min=4, max=7, target=5, w=720, h=1280, min_source=2500),
+    "tiktok": dict(min=4, output_min=0.5, max=7, target=5, w=720, h=1280, min_source=2500),
 }
 PLATFORM_ORDER = ["youtube", "facebook", "tiktok"]
 
