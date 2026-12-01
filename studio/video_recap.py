@@ -348,11 +348,16 @@ def analyse(path, title, workdir):
         f"Mood: {x['mood']}. Certainty: {x['certainty']}."
         for x in clean
     )
-    characters = data.get("characters", [])
-    char_notes = "\n".join(f"{x.get('label', 'Character')}: {x.get('evidence', '')}" for x in _list(characters) if isinstance(x, dict))
-    story_notes = (f"WHOLE-VIDEO CHRONOLOGICAL OBSERVATIONS:\n{narrative}\n\nCHARACTER IDENTIFICATION:\n{char_notes}\n"
-                   f"\nORDERED STORY EVENTS:\n" + "\n".join(str(x) for x in _list(data.get("story_sequence"))[:100]))
+    characters = [
+        {"label": str(x.get("label", "Character"))[:120], "evidence": str(x.get("evidence", ""))[:500]}
+        for x in _list(data.get("characters")) if isinstance(x, dict)
+    ][:40]
+    story_sequence = [str(x)[:700] for x in _list(data.get("story_sequence"))[:100] if str(x).strip()]
+    char_notes = "\\n".join(f"{x['label']}: {x['evidence']}" for x in characters)
+    story_notes = (f"WHOLE-VIDEO CHRONOLOGICAL OBSERVATIONS:\\n{narrative}\\n\\nCHARACTER IDENTIFICATION:\\n{char_notes}\\n"
+                   f"\\nORDERED STORY EVENTS:\\n" + "\\n".join(story_sequence))
     return {"video": meta, "title": title, "frames": clean, "overall_summary": str(data.get("overall_summary", ""))[:5000],
+            "characters": characters, "story_sequence": story_sequence,
             "story_notes": story_notes[:24000], "recap_style": str(data.get("recap_style", "mixed"))[:80],
             "visual_medium": _normalise_medium(data.get("visual_medium", "unknown")),
             "title_match": str(data.get("title_match", "uncertain"))[:20],
