@@ -601,6 +601,9 @@ def stage_publish(ctx: Ctx):
     tl = store.read_json_file(ctx.pid, "scenes")
     if not tl or tl.get("media_mode") != "video_only":
         raise StageError("Publish blocked: only video-only recap exports may be published.", recoverable=False)
+    qc = store.read_json_file(ctx.pid, "qc") or {}
+    if not (qc.get("video") or {}).get("ok"):
+        raise StageError("Publish blocked: the current video has not passed MP4 quality control.", recoverable=False)
     v = store.file_path(ctx.pid, "video")
     provenance = store.read_json_file(ctx.pid, "render_provenance") or {}
     source_meta = video_recap.source_for_project(ctx.pid)
