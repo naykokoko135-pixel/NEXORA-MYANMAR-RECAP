@@ -266,7 +266,7 @@ class ProjectFlowTests(ApiBase):
     async def test_video_source_upload_requires_rights_and_disables_image_assets(self):
         p = await self.new_project()
         lock = api._video_upload_lock(p["id"])
-        await lock.acquire()
+        lock.acquire()
         try:
             blocked = await self.post(f"/api/projects/{p['id']}/run")
             self.assertEqual((blocked.status, (await blocked.json())["code"]), (409, "video_upload_busy"))
