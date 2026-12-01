@@ -6,7 +6,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from studio.base import config, research as research_mod
+from studio.base import config, research as research_mod, script as script_mod
 from studio import acceptance_fixture as fx, assets, backup, core, db, pipeline, security, settings, store, voice, worker
 from studio.pipeline import StageError
 
@@ -72,6 +72,24 @@ class SourceValidationTests(unittest.TestCase):
         self.assertIn("enough factual source text", self.names(thin, "youtube"))
         self.assertNotIn("enough factual source text", self.names(thin, "tiktok") - {"x"}) if False else None
         self.assertEqual(self.names(make_src("OK", "Anime", "JP", plot_len=2000), "tiktok"), set())
+
+
+class VideoNarrationPlanTests(unittest.TestCase):
+    def test_full_video_notes_and_ending_drive_script_plan(self):
+        src = make_src("Test Film", "International Movies", "US", genres=["Drama"], plot_len=1200)
+        src.update({"video_story_notes": "VIDEO_OPENING " + ("observed action " * 500) + " VIDEO_ENDING",
+                    "catalog_plot": "CATALOG_CONTEXT", "video_summary": "VIDEO_SUMMARY",
+                    "video_audio_notes": "ORIGINAL_DIALOGUE", "recap_style": "horror"})
+        ctx, sections = script_mod.plan(src, "youtube")
+        story = " ".join(facts for _, facts, kind in sections if kind == "story")
+        ending = next(facts for _, facts, kind in sections if kind == "analysis")
+        self.assertIn("VIDEO_OPENING", story)
+        self.assertIn("VIDEO_ENDING", story)
+        self.assertIn("CATALOG_CONTEXT", story)
+        self.assertIn("VIDEO_ENDING", ending)
+        self.assertIn("VIDEO_SUMMARY", sections[0][1])
+        self.assertTrue(any("ORIGINAL_DIALOGUE" in facts for _, facts, _ in sections))
+        self.assertIn("video recap style: horror", ctx)
 
 
 class LicenseAndSecurityTests(unittest.TestCase):
