@@ -61,6 +61,20 @@ class SubtitleTextTests(unittest.TestCase):
         self.assertTrue(ev and ev[0].split(",")[1] == "0:00:00.00")
 
 
+class VideoFrameSelectionTests(unittest.TestCase):
+    def test_sparse_frames_are_distributed_across_many_narration_scenes(self):
+        frames = [{"time": i * 25.0, "description": f"character action scene {i}", "importance": 3} for i in range(5)]
+        chosen, previous = [], -1.0
+        for i in range(30):
+            expected = i / 29 * 100.0
+            frame = video_recap.choose_frame({"en": "the and was", "my": ""}, frames, expected_time=expected,
+                                             after_time=previous, remaining_scenes=29 - i)
+            chosen.append(float(frame["time"]))
+            previous = float(frame["time"])
+        self.assertGreater(len(set(chosen)), 1, chosen)
+        self.assertEqual(chosen, sorted(chosen), chosen)
+
+
 class SegmentedRenderTests(unittest.TestCase):
     def render(self, wd, out, **kw):
         a = Path(wd) / "a.mp3"
