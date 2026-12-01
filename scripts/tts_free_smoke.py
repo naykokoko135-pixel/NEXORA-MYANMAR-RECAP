@@ -87,6 +87,7 @@ def run_gtts() -> None:
 
 
 def run_myanmar() -> None:
+    sys.path.insert(0, str(Path.cwd()))
     os.environ["NEXORA_LOCAL_TTS_ENABLED"] = "1"
     os.environ.setdefault("NEXORA_LOCAL_TTS_DEVICE", "cpu")
     from local_myanmar_tts import synthesize_local_burmese_speech
@@ -104,15 +105,24 @@ def run_myanmar() -> None:
 
 
 def run_nara(voice: str, model_dir: Path) -> None:
-    sys.path.insert(0, str(Path.cwd()))
-    from synthesize import synthesize
-
     OUT.mkdir(exist_ok=True)
-    samples = synthesize(model_dir / voice, TEXT, threads=2)
+    repo_dir = model_dir.parent.parent
     wav = OUT / f"nara-{voice}.wav"
-    duration = write_wav(samples, 24000, wav)
+    command = [
+        sys.executable,
+        str(repo_dir / "synthesize.py"),
+        "--voice", voice,
+        "--text", TEXT,
+        "--output", str(wav.resolve()),
+        "--threads", "2",
+    ]
+    subprocess.run(command, cwd=str(repo_dir), check=True, timeout=600)
+    if not wav.is_file() or wav.stat().st_size < 1000:
+        raise RuntimeError(f"Nara Mini {voice} did not create a WAV file")
+    with wave.open(str(wav), "rb") as f:
+        if f.getnchannels() != 1 or f.getsampwidth() != 2 or f.getframerate() != 24000:
+            raise RuntimeError(f"Nara Mini {voice} returned an unexpected WAV format")
     convert_and_caption(wav, f"Nara Mini {voice}")
-    print(f"Nara duration verified: {duration:.2f}s")
 
 
 def main() -> None:
