@@ -72,7 +72,7 @@ def _transition_filters(sc, d):
 
 
 def _clip(args):
-    i, sc, total, title, sec_title, W, H, fps, wd, asset, channel, run, cancel = args
+    i, sc, total, title, sec_title, W, H, fps, wd, asset, channel, run, cancel, video_only = args
     cancel()
     f0, f1 = round(sc["start"] * fps), round(sc["end"] * fps)
     frames = max(1, f1 - f0)  # frame-exact: boundaries are rounded once, so segment lengths never drift
@@ -81,14 +81,25 @@ def _clip(args):
     Bh = band_height(W, H)
     fs = max(18, int(min(W, Bh) * 0.06))
     max_title = 26 if H > W else 48
+    motion = sc.get("motion", "zoom_in")
     vf = []
-    if not asset or asset.get("media_type") != "video" or not asset.get("path"):
+    if asset and asset.get("media_type") == "video" and asset.get("path"):
+        clip_start = max(0.0, float(sc.get("video_start", 0.0) or 0.0))
+        bw, bh = _even(W * 1.5), _even(Bh * 1.5)
+        src = (["-stream_loop", "-1"] if d > float(asset.get("duration", 0) or 0) else []) + ["-ss", f"{clip_start:.3f}", "-i", asset["path"]]
+        vf.append(f"scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},fps={fps},setpts=PTS-STARTPTS")
+        vf.append("drawbox=x=0:y=0:w=iw:h=ih*0.2:color=black@0.5:t=fill")
+    elif video_only:
         raise RuntimeError(f"scene {i} has no authorised moving-video source; image and generated-graphic fallbacks are disabled")
-    clip_start = max(0.0, float(sc.get("video_start", 0.0) or 0.0))
-    bw, bh = _even(W * 1.5), _even(Bh * 1.5)
-    src = (["-stream_loop", "-1"] if d > float(asset.get("duration", 0) or 0) else []) + ["-ss", f"{clip_start:.3f}", "-i", asset["path"]]
-    vf.append(f"scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},fps={fps},setpts=PTS-STARTPTS")
-    vf.append("drawbox=x=0:y=0:w=iw:h=ih*0.2:color=black@0.5:t=fill")
+    elif asset:
+        bw, bh = _even(W * 1.5), _even(Bh * 1.5)
+        src = ["-i", asset["path"]]
+        vf.append(f"scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},{_motion_zoompan(motion, frames, W, Bh, fps)}")
+        vf.append("drawbox=x=0:y=0:w=iw:h=ih*0.2:color=black@0.5:t=fill")
+    else:
+        hue = (sc.get("section", 0) * 0.137 + 0.55) % 1.0
+        gtype, gspeed = editing.GRADIENT.get(motion, ("linear", 0.02))
+        src = ["-f", "lavfi", "-i", f"gradients=s={W}x{Bh}:r={fps}:c0={base._hex(hue)}:c1={base._hex(hue + 0.12, 0.6, 0.2)}:d={d + 1:.3f}:speed={gspeed}:type={gtype}"]
     if base.FONT:
         # cinematic text: the small title eases in on every scene; the section card slides up and fades on the first scene of a section
         vf += [f"drawtext=fontfile={base.FONT}:text='{_esc(ascii_safe(title, max_title))}':fontsize={fs}:fontcolor=white:alpha='0.92*min(1,t/0.5)':x='w*0.05-(1-min(1,t/0.6))*w*0.05':y=h*0.05",
@@ -178,7 +189,7 @@ def _segment_ok(path, expect_s) -> bool:
     return p.exists() and p.stat().st_size > 2000 and abs(_duration(p) - expect_s) < 0.25
 
 
-def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, burn_subs=True, assets=None, fps=None, bgm=True, crf=24,
+def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, burn_subs=True, assets=None, video_only=False, fps=None, bgm=True, crf=24,
            progress=lambda f, s="": None, run=default_run, cancel=lambda: None, workers=1, log=print, cues=None, end_card=None, segment_s=None, sfx=True, only=None, segments_only=False):
     """Segmented, low-memory render: scenes -> ~5 min verified video-only segments (resumable) -> one audio mix -> stream-copy mux.
 
@@ -189,7 +200,7 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
     wd = Path(workdir)
     wd.mkdir(parents=True, exist_ok=True)
     assets = assets or {}
-    if not scenes or any(s.get("asset_id") not in assets or assets[s.get("asset_id")].get("media_type") != "video" or s.get("video_start") is None for s in scenes):
+    if video_only and (not scenes or any(s.get("asset_id") not in assets or assets[s.get("asset_id")].get("media_type") != "video" or s.get("video_start") is None for s in scenes)):
         raise RuntimeError("Video-only renderer requires an authorised moving-video source and a source timestamp for every scene; still-image/graphic fallback is forbidden")
     editing.annotate(scenes, vertical=H > W)
     total_frames = round(scenes[-1]["end"] * fps)
@@ -229,7 +240,7 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
         cdir = wd / f"clips_{k:03d}"
         shutil.rmtree(cdir, ignore_errors=True)
         cdir.mkdir()
-        jobs = [(i, scenes[i], total, title, f"Part {scenes[i].get('section', 0) + 1}", W, H, fps, cdir, assets.get(scenes[i].get("asset_id")), channel, run, cancel) for i in range(a, b)]
+        jobs = [(i, scenes[i], total, title, f"Part {scenes[i].get('section', 0) + 1}", W, H, fps, cdir, assets.get(scenes[i].get("asset_id")), channel, run, cancel, video_only) for i in range(a, b)]
         clips = []
         with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
             for f in [ex.submit(_clip, j) for j in jobs]:
