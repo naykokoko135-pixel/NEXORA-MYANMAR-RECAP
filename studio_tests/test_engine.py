@@ -298,6 +298,20 @@ class RealPipelineTests(EngineBase):
             "total": 2.0, "has_scenes": True,
         })
         ctx = SimpleNamespace(pid=p["id"], platform="youtube", cfg={})
+        store.write_json_file(p["id"], "scenes", "scenes.json", {
+            "scenes": [{"start": 0.0, "end": 2.0, "asset_id": 1, "video_start": 0.0}],
+            "total": 2.0, "has_scenes": True, "media_mode": "video_only",
+        })
+        store.write_json_file(p["id"], "cues", "cues.json", {"cues": [{"start": 0.0, "end": 2.0, "my": "က", "en": "A"}], "duration": 2.0})
+        audio = store.project_path(p["id"]) / "audio.mp3"
+        audio.write_bytes(b"synthetic audio")
+        store.save_file(p["id"], "audio_mp3", audio)
+        with self.assertRaisesRegex(pipeline.StageError, "Video-only render blocked"):
+            pipeline.stage_render(ctx)
+        store.write_json_file(p["id"], "scenes", "scenes.json", {
+            "scenes": [{"start": 0.0, "end": 2.0, "asset_id": 1, "video_start": 0.0}],
+            "total": 2.0, "has_scenes": True,
+        })
         with self.assertRaisesRegex(pipeline.StageError, "QC blocked"):
             pipeline.stage_qc(ctx)
         with self.assertRaisesRegex(pipeline.StageError, "Publish blocked"):
