@@ -21,7 +21,13 @@ export default async function page(ctx) {
   const quickPlatform = h('select', { 'aria-label': 'Target platform' }, PLATFORMS.map((p) => h('option', { value: p }, PLATFORM_LABEL[p])));
   const quickCategory = h('select', { 'aria-label': 'Recap category' }, h('option', { value: '' }, 'Choose category'), CATEGORIES.map((c) => h('option', { value: c }, c)));
   const quickCountry = h('input', { type: 'text', maxlength: 2, placeholder: 'Country code, e.g. CN / JP / US', 'aria-label': 'Country of origin' });
-  const quickVideo = h('input', { type: 'file', accept: 'video/mp4,video/webm,video/quicktime,video/avi,video/mpeg', 'aria-label': 'Original source video' });
+  const quickVideo = h('input', { type: 'file', accept: 'video/mp4,video/webm,video/quicktime,video/x-msvideo,video/mpeg,.mp4,.mov,.webm,.avi,.mpg,.mpeg', 'aria-label': 'Original source video' });
+  const quickFileInfo = h('p', { class: 'upload-file-info muted sm', 'aria-live': 'polite' }, 'No video selected · MP4 / MOV / WebM / AVI / MPEG · max 500 MB');
+  quickVideo.addEventListener('change', () => {
+    const f = quickVideo.files?.[0];
+    quickFileInfo.textContent = f ? `${f.name} · ${(f.size / 1024 / 1024).toFixed(1)} MB` : 'No video selected · MP4 / MOV / WebM / AVI / MPEG · max 500 MB';
+    quickFileInfo.classList.toggle('txt-err', !!f && f.size > 500 * 1024 * 1024);
+  });
   const quickRights = h('input', { type: 'checkbox' });
   const quickUpload = async (btn) => {
     const title = quickTitle.value.trim(), category = quickCategory.value, country = quickCountry.value.trim().toUpperCase();
@@ -30,6 +36,7 @@ export default async function page(ctx) {
     if (!category) { toast('Choose a recap category.', 'warn'); quickCategory.focus(); return; }
     if (!/^[A-Z]{2}$/.test(country)) { toast('Enter a 2-letter country code, e.g. CN or JP.', 'warn'); quickCountry.focus(); return; }
     if (!file) { toast('Choose the original moving video file.', 'warn'); quickVideo.focus(); return; }
+    if (file.size > 500 * 1024 * 1024) { toast('Video is larger than the 500 MB upload limit.', 'warn'); quickVideo.focus(); return; }
     if (!quickRights.checked) { toast('Confirm that you own or are authorised to use this video.', 'warn'); return; }
     const p = await act(() => api.post('/api/projects', { title, platform: quickPlatform.value, category, country, autostart: false }), { btn, ok: 'Project draft created' });
     if (!p) return;
@@ -52,10 +59,10 @@ export default async function page(ctx) {
       h('div', { class: 'field' }, h('label', {}, 'Platform'), quickPlatform),
       h('div', { class: 'field' }, h('label', {}, 'Category'), quickCategory),
       h('div', { class: 'field' }, h('label', {}, 'Country of origin'), quickCountry),
-      h('div', { class: 'field', style: { gridColumn: '1 / -1' } }, h('label', {}, 'Original source video'), quickVideo)),
+      h('div', { class: 'field upload-file-field', style: { gridColumn: '1 / -1' } }, h('label', {}, 'Original source video'), quickVideo, quickFileInfo)),
     h('label', { class: 'check-row' }, quickRights, 'I own this video or have permission to edit and publish it.'),
     h('button', { class: 'btn primary', write: true, disabled: !ctx.canWrite || undefined, onclick: (e) => quickUpload(e.currentTarget) }, icon('upload', 16), 'Create draft & upload video')),
-    { sub: 'For full source verification and advanced options, use the title search flow below.' });
+    { cls: 'upload-hero', sub: 'Video-first workflow · Create a draft, upload your footage, then review before AI analysis' });
 
   const drawSteps = () => stepsBar.replaceChildren(...['Search & pick', 'Verify', 'Options & create'].map((t, i) => {
     const done = (i === 0 && S.picked) || (i === 1 && S.verify?.verified) ;
