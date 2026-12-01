@@ -1,0 +1,58 @@
+name: Real Source Video MP4 Acceptance
+on:
+  push:
+    branches: [test/free-burmese-tts-matrix-20261201]
+    paths:
+      - "smoke_licensed_movie_pipeline.py"
+      - ".github/workflows/video-footage-smoke.yml"
+      - "clip_source_finder.py"
+      - "licensed_video_pipeline.py"
+      - "source_video_renderer.py"
+      - "tts_builder.py"
+      - "video_effects.py"
+      - "audio_mastering.py"
+      - "motion_presets.py"
+      - "subtitle_styles.py"
+      - "fade_effects.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexora-real-video-footage-smoke
+  cancel-in-progress: false
+
+jobs:
+  licensed-video-mp4:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install FFmpeg and production dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Render actual licensed video footage with Burmese narration and SRT
+        run: python smoke_licensed_movie_pipeline.py
+      - name: Verify MP4 streams and preserve output artifacts
+        run: |
+          ffprobe -v error -show_entries stream=codec_type,width,height -show_entries format=duration,size -of json licensed-movie-smoke-artifacts/nexora-big-buck-bunny-recap-smoke.mp4
+          test -s licensed-movie-smoke-artifacts/nexora-big-buck-bunny-recap-smoke.mp4
+          test -s licensed-movie-smoke-artifacts/nexora-burmese-narration.mp3
+          test -s licensed-movie-smoke-artifacts/nexora-burmese-subtitles.srt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nexora-real-footage-720p-mp4-smoke
+          path: licensed-movie-smoke-artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
