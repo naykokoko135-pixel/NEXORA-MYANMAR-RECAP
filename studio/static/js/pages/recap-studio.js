@@ -62,15 +62,42 @@ export default async function page(ctx) {
     const cfg = { ...(S.env.platforms[S.platform] || {}) };
     S.form = configForm({ platform: S.platform, env: S.env, config: cfg });
     const v = S.verify;
+    const videoInput = h('input', { type: 'file', accept: 'video/mp4,video/webm,video/quicktime,video/x-matroska,video/avi,video/mpeg' });
+    const rights = h('input', { type: 'checkbox' });
     const create = async (autostart, btn) => {
       const errs = S.form.validate();
       if (errs.length) { errs.forEach((e) => toast(e, 'err')); return; }
-      const body = { title: v?.title || S.picked.title, platform: S.platform, category: v?.category || S.picked.category || undefined, source_id: v?.source_id, config: S.form.value(), autostart };
-      const p = await act(() => api.post('/api/projects', body), { btn, ok: autostart ? 'Project created and started' : 'Draft saved' });
-      if (p) { if (autostart) ctx.navigate(`#/renderer?project=${p.id}`); else loadResume(); }
+      if (autostart && !videoInput.files?.[0]) { toast('Upload the original source video before starting a recap.', 'warn'); videoInput.focus(); return; }
+      if (videoInput.files?.[0] && !rights.checked) { toast('Confirm that you own or have permission to use this video.', 'warn'); return; }
+      const body = { title: v?.title || S.picked.title, platform: S.platform, category: v?.category || S.picked.category || undefined, source_id: v?.source_id, config: S.form.value(), autostart: false };
+      const p = await act(() => api.post('/api/projects', body), { btn, ok: 'Project draft created' });
+      if (!p) return;
+      if (videoInput.files?.[0]) {
+        const fd = new FormData();
+        fd.append('file', videoInput.files[0]);
+        fd.append('declaration', 'yes');
+        fd.append('title', v?.title || S.picked.title);
+        const uploaded = await act(() => api.upload(`/api/projects/${p.id}/video-source`, fd), { btn, ok: 'Source video uploaded and validated' });
+        if (!uploaded) return;
+      } else if (autostart) {
+        toast('A source video is required. The draft was saved but not started.', 'warn');
+        loadResume(); return;
+      }
+      if (autostart) {
+        const started = await act(() => api.post(`/api/projects/${p.id}/run`, { from_stage: 'research' }), { btn, ok: 'Video-only recap queued' });
+        if (started) ctx.navigate(`#/renderer?project=${p.id}`);
+      } else {
+        toast('Draft saved. Upload a source video before running it.', 'ok');
+        loadResume();
+      }
     };
     optBox.replaceChildren(card('Platform & options', h('div', { class: 'stack' }, h('div', { class: 'row' }, h('span', { class: 'lbl-s' }, 'Target platform'), platChips), S.form.el,
-      h('div', { class: 'sticky-bar' }, h('span', { class: 'muted sm' }, v?.verified ? 'Ready to create.' : 'Verify the title to enable Create & start.'),
+      card('Original source video · Required', h('div', { class: 'stack' },
+        h('p', { class: 'muted sm' }, 'NEXORA analyses the actual moving video and selects matching scenes. Still images, posters and slideshow footage are disabled. Maximum upload: 500 MB.'),
+        h('div', { class: 'field' }, h('label', {}, 'Choose source video'), videoInput),
+        h('label', { class: 'check-row' }, rights, 'I own this video or have permission to edit and publish it.')),
+        { sub: 'Only upload video you are authorised to use.' }),
+      h('div', { class: 'sticky-bar' }, h('span', { class: 'muted sm' }, v?.verified ? 'Source video required to start.' : 'Verify the title to enable Create & start.'),
         h('div', { class: 'row' }, h('button', { class: 'btn', write: true, onclick: (e) => create(false, e.currentTarget) }, icon('save', 16), 'Save draft'),
           h('button', { class: 'btn primary', write: true, disabled: !v?.verified || undefined, title: v?.verified ? '' : 'Title must be verified first', onclick: (e) => create(true, e.currentTarget) }, icon('play', 16), 'Create & start'))))));
   }
