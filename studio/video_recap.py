@@ -227,9 +227,58 @@ def _list(value):
     return value if isinstance(value, list) else []
 
 
+def _list(value):
+    return value if isinstance(value, list) else []
+
+
 def analyse(path, title, workdir):
     meta = probe(path)
-    data, remote_name = _analyse_entire_video(path, title, meta)
+    workdir = Path(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    # Split feature-length uploads into 40-minute pieces, analyse every piece, then restore global timestamps.
+    chunk_seconds = 40 * 60
+    chunks = []
+    if meta["duration"] <= chunk_seconds:
+        chunks = [(Path(path), 0.0, meta)]
+    else:
+        offset, part = 0.0, 0
+        suffix = Path(path).suffix.lower() or ".mp4"
+        while offset < meta["duration"]:
+            length = min(chunk_seconds, meta["duration"] - offset)
+            chunk = workdir / f"video_part_{part:02d}{suffix}"
+            cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{offset:.3f}", "-i", str(path), "-t", f"{length:.3f}",
+                   "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-avoid_negative_ts", "make_zero", str(chunk)]
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+            if result.returncode != 0 or not chunk.is_file() or chunk.stat().st_size < 16:
+                raise VideoSourceError(f"Could not split full-length video at {offset:.0f}s for complete analysis")
+            chunk_meta = probe(chunk)
+            chunks.append((chunk, offset, chunk_meta))
+            offset += length
+            part += 1
+    all_scenes, all_summaries, all_characters, all_story, all_audio, all_styles = [], [], [], [], [], []
+    for index, (chunk_path, offset, chunk_meta) in enumerate(chunks):
+        data, _remote_name = _analyse_entire_video(chunk_path, f"{title} (video segment {index + 1}/{len(chunks)})", chunk_meta)
+        for row in _list(data.get("scenes")):
+            if isinstance(row, dict):
+                row = dict(row)
+                try:
+                    row["start"] = float(row.get("start")) + offset
+                    row["end"] = float(row.get("end")) + offset
+                except (TypeError, ValueError):
+                    continue
+                all_scenes.append(row)
+        all_summaries.append(str(data.get("overall_summary", "")))
+        all_characters.extend(_list(data.get("characters")))
+        all_story.extend(_list(data.get("story_sequence")))
+        if data.get("audio_notes"):
+            all_audio.append(str(data["audio_notes"]))
+        if data.get("recap_style"):
+            all_styles.append(str(data["recap_style"]))
+        if chunk_path != Path(path):
+            chunk_path.unlink(missing_ok=True)
+    data = {"scenes": all_scenes, "overall_summary": " ".join(all_summaries),
+            "characters": all_characters, "story_sequence": all_story, "audio_notes": " ".join(all_audio),
+            "recap_style": all_styles[0] if all_styles and len(set(all_styles)) == 1 else "mixed"}
     clean = []
     for row in data.get("scenes", []):
         try:
@@ -267,7 +316,7 @@ def analyse(path, title, workdir):
     return {"video": meta, "title": title, "frames": clean, "overall_summary": str(data.get("overall_summary", ""))[:5000],
             "story_notes": story_notes[:24000], "recap_style": str(data.get("recap_style", "mixed"))[:80],
             "audio_notes": str(data.get("audio_notes", ""))[:1200], "remote_file_deleted": True,
-            "analysis_method": "Gemini full-video multimodal visual and audio analysis"}
+            "analysis_segments": len(chunks), "analysis_method": "Gemini full-video multimodal visual and audio analysis"}
 
 
 def choose_frame(scene, frames, expected_time=None, after_time=-1.0):
