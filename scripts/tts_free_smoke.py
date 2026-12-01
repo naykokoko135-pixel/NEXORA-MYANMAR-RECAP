@@ -106,7 +106,7 @@ def run_myanmar() -> None:
 
 def run_nara(voice: str, model_dir: Path) -> None:
     OUT.mkdir(exist_ok=True)
-    repo_dir = model_dir.parent.parent
+    repo_dir = model_dir.parent
     wav = OUT / f"nara-{voice}.wav"
     command = [
         sys.executable,
