@@ -110,7 +110,7 @@ def run_nara(voice: str, model_dir: Path) -> None:
     wav = OUT / f"nara-{voice}.wav"
     command = [
         sys.executable,
-        str(repo_dir / "synthesize.py"),
+        "synthesize.py",
         "--voice", voice,
         "--text", TEXT,
         "--output", str(wav.resolve()),
