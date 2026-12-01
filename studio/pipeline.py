@@ -418,14 +418,6 @@ def _asset_map(pid: int) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------ render / qc
-def _asset_map(pid: int) -> dict:
-    out = {}
-    for r in assets_mod.db.query("SELECT * FROM source_assets WHERE project_id=? AND verified=1", (pid,)):
-        if r["local_path"] and Path(r["local_path"]).exists():
-            out[r["id"]] = {"path": r["local_path"], "title": r["title"], "attribution": r["attribution"], "license": r["license"], "attribution_required": bool(r["attribution_required"])}
-    return out
-
-
 def stage_render(ctx: Ctx):
     existing = store.file_path(ctx.pid, "video")
     tl = store.read_json_file(ctx.pid, "scenes")
