@@ -915,7 +915,7 @@ async def p_video_source_upload(req):
     if not (req.content_type or "").startswith("multipart/"):
         raise ApiError(400, "multipart/form-data required", "invalid")
     reader = await req.multipart()
-    fields, target, size, header = {}, None, 0, b""
+    fields, target, size, header, file_mime, ext_hint = {}, None, 0, b"", "", ""
     project_dir = await th(store.project_path, pid)
     project_dir.mkdir(parents=True, exist_ok=True)
     temp = project_dir / "source_video.uploading"
@@ -925,7 +925,7 @@ async def p_video_source_upload(req):
             if part is None:
                 break
             if part.name == "file":
-                filename = security.safe_name(part.filename or "source-video")
+                original_name = Path(part.filename or "source-video").name\n                filename = security.safe_name(original_name)\n                ext_hint = Path(original_name).suffix.lower()\n                file_mime = part.headers.get("Content-Type", "").lower()
                 with temp.open("wb") as out:
                     while True:
                         chunk = await part.read_chunk(256 * 1024)
@@ -947,7 +947,7 @@ async def p_video_source_upload(req):
         kind = security.sniff_video(header)
         if not kind:
             raise ApiError(400, "Unsupported video container. Use MP4, MOV, MKV, WebM, AVI or MPEG.", "invalid_video")
-        ext = {"mp4": "mp4", "webm-mkv": "mkv", "avi": "avi", "mpeg": "mpg"}[kind]
+        ext = {"mp4": ("mov" if ext_hint == ".mov" else "mp4"), "webm-mkv": ("webm" if file_mime == "video/webm" or ext_hint == ".webm" else "mkv"), "avi": "avi", "mpeg": "mpg"}[kind]
         final_path = project_dir / f"source_video.{ext}"
         if final_path.exists():
             final_path.unlink()
