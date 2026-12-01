@@ -395,7 +395,7 @@ def _asset_map(pid: int) -> dict:
         return {}
     return {1: {"path": str(path), "media_type": "video", "title": meta.get("title", "Authorised source video"),
                 "attribution": meta.get("attribution", ""), "license": meta.get("license", "User-declared authorised use"),
-                "attribution_required": bool(meta.get("attribution_required", False)), "duration": float(meta.get("duration", 0))}}
+                "attribution_required": bool(meta.get("attribution_required", False)), "duration": float(meta.get("duration", 0)), "has_audio": bool(meta.get("has_audio", False))}}
 
 
 # ------------------------------------------------------------------------------------------------ render / qc
