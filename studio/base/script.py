@@ -79,7 +79,10 @@ def parse_json(t):
     errors = []
 
     # First accept strict JSON, including a payload surrounded by explanatory text.
-    starts = [i for i, ch in enumerate(raw) if ch in "[{"]
+    first_start = next((i for i, ch in enumerate(raw) if ch in "[{"), None)
+    # Parse the outermost container first. Do not mistake an object inside a
+    # truncated array for the complete top-level response.
+    starts = [] if first_start is None else [first_start]
     for start in starts:
         candidate = raw[start:].strip()
         try:
