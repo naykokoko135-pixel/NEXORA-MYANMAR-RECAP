@@ -1019,6 +1019,8 @@ async def as_upload(req):
     limit(req, "upload", 20)
     pid = pid_of(req)
     _f, data = await _read_upload(req)
+    if _f.get("declaration") != "yes":
+        raise ApiError(400, "You must declare that you own or are licensed to use this image (declaration=yes)", "declaration_required")
     if not security.sniff_image(data[:16]):
         raise ApiError(400, "invalid image file", "invalid_file")
     raise ApiError(410, "Image uploads are disabled for recap projects. Upload an authorised source video instead.", "video_only")
