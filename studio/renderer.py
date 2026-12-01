@@ -133,7 +133,13 @@ def _render_extra(title, channel, burn_subs, srt_en=None, assets=None, segment_s
     asset_rows = []
     for aid, asset in sorted((assets or {}).items(), key=lambda x: str(x[0])):
         path = Path(asset.get("path", "")) if isinstance(asset, dict) else Path("")
-        digest = hashlib.sha1(path.read_bytes()).hexdigest() if path.is_file() else ""
+        digest = ""
+        if path.is_file():
+            h = hashlib.sha1()
+            with path.open("rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    h.update(block)
+            digest = h.hexdigest()
         meta = {k: asset.get(k) for k in ("title", "attribution", "license", "attribution_required", "media_type")} if isinstance(asset, dict) else {}
         asset_rows.append([str(aid), digest, meta])
     return json.dumps({"title": title, "channel": channel, "burn_subs": bool(burn_subs), "srt": srt_hash, "assets": asset_rows, "segment_s": segment_s}, ensure_ascii=False, sort_keys=True)
