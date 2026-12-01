@@ -308,8 +308,8 @@ def relevant(item: dict, title: str) -> bool:
     # Reject common unrelated subjects that can share a character/work title.
     # In particular, Wikimedia has images of the TJPW wrestler named Suzume.
     unrelated = (
-        r"\\bwrestler\\b", r"\\bwrestling\\b", r"\\btjpw\\b",
-        r"\\bprofessional wrestler\\b", r"\\bwrestling ring\\b",
+        r"\bwrestler\b", r"\bwrestling\b", r"\btjpw\b",
+        r"\bprofessional wrestler\b", r"\bwrestling ring\b",
     )
     if any(re.search(pattern, hay) for pattern in unrelated):
         return False
