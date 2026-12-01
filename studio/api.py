@@ -415,8 +415,9 @@ async def p_delete(req):
 async def p_run(req):
     pid = pid_of(req)
     lock = _video_upload_lock(pid)
-    if not lock.acquire(blocking=False):
+    if lock.locked():
         raise ApiError(409, "A source video upload is in progress; retry after it finishes", "video_upload_busy")
+    await lock.acquire()
     try:
         d = await body(req) if req.can_read_body else {}
         job = await th(worker.enqueue_from_stage, pid, d.get("from_stage") or "research", "manual", bool(d.get("force")))
@@ -474,8 +475,9 @@ async def s_put(req):
 async def s_regen(req):
     pid = pid_of(req)
     lock = _video_upload_lock(pid)
-    if not lock.acquire(blocking=False):
+    if lock.locked():
         raise ApiError(409, "A source-video upload is in progress", "video_upload_busy")
+    await lock.acquire()
     try:
         job = await th(worker.enqueue_from_stage, pid, "script", "manual", True)
     finally:
@@ -732,8 +734,9 @@ async def j_get(req):
 async def j_retry(req):
     j = _jid(req)
     lock = _video_upload_lock(j["project_id"])
-    if not lock.acquire(blocking=False):
+    if lock.locked():
         raise ApiError(409, "A source-video upload is in progress", "video_upload_busy")
+    await lock.acquire()
     try:
         job = await th(worker.retry_job, j["id"])
     finally:
@@ -937,8 +940,9 @@ async def p_video_source_upload(req):
     limit(req, "video_upload", 3, 3600)
     pid = pid_of(req)
     lock = _video_upload_lock(pid)
-    if not lock.acquire(blocking=False):
+    if lock.locked():
         raise ApiError(409, "Another source-video upload or project start is already in progress", "video_upload_busy")
+    await lock.acquire()
     temp = None
     try:
         if db.one("SELECT 1 FROM jobs WHERE project_id=? AND status IN ('queued','running')", (pid,)):
