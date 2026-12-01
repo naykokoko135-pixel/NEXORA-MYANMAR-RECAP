@@ -10,7 +10,7 @@ from studio import pipeline, qcx, renderer, subtitles_ass as sa
 
 
 def scenes(n=6, each=2.0):
-    return [{"start": i * each, "end": (i + 1) * each, "section": i // 3, "asset_id": "source", "video_start": i * each} for i in range(n)]
+    return [{"start": i * each, "end": (i + 1) * each, "section": i // 3, "asset_id": 1, "video_start": i * each} for i in range(n)]
 
 
 CUES = [{"start": 0.0, "end": 5.0, "my": "ဇာတ်လမ်းအစမှာ လူငယ်တစ်ဦးက မြို့တော်သို့ ပြန်လာခဲ့ပါသည်။ သူ့ကို အားလုံးက စောင့်နေကြသည်။"},
@@ -26,7 +26,7 @@ def make_video_asset(path, secs=12):
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24",
                         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100", "-t", str(secs), "-shortest",
                         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", str(path)], check=True, timeout=60)
-    return {"source": {"path": str(path), "media_type": "video", "duration": float(secs), "has_audio": True}}
+    return {1: {"path": str(path), "media_type": "video", "duration": float(secs), "has_audio": True}}
 
 
 class SubtitleTextTests(unittest.TestCase):
