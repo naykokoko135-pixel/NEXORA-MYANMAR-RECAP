@@ -382,10 +382,14 @@ def build_scenes(pid: int) -> dict:
     doc = script_doc(pid)
     titles = [x["title"] for x in (doc or {}).get("sections", [])]
     source_duration = float(analysis["video"]["duration"])
+    total_narration = max(0.1, scenes[-1]["end"] if scenes else 0.1)
+    last_video_time = -1.0
     for i, sc in enumerate(scenes):
         sc["section"] = sc.pop("sec", 0)
         sc["label"] = titles[sc["section"]] if sc["section"] < len(titles) else ""
-        chosen = video_recap.choose_frame(sc, analysis["frames"])
+        expected_time = (sc["start"] / total_narration) * source_duration
+        chosen = video_recap.choose_frame(sc, analysis["frames"], expected_time=expected_time, after_time=last_video_time)
+        last_video_time = float(chosen["time"])
         sc["asset_id"] = 1
         clip_len = max(0.1, sc["end"] - sc["start"])
         sc["video_start"] = max(0.0, min(chosen["time"] - 1.0, max(0.0, source_duration - clip_len - 0.05)))
