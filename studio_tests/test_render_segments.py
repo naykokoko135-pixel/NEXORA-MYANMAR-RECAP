@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from studio import pipeline, qcx, renderer, subtitles_ass as sa
+from studio import pipeline, qcx, renderer, subtitles_ass as sa, video_recap
 
 
 def scenes(n=6, each=2.0):
