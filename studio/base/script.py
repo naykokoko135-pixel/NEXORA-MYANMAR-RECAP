@@ -288,9 +288,9 @@ def effective_target_minutes(platform, configured=None):
     limits = config.PLATFORMS[platform]
     target = float(configured or limits["target"])
     if platform == "tiktok":
-        # Provider output and fact-check filtering routinely reduce the initial character estimate.
-        # Aim near the upper half of the allowed window; voice-stage QA still measures and trims.
-        target = max(target, 6.5) if target >= 4.0 else max(target, 0.5)
+        # Apply the usual buffer only when the source-derived target can support it.
+        source_limited = configured is not None and target < float(limits["target"])
+        target = max(target, 6.5) if not source_limited else max(target, 0.5)
         target = min(target, limits["max"] - 0.25)
     return target
 
