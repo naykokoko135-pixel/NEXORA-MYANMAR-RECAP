@@ -134,7 +134,7 @@ def _analyse_entire_video(path, title, meta):
             raise VideoSourceError("Gemini video processing timed out after 15 minutes")
         prompt = f"""You are the video editor and story analyst for a Burmese recap of: {title}.
 Inspect the COMPLETE uploaded source video, including its visual scenes and audible dialogue/audio, in chronological order.
-Do not rely on posters, external plot summaries, assumptions or invented events. Identify recurring characters by visible identity/role;
+Do not rely on posters, external plot summaries, assumptions or invented events. Compare the actual video with the requested title: use visible title cards, credits, distinctive characters and story evidence; return no only for a clear mismatch and uncertain when the title cannot be independently confirmed. Identify recurring characters by visible identity/role;
 when names are not spoken or verifiable, use consistent visual descriptions instead of guessing names.
 Describe what each important character does, why the visible action matters, the emotional tone, setting, key dialogue (brief paraphrase, not long quotes),
 story turning points, and transitions between scenes. Distinguish clearly between directly visible/audible facts and uncertain interpretation.
