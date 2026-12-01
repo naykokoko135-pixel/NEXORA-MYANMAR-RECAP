@@ -32,9 +32,9 @@ def build_metadata(project: dict, research: dict | None, credits: list[dict], cf
         lines += ["", "Sources:"] + list(dict.fromkeys(sources))
     lines += ["", "AI disclosure: the narration in this video is synthetic (text-to-speech) and the script was written with AI assistance from the sources above."]
     if credits:
-        lines += ["", "Image credits:"] + [f"- {c['title']} — {c['attribution'] or 'unknown author'} ({c['license']}) {c['page_url']}".strip() for c in credits]
+        lines += ["", "Video source credits:"] + [f"- {c['title']} — {c['attribution'] or 'unknown author'} ({c['license']}) {c['page_url']}".strip() for c in credits]
     else:
-        lines += ["", "Visuals: self-generated graphics (no movie footage is used)."]
+        lines += ["", "Visuals: moving clips edited from the user-provided source video. The uploader declared that they own the footage or have permission to edit and publish it; this declaration is not independently verified. No still-image slideshow or generated background footage is used."]
     cta = cfg.get("cta") or ""
     lines += ["", cta, "", " ".join(tags)]
     return {"title": title[:100], "description": "\n".join(lines)[:4900], "tags": tags, "cta": cta}
