@@ -11,6 +11,7 @@ import json
 import os
 import secrets
 import time
+import uuid
 from pathlib import Path
 
 from aiohttp import web
@@ -19,6 +20,13 @@ from .base import research as research_mod, state as legacy_state
 from . import assets as assets_mod, core, db, editing, edit_package, kaggle_render, notifier, object_storage, pipeline, providers, publisher, quota, security, settings, store, voice, worker
 
 STATIC = Path(__file__).parent / "static"
+
+_VIDEO_UPLOAD_LOCKS = {}
+
+def _video_upload_lock(project_id: int):
+    loop = asyncio.get_running_loop()
+    return _VIDEO_UPLOAD_LOCKS.setdefault((id(loop), int(project_id)), asyncio.Lock())
+
 PUBLIC = {"/auth/login", "/auth/session", "/health"}
 routes = web.RouteTableDef()
 _source_cache: dict[str, tuple[float, dict]] = {}
@@ -409,8 +417,15 @@ async def p_delete(req):
 @routes.post("/projects/{id}/run")
 async def p_run(req):
     pid = pid_of(req)
-    d = await body(req) if req.can_read_body else {}
-    job = await th(worker.enqueue_from_stage, pid, d.get("from_stage") or "research", "manual", bool(d.get("force")))
+    lock = _video_upload_lock(pid)
+    if lock.locked():
+        raise ApiError(409, "A source video upload is in progress; retry after it finishes", "video_upload_busy")
+    await lock.acquire()
+    try:
+        d = await body(req) if req.can_read_body else {}
+        job = await th(worker.enqueue_from_stage, pid, d.get("from_stage") or "research", "manual", bool(d.get("force")))
+    finally:
+        lock.release()
     return jr({"ok": True, "job": store.job_to_api(job)})
 
 
@@ -912,15 +927,17 @@ async def p_video_source(req):
 async def p_video_source_upload(req):
     limit(req, "video_upload", 3, 3600)
     pid = pid_of(req)
-    if db.one("SELECT 1 FROM jobs WHERE project_id=? AND status IN ('queued','running')", (pid,)):
-        raise ApiError(409, "Stop the active project job before replacing its source video", "project_busy")
+    lock = _video_upload_lock(pid)
+    if lock.locked():
+        raise ApiError(409, "Another source-video upload or project start is already in progress", "video_upload_busy")
+    await lock.acquire()
     if not (req.content_type or "").startswith("multipart/"):
         raise ApiError(400, "multipart/form-data required", "invalid")
     reader = await req.multipart()
     fields, target, size, header, file_mime, ext_hint = {}, None, 0, b"", "", ""
     project_dir = await th(store.project_path, pid)
     project_dir.mkdir(parents=True, exist_ok=True)
-    temp = project_dir / "source_video.uploading"
+    temp = project_dir / f"source_video.{uuid.uuid4().hex}.uploading"
     try:
         while True:
             part = await reader.next()
@@ -931,9 +948,10 @@ async def p_video_source_upload(req):
                 filename = security.safe_name(original_name)
                 ext_hint = Path(original_name).suffix.lower()
                 file_mime = part.headers.get("Content-Type", "").lower()
-                with temp.open("wb") as out:
+                out = await asyncio.to_thread(temp.open, "wb")
+                try:
                     while True:
-                        chunk = await part.read_chunk(256 * 1024)
+                        chunk = await part.read_chunk(1024 * 1024)
                         if not chunk:
                             break
                         size += len(chunk)
@@ -941,7 +959,9 @@ async def p_video_source_upload(req):
                             raise ApiError(413, "Video exceeds the 500 MB upload limit", "too_large")
                         if len(header) < 32:
                             header += chunk[:32 - len(header)]
-                        out.write(chunk)
+                        await asyncio.to_thread(out.write, chunk)
+                finally:
+                    await asyncio.to_thread(out.close)
                 target = filename
             elif part.name:
                 fields[part.name] = (await part.text())[:500]
@@ -961,6 +981,8 @@ async def p_video_source_upload(req):
             meta = await th(video_recap.probe, temp)
         except video_recap.VideoSourceError as exc:
             raise ApiError(422, str(exc), "invalid_video")
+        if db.one("SELECT 1 FROM jobs WHERE project_id=? AND status IN ('queued','running')", (pid,)):
+            raise ApiError(409, "A project job started during the upload; retry after it finishes", "project_busy")
         # Remove old media rows before replacing the local path (otherwise cleanup could delete the new upload).
         await th(store.invalidate_kinds, pid, ["video_analysis", "source_video_media", "script", "script_txt", "audio_mp3", "audio_wav", "cues",
                                                 "srt_en", "srt_my", "scenes", "editing_plan", "video", "render_provenance", "qc", "metadata", "credits"])
@@ -977,6 +999,7 @@ async def p_video_source_upload(req):
                                            "height": meta["height"], "size": size, "durable_storage": object_storage.configured(), "message": "Source video saved. Run the recap to start AI scene analysis."}}, 201)
     finally:
         temp.unlink(missing_ok=True)
+        lock.release()
 
 # ------------------------------------------------------------------------------------------------ assets
 @routes.get("/assets/policy")
@@ -1234,7 +1257,7 @@ async def root_redirect(req):
 
 
 def build_api_app() -> web.Application:
-    app = web.Application(middlewares=[headers_mw, guard], client_max_size=520 * 1024 * 1024)
+    app = web.Application(middlewares=[headers_mw, guard], client_max_size=security.MAX_UPLOAD_BYTES + 1024 * 1024)
     app.add_routes(routes)
     return app
 
