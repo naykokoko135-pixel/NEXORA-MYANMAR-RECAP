@@ -1,8 +1,8 @@
 """Video-first recap source analysis.
 
 Only user-owned, licensed, public-domain or otherwise authorised source videos may be uploaded.
-The module probes real video streams, samples moving footage for multimodal scene analysis, and
-maps narration scenes to source timestamps. It never creates still-image or graphic substitutes.
+The module probes the real video stream, submits the complete video (including audio) for multimodal
+analysis, and maps narration scenes to source timestamps. It never creates still-image substitutes.
 """
 import base64
 import json
