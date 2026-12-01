@@ -420,16 +420,22 @@ def build_scenes(pid: int) -> dict:
     titles = [x["title"] for x in (doc or {}).get("sections", [])]
     source_duration = float(analysis["video"]["duration"])
     total_narration = max(0.1, scenes[-1]["end"] if scenes else 0.1)
-    last_video_time = -1.0
+    last_video_start = -1.0
     for i, sc in enumerate(scenes):
         sc["section"] = sc.pop("sec", 0)
         sc["label"] = titles[sc["section"]] if sc["section"] < len(titles) else ""
         expected_time = (sc["start"] / total_narration) * source_duration
-        chosen = video_recap.choose_frame(sc, analysis["frames"], expected_time=expected_time, after_time=last_video_time)
-        last_video_time = float(chosen["time"])
+        chosen = video_recap.choose_frame(sc, analysis["frames"], expected_time=expected_time, remaining_scenes=len(scenes) - i - 1)
         sc["asset_id"] = 1
         clip_len = max(0.1, sc["end"] - sc["start"])
-        sc["video_start"] = max(0.0, min(chosen["time"] - 1.0, max(0.0, source_duration - clip_len - 0.05)))
+        max_start = max(0.0, source_duration - clip_len - 0.05)
+        # Keep the semantic match close to the expected chronological position, so one late frame
+        # cannot become the source for every remaining narration cue.
+        window = max(20.0, source_duration * 0.02)
+        matched_time = max(expected_time - window, min(float(chosen["time"]), expected_time + window))
+        min_step = min(2.0, max(0.5, clip_len * 0.25))
+        sc["video_start"] = min(max_start, max(0.0, matched_time - 1.0, last_video_start + min_step))
+        last_video_start = sc["video_start"]
         sc["video_observation"] = chosen.get("description", "")[:240]
         sc["i"] = i
     return {"scenes": scenes, "total": scenes[-1]["end"] if scenes else 0.0, "has_scenes": bool(scenes), "media_mode": "video_only"}
