@@ -130,7 +130,8 @@ Return strict JSON only with this schema:
 "actions":["..."],"dialogue":"brief paraphrase of audible dialogue or empty","setting":"...","mood":"...",
 "importance":1,"certainty":"high|medium|low"}}],
 "story_sequence":["ordered event 1","ordered event 2"],
-"recap_style":"best-fit style such as action, mystery, romance, drama, horror, comedy, adventure, mixed",\n"visual_medium":"live_action|anime|2d_cartoon|3d_animation|mixed|unknown",
+"recap_style":"best-fit style such as action, mystery, romance, drama, horror, comedy, adventure, mixed",
+"visual_medium":"live_action|anime|2d_cartoon|3d_animation|mixed|unknown",
 "audio_notes":"music, effects, spoken language and notable audio cues"}}
 Use source timestamps in seconds. Include as many meaningful scenes as possible (target 20-40 for this analysis segment), merge only repetitive shots, and cover the full beginning, middle and ending. importance must be integer 1-5."""
         response = requests.post(
