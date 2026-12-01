@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import time
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from studio.base import config, research as research_mod
@@ -289,6 +290,18 @@ class RealPipelineTests(EngineBase):
                     "analysis_segments": 1, "analysis_method": "Gemini full-video multimodal visual and audio analysis"}
         store.write_json_file(pid, "video_analysis", "video_analysis.json", analysis)
 
+
+    def test_legacy_image_timeline_is_blocked_from_qc_and_publishing(self):
+        p = self.project()
+        store.write_json_file(p["id"], "scenes", "scenes.json", {
+            "scenes": [{"start": 0.0, "end": 2.0, "asset_id": 1, "video_start": 0.0}],
+            "total": 2.0, "has_scenes": True,
+        })
+        ctx = SimpleNamespace(pid=p["id"], platform="youtube", cfg={})
+        with self.assertRaisesRegex(pipeline.StageError, "QC blocked"):
+            pipeline.stage_qc(ctx)
+        with self.assertRaisesRegex(pipeline.StageError, "Publish blocked"):
+            pipeline.stage_publish(ctx)
 
     def test_many_narration_scenes_map_to_distinct_chronological_source_times(self):
         p = self.project(category="3D Animation", country="NL")
