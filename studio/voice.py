@@ -20,8 +20,8 @@ from pathlib import Path
 from .base import config, tts, voices
 from . import core, settings
 
-QUALITY = {"clone": "reference_conditioned", "edge": "standard", "gtts": "basic", "espeak": "low"}
-ENGINE_LABEL = {"clone": "gpu-reference-conditioned", "edge": "edge-tts", "gtts": "gtts", "espeak": "offline-espeak"}
+QUALITY = {"clone": "reference_conditioned", "myanmar": "local_burmese", "nara": "local_bilingual", "edge": "standard", "gtts": "basic", "espeak": "low"}
+ENGINE_LABEL = {"clone": "gpu-reference-conditioned", "myanmar": "myanmar-tts-local", "nara": "nara-mini-local", "edge": "edge-tts", "gtts": "gtts", "espeak": "offline-espeak"}
 PAD = 0.25  # seconds of silence after every sentence (matches the existing pipeline)
 _TEST_SENTENCE = "မင်္ဂလာပါ။"
 
@@ -60,6 +60,12 @@ def ladder(voice_key: str, profile: dict | None) -> list[str]:
     order = env or ["clone", "edge", "gtts", "espeak"]
     out = []
     for e in order:
+        if e not in {"clone", "myanmar", "nara", "edge", "gtts", "espeak"}:
+            continue
+        if e == "myanmar" and os.getenv("NEXORA_LOCAL_TTS_ENABLED", "").strip().lower() not in {"1", "true", "yes", "on"}:
+            continue
+        if e == "nara" and os.getenv("NEXORA_NARA_TTS_ENABLED", "").strip().lower() not in {"1", "true", "yes", "on"}:
+            continue
         if e == "clone" and not (profile and clone_configured()):
             continue
         if e == "espeak" and not espeak_available():
@@ -94,9 +100,12 @@ def _espeak_one(text, voice_key, user_rate, out_wav):
 def synth_sentence(engine, text, voice_key, profile, user_rate, user_pitch, out_wav, tmpdir: Path):
     """Synthesize one sentence to a 24 kHz mono WAV (with trailing pad). Raises on failure."""
     base = Path(tmpdir) / f"{Path(out_wav).stem}_raw"
-    src = base.with_suffix(".wav" if engine == "espeak" else ".mp3")
+    src = base.with_suffix(".wav" if engine in {"espeak", "myanmar", "nara"} else ".mp3")
     try:
-        if engine == "espeak":
+        if engine in {"myanmar", "nara"}:
+            from . import local_tts
+            local_tts.synthesize(engine, text, voice_key, src)
+        elif engine == "espeak":
             _espeak_one(text, voice_key, user_rate, src)
         elif engine == "edge":
             _edge_one(text, voice_key, user_rate, user_pitch, src)

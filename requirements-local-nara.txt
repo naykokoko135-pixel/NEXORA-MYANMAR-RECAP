@@ -1,0 +1,6 @@
+# Optional Nara Mini v1 CPU/ONNX runtime. Do not add to default Render requirements.
+# The model itself is downloaded lazily on first use (~2.8 GB repository).
+huggingface_hub>=0.24,<2
+onnxruntime>=1.17,<2
+soundfile>=0.12,<1
+misaki[en]>=0.7
