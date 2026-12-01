@@ -62,7 +62,21 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg espeak-ng
           python -m pip install --upgrade pip huggingface_hub
-          hf download YeeNyunn/nara-mini-v1 --local-dir nara-mini-v1 --include "onnx/${{ matrix.voice }}/**" "frontend/**" "synthesize.py" "config.json" "requirements.txt"
+          python - <<'PY'
+          from huggingface_hub import snapshot_download
+          voice = "${{ matrix.voice }}"
+          snapshot_download(
+              repo_id="YeeNyunn/nara-mini-v1",
+              local_dir="nara-mini-v1",
+              allow_patterns=[
+                  f"onnx/{voice}/**",
+                  "frontend/**",
+                  "synthesize.py",
+                  "config.json",
+                  "requirements.txt",
+              ],
+          )
+          PY
           test -s "nara-mini-v1/onnx/${{ matrix.voice }}/voice.json"
           python -m pip install -r nara-mini-v1/requirements.txt
       - name: Generate Burmese sample and verify WAV, MP3, SRT
