@@ -66,16 +66,19 @@ export default async function page(ctx) {
     const rights = h('input', { type: 'checkbox' });
     const videoCredit = h('input', { type: 'text', placeholder: 'Optional creator / attribution' });
     const videoSourceUrl = h('input', { type: 'url', placeholder: 'Optional original source URL' });
-    let draft = null;
+    let draft = null, draftKey = "";
     const create = async (autostart, btn) => {
       const errs = S.form.validate();
       if (errs.length) { errs.forEach((e) => toast(e, 'err')); return; }
       if (!videoInput.files?.[0]) { toast('Choose the original source video before creating the project.', 'warn'); videoInput.focus(); return; }
       if (videoInput.files?.[0] && !rights.checked) { toast('Confirm that you own or have permission to use this video.', 'warn'); return; }
       const body = { title: v?.title || S.picked.title, platform: S.platform, category: v?.category || S.picked.category || undefined, source_id: v?.source_id, config: S.form.value(), autostart: false };
+      const nextDraftKey = `${body.title}|${body.platform}|${body.category || ''}`;
+      if (draft && draftKey !== nextDraftKey) draft = null;
       const p = draft || await act(() => api.post('/api/projects', body), { btn, ok: 'Project draft created' });
       if (!p) return;
       draft = p;
+      draftKey = nextDraftKey;
       if (videoInput.files?.[0]) {
         const fd = new FormData();
         fd.append('file', videoInput.files[0]);
@@ -88,7 +91,7 @@ export default async function page(ctx) {
       }
       if (autostart) {
         const started = await act(() => api.post(`/api/projects/${p.id}/run`, { from_stage: 'research' }), { btn, ok: 'Video-only recap queued' });
-        if (started) { draft = null; ctx.navigate(`#/renderer?project=${p.id}`); }
+        if (started) { draft = null; draftKey = ""; ctx.navigate(`#/renderer?project=${p.id}`); }
       } else {
         toast('Draft saved with its source video attached.', 'ok');
         loadResume();
