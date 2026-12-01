@@ -85,7 +85,7 @@ def validate_source(src: dict, platform: str) -> list[dict]:
     cat, country = src.get("category") or "", str(src.get("country") or "").strip()
     country_lower, country_upper = country.lower(), country.upper()
     country_code = {"india": "IN", "china": "CN", "japan": "JP", "taiwan": "TW", "hong kong": "HK"}.get(country_lower, country_upper)
-    is_india = country_lower == "india" or country_code in {x.upper() for x in INDIA}
+    is_india = country_lower in ("india", "republic of india") or country_code in {"IN", "IND"} or country_upper in {x.upper() for x in INDIA}
     genres = [str(g).lower() for g in (src.get("genres") or [])]
     animated = cat in ("3D Animation", "Cartoon", "Anime", "Donghua") or "16" in genres or "animation" in genres or src.get("hint") == "anime" or src.get("catalog") in ("AniList", "Jikan/MyAnimeList", "Blender Open Movies") or src.get("visual_medium") in ("anime", "2d_cartoon", "3d_animation")
     if src.get("visual_medium") == "live_action":
