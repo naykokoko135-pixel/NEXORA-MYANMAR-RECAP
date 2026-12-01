@@ -1188,7 +1188,17 @@ async def storage_test(req):
         result = await th(assets_mod.object_storage.test_connection)
     except Exception as exc:
         await th(db.audit, "admin", "storage_test_failed", type(exc).__name__)
-        return jr({"ok": False, "error": "Private storage connection test failed", "reason": type(exc).__name__}, 502)
+        name = type(exc).__name__
+        detail = str(exc)
+        if "InvalidAccessKeyId" in detail or "SignatureDoesNotMatch" in detail:
+            hint = "Storage rejected the key. Check the Backblaze Application Key ID, Application Key secret, and bucket permissions."
+        elif "BadStatusLine" in detail or "WRONG_VERSION_NUMBER" in detail or "SSL" in detail:
+            hint = "Storage endpoint protocol looks incorrect. Use the HTTPS S3 API endpoint for your bucket region, not the Backblaze web-console URL."
+        elif "NoSuchBucket" in detail:
+            hint = "The configured bucket was not found. Check the exact bucket name and key access."
+        else:
+            hint = f"Storage connection failed ({name}). Check the S3 endpoint, region, credentials and bucket permissions."
+        return jr({"ok": False, "error": hint, "reason": name}, 502)
     await th(db.audit, "admin", "storage_test_ok", f"region={result['region']}")
     return jr(result)
 
