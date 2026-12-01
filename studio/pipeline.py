@@ -209,8 +209,6 @@ def stage_research(ctx: Ctx):
     src["video_analysis_ready"] = True
     src["video_story_notes"] = analysis.get("story_notes", "")
     src["source_video_url"] = source_meta.get("source_url", "")
-    src["video_summary"] = analysis.get("overall_summary", "")
-    src["video_audio_notes"] = analysis.get("audio_notes", "")
     src["video_characters"] = analysis.get("characters", [])
     src["video_story_sequence"] = analysis.get("story_sequence", [])
     if not src.get("intro"):
