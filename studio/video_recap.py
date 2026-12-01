@@ -252,8 +252,9 @@ def analyse(path, title, workdir):
                 chunk.unlink(missing_ok=True)
                 # Some AVI/MPEG/WebM codecs cannot be copied into the chosen container; transcode only that chunk.
                 chunk = workdir / f"video_part_{part:02d}_transcoded.mp4"
+                analysis_scale = "scale=w='if(gte(iw,ih),min(1280,iw),-2)':h='if(gte(iw,ih),-2,min(1280,ih))'"
                 fallback = ["ffmpeg", "-y", "-v", "error", "-ss", f"{offset:.3f}", "-i", str(path),
-                            "-t", f"{length + 2.0:.3f}", "-map", "0:v:0", "-map", "0:a?",
+                            "-t", f"{length + 2.0:.3f}", "-map", "0:v:0", "-map", "0:a?", "-vf", analysis_scale,
                             "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
                             "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(chunk)]
                 result = subprocess.run(fallback, capture_output=True, text=True, timeout=900)
