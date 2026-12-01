@@ -90,7 +90,7 @@ def validate_source(src: dict, platform: str) -> list[dict]:
     if src.get("visual_medium") == "live_action":
         animated = False
     if src.get("catalog") == "TVmaze":
-        animated = "anime" in genres
+        animated = "anime" in genres or src.get("visual_medium") in ("anime", "2d_cartoon", "3d_animation")
     checks = [
         {"name": "not an Indian title", "ok": not is_india and (bool(country) or bool(src.get("wiki_url"))), "detail": f"origin: {country or 'unknown — verify title origin'}"},
         {"name": "category is allowed", "ok": cat in core.CATEGORIES, "detail": cat or "missing"},
