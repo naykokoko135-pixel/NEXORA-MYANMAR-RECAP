@@ -72,7 +72,7 @@ export default async function page(ctx) {
       const errs = S.form.validate();
       if (errs.length) { errs.forEach((e) => toast(e, 'err')); return; }
       if (!videoInput.files?.[0]) { toast('Choose the original source video before creating the project.', 'warn'); videoInput.focus(); return; }
-      if (!rights.checked) { toast('Confirm that you own or have permission to use this video.', 'warn'); return; }
+      if (!rights.checked) { toast('Confirm that you own or have permission to use this video and that it matches the selected title.', 'warn'); return; }
       const selectedTitle = v?.title || S.picked?.title || q.value.trim();
       const selectedCategory = v?.category || S.picked?.category || cat.value || undefined;
       if (!selectedTitle) { toast('Enter a movie, anime or series title.', 'warn'); q.focus(); return; }
@@ -111,7 +111,7 @@ export default async function page(ctx) {
         h('div', { class: 'field' }, h('label', {}, 'Country of origin'), videoOrigin),
         h('p', { class: 'muted sm' }, 'Required when the title cannot be verified from a public catalogue. Indian-origin titles are excluded.'),
         h('div', { class: 'field' }, h('label', {}, 'Source page URL (optional)'), videoSourceUrl),
-        h('label', { class: 'check-row' }, rights, 'I own this video or have permission to edit and publish it.')),
+        h('label', { class: 'check-row' }, rights, 'I own this video or have permission to edit and publish it, and it matches the selected title.')),
         { sub: 'Only upload video you are authorised to use.' }),
       h('div', { class: 'sticky-bar' }, h('span', { class: 'muted sm' }, v?.verified ? 'Source video required to start.' : 'Choose an authorised source video before saving or starting.'),
         h('div', { class: 'row' }, h('button', { class: 'btn', write: true, onclick: (e) => create(false, e.currentTarget) }, icon('save', 16), 'Save draft'),
