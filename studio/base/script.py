@@ -171,7 +171,7 @@ def write_section(ctx, focus, facts, kind, chars, prev, platform):
     sys = ("You are an off-camera Burmese recap host explaining the actual video while its scenes play. Write natural, vivid spoken Burmese (Myanmar Unicode), like a skilled narrator sitting beside the viewer. Describe which visible character acts, what happens in the scene, how it changes the story, and connect each scene naturally. Explain character relationships and likely intentions only when supported by the SOURCE. "
            "STRICT: use ONLY facts in SOURCE. Never invent characters, names, places, events or dates. "
            "Interpretation and mood are allowed only if clearly marked as opinion ('ကျွန်တော့်အမြင်အရ'). Paraphrase short dialogue when SOURCE provides it; never invent dialogue or unseen motivations. Treat low-certainty video observations as uncertain and omit them unless corroborated. Keep the narration synced to the chronological video observations.")
-    style = ctx.lower()
+    style = ctx.lower().rsplit("video recap style:", 1)[-1]
     if "mystery" in style or "thriller" in style:
         style_note = "Build suspense, explain clues in the order they appear, and reveal answers only when the video does."
     elif "action" in style or "fight" in style:
