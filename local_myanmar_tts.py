@@ -56,6 +56,7 @@ def _get_model_and_reference():
         try:
             from huggingface_hub import hf_hub_download
             from myanmar_tts.api import StableTTSAPI
+            from burmese import burmese_to_ipa2
         except ImportError as exc:
             raise RuntimeError(
                 "Local MyanmarTTS dependencies မပြည့်စုံပါ။ "
@@ -70,6 +71,8 @@ def _get_model_and_reference():
                 repo_id=repo_id, filename="samples/sample_0.wav"
             )
             model = StableTTSAPI(model_path, vocoder_path, "vocos")
+            # MyanmarTTS requires its Burmese G2P mapping to be registered explicitly.
+            model.g2p_mapping["burmese"] = burmese_to_ipa2
             model.to(os.getenv("NEXORA_LOCAL_TTS_DEVICE", "cpu"))
             model.eval()
         except Exception as exc:
