@@ -10,6 +10,7 @@ import os
 import time
 import re
 import subprocess
+import threading
 from pathlib import Path
 
 import requests
@@ -19,6 +20,19 @@ from . import store
 
 
 MAX_SOURCE_BYTES = 500 * 1024 * 1024
+
+
+_UPLOAD_LOCKS = {}
+_UPLOAD_LOCKS_GUARD = threading.Lock()
+
+
+def project_upload_lock(project_id: int):
+    with _UPLOAD_LOCKS_GUARD:
+        return _UPLOAD_LOCKS.setdefault(int(project_id), threading.Lock())
+
+
+def upload_in_progress(project_id: int) -> bool:
+    return project_upload_lock(project_id).locked()
 
 
 class VideoSourceError(RuntimeError):
