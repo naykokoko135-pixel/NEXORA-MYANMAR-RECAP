@@ -97,12 +97,16 @@ export default async function page(ctx) {
       panes.logs.replaceChildren(h('div', { class: 'stack' }, h('p', { class: 'lbl-s' }, 'Logs'), logList(d.logs, { empty: 'No log lines for this project.' })));
       const sourceInput = h('input', { type: 'file', accept: 'video/mp4,video/webm,video/quicktime,video/avi,video/mpeg' });
       const rights = h('input', { type: 'checkbox' });
+      const videoCredit = h('input', { type: 'text', placeholder: 'Optional creator / attribution' });
+      const videoSourceUrl = h('input', { type: 'url', placeholder: 'Optional original source URL' });
       const sourceUpload = async (btn) => {
         const file = sourceInput.files?.[0];
         if (!file) { toast('Choose a source video first.', 'warn'); sourceInput.focus(); return; }
         if (!rights.checked) { toast('Confirm that you own or have permission to edit and publish this video.', 'warn'); return; }
         const fd = new FormData();
         fd.append('file', file); fd.append('declaration', 'yes'); fd.append('title', p.title);
+        if (videoCredit.value.trim()) fd.append('attribution', videoCredit.value.trim());
+        if (videoSourceUrl.value.trim()) fd.append('source_url', videoSourceUrl.value.trim());
         const result = await act(() => api.upload(`/api/projects/${enc(id)}/video-source`, fd), { btn, ok: 'Source video uploaded and validated' });
         if (result) refreshAll();
       };
@@ -114,6 +118,8 @@ export default async function page(ctx) {
         h('div', { class: 'card stack' }, h('b', {}, 'Upload / replace source video'),
           h('p', { class: 'muted sm' }, 'NEXORA analyses the full video, including audible dialogue. Still images, posters and generated graphics are not accepted. Maximum 500 MB. Replacing the source invalidates all later outputs.'),
           h('div', { class: 'field' }, h('label', {}, 'Video file'), sourceInput),
+          h('div', { class: 'field' }, h('label', {}, 'Video credit (optional)'), videoCredit),
+          h('div', { class: 'field' }, h('label', {}, 'Source page URL (optional)'), videoSourceUrl),
           h('label', { class: 'check-row' }, rights, 'I own this video or have permission to edit and publish it.'),
           h('button', { class: 'btn primary', write: true, disabled: active || undefined, onclick: (e) => sourceUpload(e.currentTarget) }, icon('upload', 14), 'Upload source video'))));
 
