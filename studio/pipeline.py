@@ -83,13 +83,13 @@ def validate_source(src: dict, platform: str) -> list[dict]:
     """Concrete, user-visible checks. A title is accepted only when every check passes."""
     cat, country = src.get("category") or "", str(src.get("country") or "")
     genres = [str(g).lower() for g in (src.get("genres") or [])]
-    animated = "16" in genres or "animation" in genres or src.get("hint") == "anime" or src.get("catalog") in ("AniList", "Jikan/MyAnimeList", "Blender Open Movies")
+    animated = cat in ("Anime", "Donghua", "Cartoon", "3D Animation") or "16" in genres or "animation" in genres or src.get("hint") == "anime" or src.get("catalog") in ("AniList", "Jikan/MyAnimeList", "Blender Open Movies")
     if src.get("catalog") == "TVmaze":
         animated = "anime" in genres
     checks = [
         {"name": "not an Indian title", "ok": country not in INDIA, "detail": f"origin: {country or 'unknown'}"},
         {"name": "category is allowed", "ok": cat in core.CATEGORIES, "detail": cat or "missing"},
-        {"name": "Wikipedia source found", "ok": bool(src.get("wiki_url")), "detail": src.get("wiki_url") or "no article"},
+        {"name": "verified factual source found", "ok": bool(src.get("wiki_url")) or (bool(src.get("video_analysis_ready")) and len(src.get("video_story_notes", "")) >= 500), "detail": src.get("wiki_url") or "full-video AI analysis"},
         {"name": "enough factual source text", "ok": len(src.get("plot", "")) >= (1200 if platform == "tiktok" else 600) and
             len(src.get("plot", "")) + len(src.get("intro", "")) +
             (0 if platform == "tiktok" else sum(len(v) for v in (src.get("extras") or {}).values())) >= config.PLATFORMS[platform]["min_source"],
@@ -117,6 +117,8 @@ def source_view(src: dict, platform: str, source_id: str = "") -> dict:
     refs = [{"name": "Wikipedia", "url": src.get("wiki_url", "")}] if src.get("wiki_url") else []
     if src.get("url"):
         refs.insert(0, {"name": src.get("catalog") or "Catalog", "url": src["url"]})
+    if src.get("source_video_url"):
+        refs.insert(0, {"name": "Source video", "url": src["source_video_url"]})
     return {"verified": ok, "status": status, "title": src.get("title"), "original_title": src.get("alt") or src.get("title"), "year": src.get("year"),
             "country": src.get("country"), "category": src.get("category"), "genres": [g for g in src.get("genres", []) if isinstance(g, str)],
             "wiki_url": src.get("wiki_url"), "plot_chars": len(src.get("plot", "")), "sources": refs, "views_30d": src.get("views", 0),
@@ -124,29 +126,7 @@ def source_view(src: dict, platform: str, source_id: str = "") -> dict:
 
 
 def stage_research(ctx: Ctx):
-    src = store.research_of(ctx.pid)
-    if not src or not src.get("plot"):
-        ctx.log(f"Resolving '{ctx.row['title']}' against catalogs + Wikipedia")
-        ckey = f"resolve|{ctx.row['title']}|{ctx.row['category'] or ''}"
-        src = store.cache_get_research(ckey)
-        if src:
-            ctx.log("Research served from the local cache (no network requests)")
-        else:
-            try:
-                src = research_mod.resolve_title(ctx.row["title"], ctx.platform, ctx.log)
-            except Exception as e:
-                raise StageError(f"Research failed: {e}", recoverable=_is_network(e))
-            if src.get("plot"):
-                store.cache_put_research(ckey, src)
-        if ctx.row["category"]:
-            src["category"] = ctx.row["category"]
-    ctx.check_cancel()
-    view = source_view(src, ctx.platform)
-    bad = [c for c in view["checks"] if not c["ok"]]
-    if bad:
-        raise StageError("Title rejected: " + "; ".join(f"{c['name']} ({c['detail']})" for c in bad), recoverable=False)
-    src["source_refs"] = view["sources"]
-    # Ground the recap in the actual source video, never a poster/image slideshow.
+    # The uploaded source video is mandatory and is the primary factual source.
     source_meta = video_recap.source_for_project(ctx.pid)
     source_path = Path(source_meta.get("path", "")) if source_meta else None
     if not source_path or not source_path.is_file() or not core.is_within(source_path, core.DATA_DIR):
@@ -155,62 +135,64 @@ def stage_research(ctx: Ctx):
     if not analysis or analysis.get("path_size") != source_path.stat().st_size:
         ctx.log("Analysing the complete original video with multimodal AI (visual scenes and audible dialogue)")
         try:
-            analysis = video_recap.analyse(source_path, src.get("title") or ctx.row["title"], core.work_dir(ctx.pid) / "video_analysis")
+            analysis = video_recap.analyse(source_path, ctx.row["title"], core.work_dir(ctx.pid) / "video_analysis")
         except video_recap.VideoSourceError as e:
             raise StageError(f"Original-video analysis failed: {e}", recoverable=_is_network(e))
         analysis["path_size"] = source_path.stat().st_size
         store.write_json_file(ctx.pid, "video_analysis", "video_analysis.json", analysis)
+    ctx.check_cancel()
+
+    src = store.research_of(ctx.pid)
+    if not src or not src.get("plot"):
+        ckey = f"resolve|{ctx.row['title']}|{ctx.row['category'] or ''}"
+        src = store.cache_get_research(ckey)
+        if src:
+            ctx.log("Title/catalog context served from the local cache")
+        else:
+            try:
+                src = research_mod.resolve_title(ctx.row["title"], ctx.platform, ctx.log)
+            except Exception as exc:
+                # The complete uploaded video can stand on its own when a public plot article is unavailable.
+                ctx.log(f"Public title research unavailable; using full-video analysis as the primary source: {str(exc)[:140]}", "warn")
+                src = {}
+    src = dict(src or {})
+    src.setdefault("title", ctx.row["title"])
+    src.setdefault("alt", ctx.row["title"])
+    src.setdefault("year", ctx.row.get("year"))
+    src.setdefault("country", ctx.row.get("country") or "")
+    src.setdefault("category", ctx.row.get("category") or "")
+    src.setdefault("genres", [])
+    src.setdefault("intro", "")
+    src.setdefault("plot", "")
+    src.setdefault("extras", {})
+    src.setdefault("sources", [])
+    if ctx.row.get("category"):
+        src["category"] = ctx.row["category"]
+
     src["recap_style"] = analysis.get("recap_style", "mixed")
-    src["plot"] = (src.get("plot", "") + "\n\nFULL-VIDEO AI ANALYSIS — BEST-FIT RECAP STYLE: " + analysis.get("recap_style", "mixed") +
-                   "\\nVIDEO SUMMARY: " + analysis.get("overall_summary", "") + "\\nAUDIO / DIALOGUE NOTES: " + analysis.get("audio_notes", "") +
-                   "\\nCHRONOLOGICAL VISUAL AND DIALOGUE OBSERVATIONS (timestamps in seconds):\\n" + analysis["story_notes"])[:24000]
+    src["video_analysis_ready"] = True
+    src["video_story_notes"] = analysis.get("story_notes", "")
+    src["source_video_url"] = source_meta.get("source_url", "")
+    video_context = (
+        "\n\nFULL-VIDEO AI ANALYSIS — BEST-FIT RECAP STYLE: " + analysis.get("recap_style", "mixed") +
+        "\nVIDEO SUMMARY: " + analysis.get("overall_summary", "") +
+        "\nAUDIO / DIALOGUE NOTES: " + analysis.get("audio_notes", "") +
+        "\nCHRONOLOGICAL VISUAL AND DIALOGUE OBSERVATIONS (timestamps in seconds):\n" + analysis.get("story_notes", "")
+    )
+    src["plot"] = (src.get("plot", "") + video_context)[:24000]
+    if not src.get("intro"):
+        src["intro"] = analysis.get("overall_summary", "")
+    src["sources"] = list(dict.fromkeys([*src.get("sources", []), "User-provided source video", "Gemini full-video analysis"]))
+
+    view = source_view(src, ctx.platform)
+    bad = [c for c in view["checks"] if not c["ok"]]
+    if bad:
+        raise StageError("Title/video rejected: " + "; ".join(f"{c['name']} ({c['detail']})" for c in bad), recoverable=False)
+    src["source_refs"] = view["sources"]
     store.set_research(ctx.pid, src)
     store.write_json_file(ctx.pid, "source", "source.json", {k: v for k, v in view.items()} | {"fetched": time.time()})
-    ctx.log(f"Verified: {src['title']} ({src.get('year')}) [{src.get('category')}] from {', '.join(src.get('sources', []))}")
-    ctx.progress(1.0, "verified")
-
-
-# ------------------------------------------------------------------------------------------------ script
-def script_doc(pid: int) -> dict | None:
-    return store.read_json_file(pid, "script")
-
-
-def script_stats(sections) -> dict:
-    items = [it for s in sections for it in s.get("items", [])]
-    chars = sum(len(i.get("my", "")) for i in items)
-    return {"sentences": len(items), "my_chars": chars, "est_minutes": round(chars / config.CHARS_PER_SEC / 60, 1)}
-
-
-def save_script(pid: int, sections, provider=None, edited=False) -> dict:
-    row = store.get_row(pid)
-    doc = {"sections": sections, "provider": provider, "edited": edited, "saved": time.time()}
-    store.write_json_file(pid, "script", "script.json", doc)
-    txt = store.project_path(pid) / "script_my.txt"
-    txt.write_text("\n\n".join(f"{s['title']}\n" + " ".join(i["my"] for i in s["items"]) for s in sections), "utf-8")
-    store.save_file(pid, "script_txt", txt)
-    return doc
-
-
-def validate_sections(sections) -> list:
-    if not isinstance(sections, list) or not sections or len(sections) > 60:
-        raise ValueError("sections must be a list of 1-60 sections")
-    out = []
-    for s in sections:
-        if not isinstance(s, dict) or not isinstance(s.get("items"), list):
-            raise ValueError("each section needs a title and items")
-        items = []
-        for it in s["items"]:
-            my, en = str((it or {}).get("my", "")).strip(), str((it or {}).get("en", "")).strip()
-            if not my:
-                continue
-            if len(my) > 800 or len(en) > 600:
-                raise ValueError("a sentence is too long (max 800 Burmese / 600 English characters)")
-            items.append({"my": my, "en": en})
-        if items:
-            out.append({"title": str(s.get("title", "Part"))[:120], "kind": str(s.get("kind", "story"))[:20], "items": items})
-    if not out:
-        raise ValueError("script has no sentences")
-    return out
+    ctx.log(f"Verified from full video: {src['title']} ({src.get('year')}) [{src.get('category')}] — {len(analysis.get('frames', []))} timestamped scenes; style={src['recap_style']}")
+    ctx.progress(1.0, "full-video analysis verified")
 
 
 def stage_script(ctx: Ctx):
