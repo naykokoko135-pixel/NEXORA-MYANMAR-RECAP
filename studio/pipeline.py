@@ -7,6 +7,7 @@ backoff; non-recoverable ones (unverifiable title, invalid script) fail the job 
 Nothing here marks a video "completed"/"published" unless the file exists and passed QC / the platform API answered.
 """
 import json
+import hashlib
 import re
 import shutil
 import threading
