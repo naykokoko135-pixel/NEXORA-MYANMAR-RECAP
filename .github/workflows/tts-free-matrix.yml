@@ -1,7 +1,5 @@
 name: Free Burmese TTS matrix
 on:
-  push:
-    branches: [test/free-burmese-tts-matrix-20261201]
   pull_request:
     branches: [main]
     paths:
