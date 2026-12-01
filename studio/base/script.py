@@ -143,8 +143,17 @@ def plan(src, platform):
     """Ordered list of (focus, facts, kind). kind=outro is fixed text (no AI request)."""
     ctx = f'{src["title"]} ({src["year"]}, {src["category"]}; video recap style: {src.get("recap_style", "mixed")})'
     secs = [("Hook and introduction", src["intro"][:3000], "intro")]
-    n_story = 3 if platform == "tiktok" else max(8, min(len(src["plot"]) // 600, 16))
-    for i, ch in enumerate(chunk_text(src["plot"], n_story), 1):
+    public_plot = (src.get("catalog_plot") or src.get("plot") or "")[:3500]
+    video_notes = src.get("video_story_notes") or ""
+    video_context = (
+        "\\n\\nFULL-VIDEO AI ANALYSIS — BEST-FIT RECAP STYLE: " + str(src.get("recap_style", "mixed")) +
+        "\\nVIDEO SUMMARY: " + str(src.get("video_summary", "")) +
+        "\\nAUDIO / DIALOGUE NOTES: " + str(src.get("video_audio_notes", "")) +
+        "\\nCHRONOLOGICAL VISUAL AND DIALOGUE OBSERVATIONS (timestamps in seconds):\\n" + str(video_notes)
+    )
+    plot = ("PUBLIC TITLE CONTEXT:\\n" + public_plot + video_context) if video_notes else (src.get("plot") or "")
+    n_story = 3 if platform == "tiktok" else max(8, min(len(plot) // 600, 16))
+    for i, ch in enumerate(chunk_text(plot, n_story), 1):
         secs.append((f"Story part {i}/{n_story}, in chronological order", ch, "story"))
     if platform != "tiktok":
         topics = {"characters": "Characters and cast", "cast": "Characters and cast", "voice cast": "Cast",
@@ -153,7 +162,7 @@ def plan(src, platform):
                   "release": "Release", "themes": "Themes and meaning", "music": "Music", "legacy": "Legacy"}
         for k, v in src["extras"].items():
             secs.append((topics.get(k, k.title()), v[:3500], "extra"))
-        secs.append(("Ending explained and what the story means (analysis only, no new events)", src["plot"][-2500:], "analysis"))
+        secs.append(("Ending explained and what the story means (analysis only, no new events)", plot[-2500:], "analysis"))
     secs.append(("Closing and call to action", "", "outro"))
     return ctx, secs
 
