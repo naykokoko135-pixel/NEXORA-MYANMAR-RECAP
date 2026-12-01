@@ -197,15 +197,17 @@ def analyse(path, title, workdir):
         chunks = [(Path(path), 0.0, meta)]
     else:
         offset, part = 0.0, 0
-        suffix = Path(path).suffix.lower() or ".mp4"
+        suffix = ".mp4"
         while offset < meta["duration"]:
             remaining = meta["duration"] - offset
             length = min(chunk_seconds, remaining)
             if remaining > chunk_seconds and remaining - chunk_seconds < 5 * 60:
                 length = remaining  # merge a short tail so every AI segment has enough story context
             chunk = workdir / f"video_part_{part:02d}{suffix}"
+            # Re-encode chunks so -ss is frame-accurate; stream-copy can snap to an earlier keyframe.
             cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{offset:.3f}", "-i", str(path), "-t", f"{length:.3f}",
-                   "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-avoid_negative_ts", "make_zero", str(chunk)]
+                   "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+                   "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(chunk)]
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
             if result.returncode != 0 or not chunk.is_file() or chunk.stat().st_size < 16:
                 raise VideoSourceError(f"Could not split full-length video at {offset:.0f}s for complete analysis")
@@ -238,10 +240,12 @@ def analyse(path, title, workdir):
             all_styles.append(str(data["recap_style"]))
         if data.get("visual_medium"):
             all_media.append(_normalise_medium(data["visual_medium"]))
+    known_media = {x for x in all_media if x != "unknown"}
+    merged_media = "unknown" if not known_media else (next(iter(known_media)) if len(known_media) == 1 else "mixed")
     data = {"scenes": all_scenes, "overall_summary": " ".join(all_summaries),
             "characters": all_characters, "story_sequence": all_story, "audio_notes": " ".join(all_audio),
             "recap_style": all_styles[0] if all_styles and len(set(all_styles)) == 1 else "mixed",
-            "visual_medium": all_media[0] if all_media and len(set(all_media)) == 1 else "mixed"}
+            "visual_medium": merged_media}
     clean = []
     for row in data.get("scenes", []):
         try:
@@ -266,6 +270,16 @@ def analyse(path, title, workdir):
     clean.sort(key=lambda x: x["time"])
     if len(clean) < 5:
         raise VideoSourceError("Full-video AI analysis returned fewer than five valid timestamped scenes")
+    duration = float(meta["duration"])
+    if duration < 180:
+        edge_tolerance, gap_limit = max(1.0, duration * 0.15), max(3.0, duration * 0.45)
+    else:
+        edge_tolerance, gap_limit = min(90.0, duration * 0.05), min(360.0, duration * 0.12)
+    if clean[0]["time"] > edge_tolerance or clean[-1]["end"] < duration - edge_tolerance:
+        raise VideoSourceError("AI scene analysis did not cover the beginning and ending of the complete video; refusing a partial recap")
+    largest_gap = max((clean[i + 1]["time"] - clean[i]["end"] for i in range(len(clean) - 1)), default=0.0)
+    if largest_gap > gap_limit:
+        raise VideoSourceError(f"AI scene analysis left a {largest_gap:.0f}s gap in the video; retry for complete chronological coverage")
     narrative = "\n".join(
         f"[{x['time']:.1f}-{x['end']:.1f}s] {x['description']} Characters: {', '.join(x['characters'])}. "
         f"Actions: {', '.join(x['actions'])}. Dialogue: {x['dialogue']}. Setting: {x['setting']}. "
@@ -283,23 +297,23 @@ def analyse(path, title, workdir):
             "analysis_segments": len(chunks), "analysis_method": "Gemini full-video multimodal visual and audio analysis"}
 
 
-def choose_frame(scene, frames, expected_time=None, after_time=-1.0):
-    """Match a narration scene to a relevant source moment while preserving chronological flow."""
+def choose_frame(scene, frames, expected_time=None, after_time=-1.0, remaining_scenes=1):
+    """Match narration to a nearby analysed source moment without pinning later scenes to the last frame."""
     text = (str(scene.get("en", "")) + " " + str(scene.get("my", ""))).lower()
-    words = {w for w in re.findall(r"[a-z0-9]{3,}", text)}
+    stop = {"the", "and", "for", "with", "that", "this", "from", "then", "when", "while", "after",
+            "before", "they", "them", "their", "there", "here", "his", "her", "she", "him", "you",
+            "are", "was", "were", "has", "have", "had", "into", "onto", "over", "under", "about",
+            "what", "who", "why", "how", "but", "not", "all", "one", "two", "now", "just", "very"}
+    words = {w for w in re.findall(r"[a-z0-9]{3,}", text) if w not in stop}
     if not frames:
         raise VideoSourceError("No analysed source-video scenes are available")
-    pool = [f for f in frames if float(f.get("time", 0)) >= after_time]
-    if not pool:
-        pool = frames
     ranked = []
-    for i, frame in enumerate(pool):
+    for i, frame in enumerate(frames):
         desc = " ".join([frame.get("description", ""), *_list(frame.get("characters")), *_list(frame.get("actions")),
                          frame.get("dialogue", ""), frame.get("setting", "")]).lower()
-        tokens = set(re.findall(r"[a-z0-9]{3,}", desc))
+        tokens = {w for w in re.findall(r"[a-z0-9]{3,}", desc) if w not in stop}
         lexical = len(words & tokens)
         distance = abs(float(frame.get("time", 0)) - expected_time) if expected_time is not None else 0.0
-        # Strong semantic match first; chronological proximity breaks ties when narration is in Burmese.
-        score = lexical * 5.0 + float(frame.get("importance", 1)) * 0.15 - distance * 0.002
+        score = lexical * 2.0 + float(frame.get("importance", 1)) * 0.15 - distance * 0.03
         ranked.append((score, -distance, -i, frame))
     return max(ranked, key=lambda x: (x[0], x[1], x[2]))[3]
