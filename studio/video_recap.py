@@ -164,6 +164,21 @@ def _list(value):
     return value if isinstance(value, list) else []
 
 
+def _normalise_medium(value):
+    v = re.sub(r"[^a-z0-9]+", "_", str(value or "").lower()).strip("_")
+    if "mixed" in v:
+        return "mixed"
+    if "live" in v and "action" in v:
+        return "live_action"
+    if "3d" in v or "three_dimensional" in v:
+        return "3d_animation"
+    if "anime" in v or "donghua" in v:
+        return "anime"
+    if "cartoon" in v or "2d" in v:
+        return "2d_cartoon"
+    return "unknown"
+
+
 def analyse(path, title, workdir):
     meta = probe(path)
     workdir = Path(workdir)
@@ -215,7 +230,7 @@ def analyse(path, title, workdir):
         if data.get("recap_style"):
             all_styles.append(str(data["recap_style"]))
         if data.get("visual_medium"):
-            all_media.append(str(data["visual_medium"]))
+            all_media.append(_normalise_medium(data["visual_medium"]))
     data = {"scenes": all_scenes, "overall_summary": " ".join(all_summaries),
             "characters": all_characters, "story_sequence": all_story, "audio_notes": " ".join(all_audio),
             "recap_style": all_styles[0] if all_styles and len(set(all_styles)) == 1 else "mixed",
@@ -256,7 +271,7 @@ def analyse(path, title, workdir):
                    f"\nORDERED STORY EVENTS:\n" + "\n".join(str(x) for x in _list(data.get("story_sequence"))[:100]))
     return {"video": meta, "title": title, "frames": clean, "overall_summary": str(data.get("overall_summary", ""))[:5000],
             "story_notes": story_notes[:24000], "recap_style": str(data.get("recap_style", "mixed"))[:80],
-            "visual_medium": str(data.get("visual_medium", "unknown"))[:40],
+            "visual_medium": _normalise_medium(data.get("visual_medium", "unknown")),
             "audio_notes": str(data.get("audio_notes", ""))[:1200], "remote_file_deleted": True,
             "analysis_segments": len(chunks), "analysis_method": "Gemini full-video multimodal visual and audio analysis"}
 
