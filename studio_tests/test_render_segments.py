@@ -102,7 +102,7 @@ class SegmentedRenderTests(unittest.TestCase):
             self.assertEqual(calls, [])  # nothing re-rendered
             self.assertEqual(first, {p.name: p.stat().st_mtime_ns for p in wd.glob("seg_*.mp4")})
             with mock.patch.object(renderer, "_clip", side_effect=lambda a: (calls.append(a[0]), real(a))[1]):
-                renderer.render(scenes(), Path(d) / "a.mp3", None, out, title="Test", channel="Ze", W=360, H=640, workdir=wd, cues=CUES[:1], bgm=False, segment_s=4.0, log=lambda *_: None)
+                renderer.render(scenes(), Path(d) / "a.mp3", None, out, title="Test", channel="Ze", W=360, H=640, workdir=wd, cues=CUES[:1], bgm=False, assets=make_video_asset(Path(d) / "source.mp4", 12), video_only=True, segment_s=4.0, log=lambda *_: None)
             self.assertTrue(calls)  # inputs changed -> segments re-rendered
 
     def test_changed_narration_rebuilds_audio_mix_without_rerendering_video(self):
