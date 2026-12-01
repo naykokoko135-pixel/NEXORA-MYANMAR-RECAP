@@ -65,6 +65,11 @@ class SourceValidationTests(unittest.TestCase):
 
 
 class LicenseAndSecurityTests(unittest.TestCase):
+    def test_namesake_wrestler_assets_are_rejected(self):
+        self.assertFalse(assets.relevant({"title": "TJPW's wrestler Suzume 2.jpg", "description": ""}, "Suzume"))
+        self.assertFalse(assets.relevant({"title": "Suzume professional wrestling match", "description": "TJPW"}, "Suzume"))
+        self.assertTrue(assets.relevant({"title": "Small yellow chair of Suzume at Kinokuniya Shinjuku Main Store"}, "Suzume"))
+
     def test_license_allow_list(self):
         ok = assets.classify_license("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/")
         self.assertTrue(ok[0] and ok[2])  # allowed, attribution required

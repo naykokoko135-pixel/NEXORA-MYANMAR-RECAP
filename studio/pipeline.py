@@ -366,8 +366,14 @@ def build_scenes(pid: int) -> dict:
         raise StageError("No narration timing for the scene timeline", recoverable=False)
     timeline = [{"start": c["start"], "end": c["end"], "my": c.get("my", ""), "en": c.get("en", ""), "sec": c.get("sec", 0)} for c in cd["cues"]]
     scenes = base.make_scenes(timeline)
-    usable = [a for a in assets_mod.list_assets(pid) if a["verified"] and a["local_path"]]
     doc = script_doc(pid)
+    project = store.get_project(pid, with_files=False)
+    project_title = (project or {}).get("title", "")
+    usable = [
+        a for a in assets_mod.list_assets(pid)
+        if a["verified"] and a["local_path"]
+        and (a.get("origin") not in ("commons", "openverse") or assets_mod.relevant(a, project_title))
+    ]
     titles = [s["title"] for s in (doc or {}).get("sections", [])]
     for i, sc in enumerate(scenes):
         sc["section"] = sc.pop("sec", 0)
