@@ -47,11 +47,12 @@ class SourceValidationTests(unittest.TestCase):
         self.assertEqual(self.names(make_src("Big Buck Bunny", "3D Animation", "NL", genres=["Animation", "Comedy"], plot_len=3000, catalog="Blender Open Movies"), "tiktok"), set())
 
     def test_india_is_excluded(self):
-        for c in ("IN", "hi", "ta"):
+        for c in ("IN", "India", "hi", "ta"):
             self.assertIn("not an Indian title", self.names(make_src("X", "International Movies", c, genres=["Drama"])))
 
     def test_category_integrity(self):
         self.assertIn("Donghua is Chinese-origin", self.names(make_src("A", "Donghua", "JP")))
+        self.assertNotIn("Donghua is Chinese-origin", self.names(make_src("A", "Donghua", "China")))
         preanalysis_3d = make_src("3D Feature", "3D Animation", "US", genres=["Animation"], catalog="TMDB")
         self.assertNotIn("3D animation footage", self.names(preanalysis_3d))
         live_action_3d = {**preanalysis_3d, "visual_medium": "live_action", "video_analysis_ready": True}
