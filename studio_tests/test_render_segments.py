@@ -70,6 +70,17 @@ class SegmentedRenderTests(unittest.TestCase):
         return renderer.render(scenes(), a, None, out, title="Test", channel="Ze", W=kw.pop("W", 360), H=kw.pop("H", 640), workdir=Path(wd) / "r", cues=CUES, bgm=False,
                                assets=assets, video_only=True, segment_s=4.0, fps=24, log=lambda *_: None, **kw)
 
+    def test_renderer_rejects_still_images_and_missing_video_by_default(self):
+        with tempfile.TemporaryDirectory() as d:
+            audio = Path(d) / "a.mp3"
+            make_audio(audio, 12)
+            out = Path(d) / "o.mp4"
+            with self.assertRaisesRegex(RuntimeError, "Video-only renderer"):
+                renderer.render(scenes(), audio, None, out, title="Test", channel="Ze", W=360, H=640, workdir=Path(d) / "missing", assets={})
+            with self.assertRaisesRegex(RuntimeError, "Video-only renderer"):
+                renderer.render(scenes(), audio, None, out, title="Test", channel="Ze", W=360, H=640, workdir=Path(d) / "still",
+                                assets={1: {"path": str(Path(d) / "poster.jpg"), "media_type": "image"}})
+
     def test_segments_join_into_a_verified_frame_exact_mp4_with_yellow_captions(self):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / "o.mp4"
