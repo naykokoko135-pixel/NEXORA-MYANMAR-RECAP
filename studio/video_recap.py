@@ -5,6 +5,7 @@ The module probes the real video stream, submits the complete video (including a
 analysis, and maps narration scenes to source timestamps. It never creates still-image substitutes.
 """
 import json
+import mimetypes
 import os
 import time
 import re
