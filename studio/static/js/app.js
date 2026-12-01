@@ -90,7 +90,7 @@ function buildShell() {
     h('button', { class: 'icon-btn', 'aria-label': 'Sign out', title: 'Sign out', onclick: logout }, icon('logout', 19)));
   const content = h('main', { class: 'content', id: 'content', tabindex: '-1' });
   const bottom = h('nav', { class: 'bottom-nav', 'aria-label': 'Quick navigation' },
-    BOTTOM.map((id) => { const r = ROUTES.find((x) => x.id === id); return h('a', { href: `#/${id}`, 'data-route': id }, icon(r.icon, 20), r.label.replace('Video ', '').replace(' Studio', '')); }),
+    BOTTOM.map((id) => { const r = ROUTES.find((x) => x.id === id); return h('a', { href: `#/${id}`, 'data-route': id, 'aria-label': r.label }, icon(r.icon, 20), r.label.replace('Video ', '').replace(' Studio', '')); }),
     h('button', { onclick: () => shell.classList.add('drawer-open'), 'aria-label': 'More pages' }, icon('more', 20), 'More'));
   shell = h('div', { class: `shell ${store.get('nx_collapsed') === '1' ? 'collapsed' : ''}` }, sidebar, h('div', { class: 'scrim', onclick: () => shell.classList.remove('drawer-open') }), h('div', { class: 'main' }, topbar, content), bottom);
   clear(app).append(shell);
