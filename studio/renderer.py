@@ -1,7 +1,5 @@
-"""Studio video renderer: ffmpeg + libx264 (H.264) + AAC, any aspect ratio / resolution.
-
-Visuals are (a) authorised still images (Commons/Openverse/user uploads) with a slow zoom and visible attribution when
-required, or (b) self-generated animated graphics. Nothing is presented as footage from the movie.
+"""Studio video renderer: authorised moving source-video clips only, with H.264/AAC output.
+Still images, posters, gradients and generated graphics are rejected as recap footage.
 """
 import hashlib
 import json
@@ -83,17 +81,14 @@ def _clip(args):
     Bh = band_height(W, H)
     fs = max(18, int(min(W, Bh) * 0.06))
     max_title = 26 if H > W else 48
-    motion = sc.get("motion", "zoom_in")
     vf = []
-    if asset:
-        bw, bh = _even(W * 1.5), _even(Bh * 1.5)
-        src = ["-i", asset["path"]]
-        vf.append(f"scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},{_motion_zoompan(motion, frames, W, Bh, fps)}")
-        vf.append("drawbox=x=0:y=0:w=iw:h=ih*0.2:color=black@0.5:t=fill")
-    else:
-        hue = (sc.get("section", 0) * 0.137 + 0.55) % 1.0
-        gtype, gspeed = editing.GRADIENT.get(motion, ("linear", 0.02))
-        src = ["-f", "lavfi", "-i", f"gradients=s={W}x{Bh}:r={fps}:c0={base._hex(hue)}:c1={base._hex(hue + 0.12, 0.6, 0.2)}:d={d + 1:.3f}:speed={gspeed}:type={gtype}"]
+    if not asset or asset.get("media_type") != "video" or not asset.get("path"):
+        raise RuntimeError(f"scene {i} has no authorised moving-video source; image and generated-graphic fallbacks are disabled")
+    clip_start = max(0.0, float(sc.get("video_start", 0.0) or 0.0))
+    bw, bh = _even(W * 1.5), _even(Bh * 1.5)
+    src = ["-stream_loop", "-1", "-ss", f"{clip_start:.3f}", "-i", asset["path"]]
+    vf.append(f"scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},fps={fps},setpts=PTS-STARTPTS")
+    vf.append("drawbox=x=0:y=0:w=iw:h=ih*0.2:color=black@0.5:t=fill")
     if base.FONT:
         # cinematic text: the small title eases in on every scene; the section card slides up and fades on the first scene of a section
         vf += [f"drawtext=fontfile={base.FONT}:text='{_esc(ascii_safe(title, max_title))}':fontsize={fs}:fontcolor=white:alpha='0.92*min(1,t/0.5)':x='w*0.05-(1-min(1,t/0.6))*w*0.05':y=h*0.05",
@@ -105,7 +100,7 @@ def _clip(args):
             vf.append(f"drawtext=fontfile={base.FONT}:text='{_esc(label)}':fontsize={int(fs * 1.25)}:fontcolor=white:borderw=3:bordercolor=black@0.6:"
                       f"x=(w-tw)/2:y='h*0.30+(1-min(1,t/0.7))*h*0.06':alpha='if(lt(t,0.7),t/0.7,if(gt(t,{hold:.2f}),max(0,({hold + 0.6:.2f}-t)/0.6),1))':enable='lt(t,{hold + 0.6:.2f})'")
         if asset and asset.get("attribution_required"):
-            credit = ascii_safe(f"Image: {asset.get('title', '')} - {asset.get('attribution', '')} ({asset.get('license', '')})", 110)
+            credit = ascii_safe(f"Video: {asset.get('title', '')} - {asset.get('attribution', '')} ({asset.get('license', '')})", 110)
             vf += ["drawbox=x=0:y=ih*0.90:w=iw:h=ih*0.045:color=black@0.55:t=fill",
                    f"drawtext=fontfile={base.FONT}:text='{_esc(credit)}':fontsize={max(12, int(fs * 0.38))}:fontcolor=white@0.9:x=w*0.02:y=h*0.905"]
     done_w = sc["end"] / max(total, 1)
@@ -139,7 +134,7 @@ def _render_extra(title, channel, burn_subs, srt_en=None, assets=None, segment_s
     for aid, asset in sorted((assets or {}).items(), key=lambda x: str(x[0])):
         path = Path(asset.get("path", "")) if isinstance(asset, dict) else Path("")
         digest = hashlib.sha1(path.read_bytes()).hexdigest() if path.is_file() else ""
-        meta = {k: asset.get(k) for k in ("title", "attribution", "license", "attribution_required")} if isinstance(asset, dict) else {}
+        meta = {k: asset.get(k) for k in ("title", "attribution", "license", "attribution_required", "media_type")} if isinstance(asset, dict) else {}
         asset_rows.append([str(aid), digest, meta])
     return json.dumps({"title": title, "channel": channel, "burn_subs": bool(burn_subs), "srt": srt_hash, "assets": asset_rows, "segment_s": segment_s}, ensure_ascii=False, sort_keys=True)
 
@@ -152,7 +147,7 @@ def _audio_signature(audio, bgm, sfx) -> str:
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 def _signature(scenes, W, H, fps, crf, cues, end_card, extra="") -> str:
-    raw = json.dumps([[round(s["start"], 3), round(s["end"], 3), s.get("section"), s.get("asset_id"), s.get("motion"), s.get("transition_in"), s.get("transition_out"), s.get("fade"), s.get("title_anim"), s.get("label")] for s in scenes], separators=(",", ":"))
+    raw = json.dumps([[round(s["start"], 3), round(s["end"], 3), s.get("section"), s.get("asset_id"), s.get("video_start"), s.get("motion"), s.get("transition_in"), s.get("transition_out"), s.get("fade"), s.get("title_anim"), s.get("label")] for s in scenes], separators=(",", ":"))
     raw += f"|{W}x{H}@{fps}|{crf}|{extra}|{json.dumps(end_card)}|" + json.dumps([[c.get("start"), c.get("end"), c.get("my")] for c in (cues or [])], ensure_ascii=False)
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
@@ -188,6 +183,8 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
     wd = Path(workdir)
     wd.mkdir(parents=True, exist_ok=True)
     assets = assets or {}
+    if not scenes or any(s.get("asset_id") not in assets or assets[s.get("asset_id")].get("media_type") != "video" or s.get("video_start") is None for s in scenes):
+        raise RuntimeError("Video-only renderer requires an authorised moving-video source and a source timestamp for every scene; still-image/graphic fallback is forbidden")
     editing.annotate(scenes, vertical=H > W)
     total_frames = round(scenes[-1]["end"] * fps)
     total = total_frames / fps
