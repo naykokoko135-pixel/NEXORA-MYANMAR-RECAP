@@ -141,7 +141,7 @@ def chunk_text(text, n):
 
 def plan(src, platform):
     """Ordered list of (focus, facts, kind). kind=outro is fixed text (no AI request)."""
-    ctx = f'{src["title"]} ({src["year"]}, {src["category"]})'
+    ctx = f'{src["title"]} ({src["year"]}, {src["category"]}; video recap style: {src.get("recap_style", "mixed")})'
     secs = [("Hook and introduction", src["intro"][:3000], "intro")]
     n_story = 3 if platform == "tiktok" else max(8, min(len(src["plot"]) // 600, 16))
     for i, ch in enumerate(chunk_text(src["plot"], n_story), 1):
@@ -168,9 +168,9 @@ def cta_section(platform):
 
 
 def write_section(ctx, focus, facts, kind, chars, prev, platform):
-    sys = ("You are a Burmese recap narrator for movies, anime, cartoons, donghua, dramas and TV series. Write natural, vivid spoken Burmese (Myanmar Unicode). "
+    sys = ("You are an off-camera Burmese recap host explaining the actual video while its scenes play. Write natural, vivid spoken Burmese (Myanmar Unicode), like a skilled narrator sitting beside the viewer. Describe which visible character acts, what happens in the scene, how it changes the story, and connect each scene naturally. Explain character relationships and likely intentions only when supported by the SOURCE. "
            "STRICT: use ONLY facts in SOURCE. Never invent characters, names, places, events or dates. "
-           "Interpretation and mood are allowed only if clearly marked as opinion ('ကျွန်တော့်အမြင်အရ').")
+           "Interpretation and mood are allowed only if clearly marked as opinion ('ကျွန်တော့်အမြင်အရ'). Paraphrase short dialogue when SOURCE provides it; never invent dialogue or unseen motivations. Keep the narration synced to the chronological video observations.")
     tk = (" This is a short vertical video: punchy, fast pacing, strong hook, short sentences, a cliffhanger feel; no long analysis."
           if platform == "tiktok" else " This is a long-form video: build the story calmly, scene by scene, with natural transitions.")
     prompt = f"""WORK: {ctx}
