@@ -291,7 +291,7 @@ class ProjectFlowTests(ApiBase):
             self.assertFalse(status["analysis_ready"])
         fd = aiohttp.FormData()
         fd.add_field("declaration", "yes")
-        fd.add_field("file", b"\\x89PNG\\r\\n\\x1a\\n" + b"0" * 64, filename="poster.png", content_type="image/png")
+        fd.add_field("file", b"\x89PNG\r\n\x1a\n" + b"0" * 64, filename="poster.png", content_type="image/png")
         image = await self.post(f"/api/projects/{p['id']}/assets/upload", data=fd)
         self.assertEqual((image.status, (await image.json())["code"]), (410, "video_only"))
 
