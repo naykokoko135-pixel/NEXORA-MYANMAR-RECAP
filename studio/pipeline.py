@@ -81,7 +81,10 @@ class Ctx:
 # ------------------------------------------------------------------------------------------------ research
 def validate_source(src: dict, platform: str) -> list[dict]:
     """Concrete, user-visible checks. A title is accepted only when every check passes."""
-    cat, country = src.get("category") or "", str(src.get("country") or "")
+    cat, country = src.get("category") or "", str(src.get("country") or "").strip()
+    country_lower, country_upper = country.lower(), country.upper()
+    country_code = {"india": "IN", "china": "CN", "japan": "JP", "taiwan": "TW", "hong kong": "HK"}.get(country_lower, country_upper)
+    is_india = country_lower == "india" or country_code in {x.upper() for x in INDIA}
     genres = [str(g).lower() for g in (src.get("genres") or [])]
     animated = cat in ("3D Animation", "Cartoon", "Anime", "Donghua") or "16" in genres or "animation" in genres or src.get("hint") == "anime" or src.get("catalog") in ("AniList", "Jikan/MyAnimeList", "Blender Open Movies") or src.get("visual_medium") in ("anime", "2d_cartoon", "3d_animation")
     if src.get("visual_medium") == "live_action":
@@ -89,7 +92,7 @@ def validate_source(src: dict, platform: str) -> list[dict]:
     if src.get("catalog") == "TVmaze":
         animated = "anime" in genres
     checks = [
-        {"name": "not an Indian title", "ok": country not in INDIA and (bool(country) or bool(src.get("wiki_url"))), "detail": f"origin: {country or 'unknown — verify title origin'}"},
+        {"name": "not an Indian title", "ok": not is_india and (bool(country) or bool(src.get("wiki_url"))), "detail": f"origin: {country or 'unknown — verify title origin'}"},
         {"name": "category is allowed", "ok": cat in core.CATEGORIES, "detail": cat or "missing"},
         {"name": "verified factual source found", "ok": bool(src.get("wiki_url")) or (bool(src.get("video_analysis_ready")) and len(src.get("video_story_notes", "")) >= 500), "detail": src.get("wiki_url") or "full-video AI analysis"},
         {"name": "enough factual source text", "ok": len(src.get("plot", "") + src.get("video_story_notes", "")) >= (1200 if platform == "tiktok" else 600) and
@@ -98,9 +101,9 @@ def validate_source(src: dict, platform: str) -> list[dict]:
          "detail": f"catalog plot {len(src.get('plot', ''))} chars + video observations {len(src.get('video_story_notes', ''))} chars"},
     ]
     if cat == "Donghua":
-        checks.append({"name": "Donghua is Chinese-origin", "ok": country in ("CN", "zh", "TW", "HK"), "detail": country})
+        checks.append({"name": "Donghua is Chinese-origin", "ok": country_code in ("CN", "ZH", "TW", "HK"), "detail": country})
     if cat == "Anime":
-        checks.append({"name": "Anime is Japanese-origin", "ok": country in ("JP", "ja"), "detail": country})
+        checks.append({"name": "Anime is Japanese-origin", "ok": country_code in ("JP", "JA"), "detail": country})
     if src.get("visual_medium") == "mixed":
         checks.append({"name": "single consistent visual medium", "ok": False, "detail": "the uploaded video mixes live-action and animation; choose a matching single-medium category"})
     if cat in ("3D Animation", "Cartoon", "Anime", "Donghua"):
