@@ -289,10 +289,12 @@ def stage_voice(ctx: Ctx):
                 dur -= 60  # rough; real duration is re-measured on the next loop
             save_script(ctx.pid, sections, provider=doc.get("provider"), edited=doc.get("edited", False))
             ctx.log("Narration longer than the platform maximum; trimmed middle sections and re-synthesizing")
-    if not res or not (P["min"] * 60 <= res["duration"] <= P["max"] * 60):
+    output_min = P.get("output_min", P["min"])
+    if not res or not (output_min * 60 <= res["duration"] <= P["max"] * 60):
         got = f"{res['duration'] / 60:.1f} min" if res else "none"
-        raise StageError(f"Narration length ({got}) is outside {ctx.platform}'s {P['min']}-{P['max']} min range and the verified source is too thin to extend honestly. "
-                         "Pick a title with more source material or edit the script.", recoverable=False)
+        raise StageError(f"Narration length ({got}) is below the minimum usable {output_min:g} min or above {P['max']} min.", recoverable=False)
+    if res["duration"] < P["min"] * 60:
+        ctx.log(f"TikTok target not reached; exporting the verified-source narration at its available length ({res['duration'] / 60:.1f} min).", "warn")
     store.save_file(ctx.pid, "audio_mp3", out_mp3, res["duration"])
     if out_wav is not None and out_wav.exists():
         store.save_file(ctx.pid, "audio_wav", out_wav, res["duration"])
