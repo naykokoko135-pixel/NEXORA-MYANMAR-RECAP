@@ -270,11 +270,19 @@ class RealPipelineTests(EngineBase):
         meta = {"path": str(source), "filename": "synthetic-testsrc.mp4", "title": "Synthetic moving test footage",
                 "license": "Test fixture", "attribution": "", "attribution_required": False, **video_recap.probe(source)}
         store.write_json_file(pid, "source_video", "source_video.json", meta)
+        store.save_file(pid, "source_video_media", source, meta["duration"])
+        frames = [
+            {"time": 0.2, "end": 1.5, "description": "A moving test pattern with a figure entering the frame.", "characters": ["figure"], "actions": ["enters", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 3, "certainty": "high"},
+            {"time": 1.7, "end": 3.0, "description": "The figure moves across the coloured test pattern.", "characters": ["figure"], "actions": ["walks", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 4, "certainty": "high"},
+            {"time": 3.2, "end": 4.6, "description": "The coloured shapes change position and cross the screen.", "characters": [], "actions": ["crosses", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 4, "certainty": "high"},
+            {"time": 4.8, "end": 6.2, "description": "The moving test pattern changes colour and direction.", "characters": [], "actions": ["changes", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 2, "certainty": "high"},
+            {"time": 6.4, "end": 7.9, "description": "The final moving shapes cross the frame and fade.", "characters": [], "actions": ["cross", "fade"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 3, "certainty": "high"},
+        ]
         analysis = {"path_size": source.stat().st_size, "video": {k: meta[k] for k in ("duration", "width", "height", "codec", "size", "fps")},
-                    "frames": [{"time": 0.5, "description": "A moving test pattern with a person-like figure and changing shapes.", "characters": ["figure"], "actions": ["moves"], "setting": "test pattern", "mood": "neutral", "importance": 3},
-                               {"time": 3.0, "description": "The moving shapes change position and cross the screen.", "characters": [], "actions": ["crosses", "moves"], "setting": "test pattern", "mood": "neutral", "importance": 4},
-                               {"time": 6.0, "description": "The coloured test pattern continues moving across the frame.", "characters": [], "actions": ["moves"], "setting": "test pattern", "mood": "neutral", "importance": 2}],
-                    "overall_summary": "Synthetic moving test footage.", "story_notes": "Synthetic moving test footage for automated renderer tests."}
+                    "frames": frames, "overall_summary": "Synthetic moving test footage.",
+                    "story_notes": "Synthetic moving test footage for automated renderer tests. " * 12,
+                    "recap_style": "comedy", "visual_medium": "3d_animation", "audio_notes": "A synthetic tone and no dialogue.",
+                    "analysis_segments": 1, "analysis_method": "Gemini full-video multimodal visual and audio analysis"}
         store.write_json_file(pid, "video_analysis", "video_analysis.json", analysis)
 
 
