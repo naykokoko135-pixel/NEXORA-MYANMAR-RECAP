@@ -90,9 +90,10 @@ def validate_source(src: dict, platform: str) -> list[dict]:
         {"name": "not an Indian title", "ok": country not in INDIA, "detail": f"origin: {country or 'unknown'}"},
         {"name": "category is allowed", "ok": cat in core.CATEGORIES, "detail": cat or "missing"},
         {"name": "Wikipedia source found", "ok": bool(src.get("wiki_url")), "detail": src.get("wiki_url") or "no article"},
-        {"name": "enough factual source text", "ok": len(src.get("plot", "")) >= 600 and
-            len(src.get("plot", "")) + len(src.get("intro", "")) + sum(len(v) for v in (src.get("extras") or {}).values()) >= config.PLATFORMS[platform]["min_source"],
-         "detail": f"plot {len(src.get('plot', ''))} chars"},
+        {"name": "enough factual source text", "ok": len(src.get("plot", "")) >= (1200 if platform == "tiktok" else 600) and
+            len(src.get("plot", "")) + len(src.get("intro", "")) +
+            (0 if platform == "tiktok" else sum(len(v) for v in (src.get("extras") or {}).values())) >= config.PLATFORMS[platform]["min_source"],
+         "detail": f"plot {len(src.get('plot', ''))} chars; TikTok requires plot + intro only"},
     ]
     if cat == "Donghua":
         checks.append({"name": "Donghua is Chinese-origin", "ok": country in ("CN", "zh", "TW", "HK"), "detail": country})
