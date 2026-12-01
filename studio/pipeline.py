@@ -23,7 +23,7 @@ INDIA = {"hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "ur", "gu", "IN"}
 NEXT_STAGE = {s: core.STAGES[i + 1] for i, s in enumerate(core.STAGES[:-1])}
 # outputs produced by a stage (used to invalidate downstream work when an earlier stage is re-run)
 STAGE_OUTPUTS = {"research": ["source"], "script": ["script", "script_txt"], "voice": ["audio_mp3", "audio_wav", "cues"], "srt": ["srt_en", "srt_my"],
-                 "timeline": ["scenes"], "render": ["video"], "qc": ["qc"], "publish": ["metadata", "credits"]}
+                 "timeline": ["scenes"], "render": ["video", "render_provenance"], "qc": ["qc"], "publish": ["metadata", "credits"]}
 
 
 class StageError(RuntimeError):
@@ -437,6 +437,14 @@ def stage_timeline(ctx: Ctx):
     ctx.progress(1.0, "video timeline ready")
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def _asset_map(pid: int) -> dict:
     meta = video_recap.source_for_project(pid)
     path = Path(meta.get("path", "")) if meta else None
@@ -450,6 +458,11 @@ def _asset_map(pid: int) -> dict:
 # ------------------------------------------------------------------------------------------------ render / qc
 def stage_render(ctx: Ctx):
     existing = store.file_path(ctx.pid, "video")
+    source_meta = video_recap.source_for_project(ctx.pid)
+    source_path = Path(source_meta.get("path", "")) if source_meta else None
+    if not source_path or not source_path.is_file() or not core.is_within(source_path, core.DATA_DIR):
+        raise StageError("Original source video is missing; refusing to render or retain an old MP4.", recoverable=False)
+    source_hash = _sha256_file(source_path)
     tl = store.read_json_file(ctx.pid, "scenes")
     cd, srt = cues_doc(ctx.pid), store.file_path(ctx.pid, "srt_en")
     mp3 = store.file_path(ctx.pid, "audio_mp3")
@@ -459,8 +472,18 @@ def stage_render(ctx: Ctx):
     if not tl or tl.get("media_mode") != "video_only" or not video_assets or any(sc.get("asset_id") not in video_assets or sc.get("video_start") is None for sc in tl.get("scenes", [])):
         raise StageError("Video-only render blocked: every scene must reference an analysed moving-video source timestamp; no image/graphic fallback is permitted.", recoverable=False)
     if existing:
-        ctx.log("Existing MP4 is retained only after its timeline passes video-only source checks")
-        return
+        provenance = store.read_json_file(ctx.pid, "render_provenance") or {}
+        valid_existing = (
+            provenance.get("media_mode") == "video_only"
+            and provenance.get("source_sha256") == source_hash
+            and provenance.get("video_sha256") == _sha256_file(existing)
+        )
+        if valid_existing:
+            ctx.log("Existing MP4 retained: source-video and render-provenance hashes match")
+            return
+        ctx.log("Removing an old or unverified MP4; it will be rebuilt from moving source-video clips only", "warn")
+        store.invalidate_kinds(ctx.pid, ["video", "render_provenance"])
+        existing = None
     W, H = core.output_size(ctx.cfg["format"], ctx.cfg["resolution"])
     mode = ctx.cfg.get("burn_subs")
     burn = (mode == "my") or (mode == "en" and srt is not None)
@@ -502,8 +525,15 @@ def stage_render(ctx: Ctx):
     if not out.exists() or out.stat().st_size < 10000:
         raise StageError("Render finished but the MP4 file is missing or empty", recoverable=True)
     shutil.rmtree(wd, ignore_errors=True)
+    if _sha256_file(source_path) != source_hash:
+        out.unlink(missing_ok=True)
+        raise StageError("Source video changed while rendering; discard this MP4 and rerun from analysis.", recoverable=False)
     store.save_file(ctx.pid, "video", out, core.ffprobe_duration(out))
-    ctx.log(f"Rendered {out.name}: {out.stat().st_size / 1e6:.1f} MB in {meta['seconds']}s ({meta['segments']} segment(s)); QC verifies it next")
+    store.write_json_file(ctx.pid, "render_provenance", "render_provenance.json", {
+        "media_mode": "video_only", "source_sha256": source_hash, "video_sha256": _sha256_file(out),
+        "scene_count": len(tl["scenes"]), "created": time.time(),
+    })
+    ctx.log(f"Rendered {out.name}: {out.stat().st_size / 1e6:.1f} MB in {meta['seconds']}s ({meta['segments']} segment(s)); source/render hashes recorded for QC")
 
 
 def stage_qc(ctx: Ctx):
@@ -511,6 +541,15 @@ def stage_qc(ctx: Ctx):
     if not tl or tl.get("media_mode") != "video_only" or any(sc.get("video_start") is None for sc in tl.get("scenes", [])):
         raise StageError("QC blocked: this project was not rendered from analysed moving-video footage.", recoverable=False)
     v = store.file_path(ctx.pid, "video")
+    provenance = store.read_json_file(ctx.pid, "render_provenance") or {}
+    source_meta = video_recap.source_for_project(ctx.pid)
+    source_path = Path(source_meta.get("path", "")) if source_meta else None
+    if (not v or not source_path or not source_path.is_file()
+            or provenance.get("media_mode") != "video_only"
+            or provenance.get("source_sha256") != _sha256_file(source_path)
+            or provenance.get("video_sha256") != _sha256_file(v)):
+        store.invalidate_kinds(ctx.pid, ["video", "render_provenance"])
+        raise StageError("QC blocked: MP4 provenance does not match the current original video. Re-render from source footage.", recoverable=False)
     cd = cues_doc(ctx.pid)
     if not v:
         raise StageError("No video to check", recoverable=False)
