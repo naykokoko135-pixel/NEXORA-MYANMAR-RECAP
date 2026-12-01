@@ -65,17 +65,62 @@ def llm(prompt, system="", json_mode=True, tries=5):
 
 
 def parse_json(t):
-    t = re.sub(r"^```(?:json)?|```$", "", t.strip(), flags=re.M).strip()
-    try:
-        data = json.loads(t)
-    except ValueError:
-        # an answer cut off by the token limit: keep every complete object instead of paying for the whole section again
-        end = t.rfind("}")
-        if t.lstrip().startswith("[") and end > 0:
-            data = json.loads(t[: end + 1].rstrip(", \n") + "]")
-        else:
-            raise
-    return data
+    """Parse provider JSON defensively, including common quote/fence formatting drift.
+
+    The model is asked for JSON mode, but some providers/proxies still return
+    Python-style single-quoted dicts or wrap the payload in prose/Markdown.
+    Only literal data is accepted; never evaluate generated code.
+    """
+    import ast
+
+    raw = str(t or "").strip()
+    raw = re.sub(r"```(?:json)?", "", raw, flags=re.I).replace("```", "").strip()
+    decoder = json.JSONDecoder()
+    errors = []
+
+    # First accept strict JSON, including a payload surrounded by explanatory text.
+    starts = [i for i, ch in enumerate(raw) if ch in "[{"]
+    for start in starts:
+        candidate = raw[start:].strip()
+        try:
+            data, _ = decoder.raw_decode(candidate)
+            return data
+        except (ValueError, TypeError) as exc:
+            errors.append(exc)
+        # Python-literal quoting is a frequent model formatting slip. literal_eval
+        # accepts data structures only (unlike eval), so generated code cannot run.
+        try:
+            data = ast.literal_eval(candidate)
+            if isinstance(data, (list, dict)):
+                return data
+        except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError) as exc:
+            errors.append(exc)
+
+    # A truncated JSON array can still be salvaged without discarding completed
+    # narration items. Decode each complete object in sequence and ignore only
+    # the final incomplete item.
+    array_start = raw.find("[")
+    if array_start >= 0:
+        pos = array_start + 1
+        items = []
+        while pos < len(raw):
+            while pos < len(raw) and raw[pos] in " \\t\\r\\n,":
+                pos += 1
+            if pos >= len(raw) or raw[pos] == "]":
+                break
+            try:
+                item, end = decoder.raw_decode(raw, pos)
+            except (ValueError, TypeError):
+                break
+            if isinstance(item, dict):
+                items.append(item)
+            pos = end
+        if items:
+            return items
+
+    if errors:
+        raise ValueError("AI response did not contain a valid JSON/list literal") from errors[0]
+    raise ValueError("AI response did not contain a JSON object or array")
 
 
 def split_sentences(text):
