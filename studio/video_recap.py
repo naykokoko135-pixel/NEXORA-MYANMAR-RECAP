@@ -4,7 +4,6 @@ Only user-owned, licensed, public-domain or otherwise authorised source videos m
 The module probes the real video stream, submits the complete video (including audio) for multimodal
 analysis, and maps narration scenes to source timestamps. It never creates still-image substitutes.
 """
-import base64
 import json
 import mimetypes
 import os
@@ -20,7 +19,6 @@ from . import store
 
 
 MAX_SOURCE_BYTES = 500 * 1024 * 1024
-MAX_ANALYSIS_FRAMES = 24
 
 
 class VideoSourceError(RuntimeError):
@@ -63,67 +61,6 @@ def probe(path):
         raise VideoSourceError("Video must be at least 5 seconds and 160x120 pixels")
     return {"duration": duration, "width": width, "height": height, "codec": v.get("codec_name", ""),
             "size": p.stat().st_size, "fps": v.get("avg_frame_rate", "")}
-
-
-def _extract_frames(path, duration, workdir):
-    count = min(MAX_ANALYSIS_FRAMES, max(6, int(duration // 12) + 1))
-    times = sorted({round(min(duration - 0.5, max(0.2, duration * i / count)), 2) for i in range(count)})
-    frames = []
-    for i, stamp in enumerate(times):
-        out = Path(workdir) / f"analysis_{i:02d}.jpg"
-        r = subprocess.run(
-            ["ffmpeg", "-y", "-v", "error", "-ss", str(stamp), "-i", str(path), "-frames:v", "1",
-             "-vf", "scale=640:-2", "-q:v", "6", str(out)],
-            capture_output=True, text=True, timeout=30,
-        )
-        if r.returncode == 0 and out.is_file() and out.stat().st_size:
-            frames.append({"time": stamp, "path": out})
-    if len(frames) < 3:
-        raise VideoSourceError("Could not extract enough frames to analyse the video")
-    return frames
-
-
-def _gemini_batch(frames, title):
-    key = os.getenv("GEMINI_API_KEY", "") or config.GEMINI_KEY
-    if not key:
-        raise VideoSourceError("Video analysis needs GEMINI_API_KEY; add it in Render environment settings")
-    model = os.getenv("NEXORA_VISION_MODEL", "gemini-2.5-flash")
-    parts = [{
-        "text": (
-            f"Analyse these sampled frames from the authorised source video '{title}'. "
-            "The timestamp before each image is the exact source-video time in seconds. "
-            "Describe only visible evidence; do not guess names or events not visible. "
-            "Identify recurring visible characters by appearance/role, physical actions, setting, mood, "
-            "and whether the moment is story-important. Return strict JSON only: "
-            '{"frames":[{"time":0,"description":"...","characters":["..."],"actions":["..."],'
-            '"setting":"...","mood":"...","importance":1}],"overall_summary":"..."} '
-            "Keep frame times exactly as supplied. importance is an integer 1-5."
-        )
-    }]
-    for frame in frames:
-        parts.append({"text": f"Source timestamp: {frame['time']} seconds"})
-        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(frame["path"].read_bytes()).decode("ascii")}})
-    try:
-        r = requests.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-            params={"key": key},
-            json={"contents": [{"role": "user", "parts": parts}],
-                  "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json", "maxOutputTokens": 4096}},
-            timeout=180,
-        )
-    except requests.RequestException as exc:
-        raise VideoSourceError(f"Video vision request failed: {str(exc)[:160]}") from exc
-    if r.status_code != 200:
-        raise VideoSourceError(f"Video vision provider returned HTTP {r.status_code}: {r.text[:180]}")
-    try:
-        raw = "".join(x.get("text", "") for x in r.json()["candidates"][0]["content"]["parts"])
-        data = json.loads(raw)
-        rows = data.get("frames", [])
-        if not isinstance(rows, list) or not rows:
-            raise ValueError("empty frame analysis")
-        return rows, str(data.get("overall_summary", ""))
-    except Exception as exc:
-        raise VideoSourceError("Vision model returned invalid scene-analysis JSON") from exc
 
 
 def _analyse_entire_video(path, title, meta):
