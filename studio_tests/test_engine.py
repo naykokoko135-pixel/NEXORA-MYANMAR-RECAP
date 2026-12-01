@@ -292,17 +292,24 @@ class RealPipelineTests(EngineBase):
             config.PLATFORMS["tiktok"] = P
             os.environ.pop("NEXORA_TTS_ENGINES", None)
 
-    def test_too_short_narration_fails_non_recoverably_with_clear_message(self):
+    def test_short_tiktok_narration_is_exported_when_source_cannot_extend(self):
         import os
         os.environ["NEXORA_TTS_ENGINES"] = "espeak"
         try:
             p = self.project(research=dict(fx.SRC))
             pipeline.save_script(p["id"], fx.sections()[:1], provider="fixture")  # ~1 min < TikTok's 4 min minimum
             store.enqueue(p["id"], "tiktok", "voice", trigger="manual")
-            self.engine.start()
-            wait_for(lambda: store.get_row(p["id"])["status"] == "failed", 120)
-            self.assertIn("outside tiktok's 4-7 min range", store.get_row(p["id"])["error"])
-            self.assertIsNone(store.get_file_by_kind(p["id"], "video"))
+            with mock.patch.object(pipeline.script_mod, "extend", return_value=0):
+                self.engine.start()
+                wait_for(lambda: store.get_row(p["id"])["status"] in ("ready_to_publish", "published", "failed"), 240)
+            row = store.get_row(p["id"])
+            self.assertEqual(row["status"], "ready_to_publish", row["error"])
+            self.assertIsNotNone(store.get_file_by_kind(p["id"], "audio_mp3"))
+            self.assertIsNotNone(store.get_file_by_kind(p["id"], "srt_en"))
+            self.assertIsNotNone(store.get_file_by_kind(p["id"], "video"))
+            qc = store.read_json_file(p["id"], "qc")
+            self.assertGreaterEqual(qc["video"]["duration_min"], 0.5)
+            self.assertLess(qc["video"]["duration_min"], 4)
         finally:
             os.environ.pop("NEXORA_TTS_ENGINES", None)
 
