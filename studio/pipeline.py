@@ -552,6 +552,9 @@ def stage_publish(ctx: Ctx):
 
 
 def stage_notify(ctx: Ctx):
+    tl = store.read_json_file(ctx.pid, "scenes")
+    if not tl or tl.get("media_mode") != "video_only" or not store.file_path(ctx.pid, "video"):
+        raise StageError("Notify blocked: no verified video-only recap export is available.", recoverable=False)
     pub = store.read_json_file(ctx.pid, "metadata", {}) or {}
     status = "published" if pub.get("status") in ("uploaded", "verified") else "ready_to_publish"
     store.update_project(ctx.pid, status=status, stage="notify", progress=100, error="")
