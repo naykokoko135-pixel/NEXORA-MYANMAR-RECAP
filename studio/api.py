@@ -901,10 +901,11 @@ async def p_video_source(req):
     if not meta:
         return jr({"ready": False, "durable_storage": object_storage.configured(), "message": "Upload an authorised source video to begin."})
     path = Path(meta.get("path", ""))
+    analysis = await th(store.read_json_file, pid, "video_analysis")
     return jr({"ready": bool(path.is_file() and core.is_within(path, core.DATA_DIR)),
                "title": meta.get("title"), "filename": meta.get("filename"), "duration": meta.get("duration"),
                "width": meta.get("width"), "height": meta.get("height"), "size": meta.get("size"),
-               "license": meta.get("license"), "durable_storage": object_storage.configured(), "analysis_ready": bool(await th(store.read_json_file, pid, "video_analysis"))})
+               "license": meta.get("license"), "durable_storage": object_storage.configured(), "analysis_ready": bool(analysis), "recap_style": (analysis or {}).get("recap_style"), "scene_count": len((analysis or {}).get("frames", []))})
 
 
 @routes.post("/projects/{id}/video-source")
