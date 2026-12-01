@@ -358,10 +358,10 @@ class RealPipelineTests(EngineBase):
         p = self.project(category="3D Animation", country="NL")
         self.attach_video_source(p["id"])
         analysis = store.read_json_file(p["id"], "video_analysis")
-        analysis["video"]["duration"] = 300.0
+        analysis["video"]["duration"] = 180.0
         analysis["frames"] = [
             {**analysis["frames"][i], "time": t, "end": t + 40.0}
-            for i, t in enumerate((0.2, 74.0, 149.0, 224.0, 298.0))
+            for i, t in enumerate((0.2, 44.0, 89.0, 134.0, 178.0))
         ]
         store.write_json_file(p["id"], "video_analysis", "video_analysis.json", analysis)
         sections = [{"title": f"Part {i + 1}", "kind": "story", "items": [{"my": "ဇာတ်ကောင်က လှုပ်ရှားနေသည်။", "en": f"The character moves through scene {i + 1}."}]} for i in range(30)]
