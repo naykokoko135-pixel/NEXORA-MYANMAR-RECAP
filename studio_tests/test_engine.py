@@ -293,7 +293,7 @@ class RealPipelineTests(EngineBase):
             row = store.get_row(p["id"])
             self.assertEqual(row["status"], "ready_to_publish", row["error"])
             kinds = {f["kind"] for f in store.list_files(p["id"], include_internal=True)}
-            self.assertTrue({"source", "script", "script_txt", "audio_mp3", "srt_en", "srt_my", "scenes", "video", "qc", "metadata", "credits"} <= kinds, kinds)
+            self.assertTrue({"source", "script", "script_txt", "audio_mp3", "srt_en", "srt_my", "scenes", "video", "render_provenance", "qc", "metadata", "credits"} <= kinds, kinds)
             v = store.file_path(p["id"], "video")
             from studio import qcx
             W, H = core.output_size("vertical_9_16", "720p")
