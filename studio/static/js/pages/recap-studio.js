@@ -62,7 +62,7 @@ export default async function page(ctx) {
     const cfg = { ...(S.env.platforms[S.platform] || {}) };
     S.form = configForm({ platform: S.platform, env: S.env, config: cfg });
     const v = S.verify;
-    const videoInput = h('input', { type: 'file', accept: 'video/mp4,video/webm,video/quicktime,video/x-matroska,video/avi,video/mpeg' });
+    const videoInput = h('input', { type: 'file', accept: 'video/mp4,video/webm,video/quicktime,video/avi,video/mpeg' });
     const rights = h('input', { type: 'checkbox' });
     const create = async (autostart, btn) => {
       const errs = S.form.validate();
