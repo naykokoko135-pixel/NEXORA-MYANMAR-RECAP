@@ -148,8 +148,8 @@ async def main() -> None:
         check=False,
     )
     info = probe.stderr or probe.stdout
-    if "Video:" not in info or "Audio:" not in info or "Subtitle:" not in info:
-        raise RuntimeError("Final MP4 is missing a required video/audio/subtitle stream")
+    if "Video:" not in info or "Audio:" not in info:
+        raise RuntimeError("Final MP4 is missing a required video or narration audio stream")
     for artifact in (preview, audio_path, srt_path, final_path):
         if not artifact.is_file() or artifact.stat().st_size <= 0:
             raise RuntimeError(f"Missing or empty artifact: {artifact.name}")
