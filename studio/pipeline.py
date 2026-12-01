@@ -201,6 +201,38 @@ def stage_research(ctx: Ctx):
     ctx.progress(1.0, "full-video analysis verified")
 
 
+def save_script(pid: int, sections, provider=None, edited=False) -> dict:
+    row = store.get_row(pid)
+    doc = {"sections": sections, "provider": provider, "edited": edited, "saved": time.time()}
+    store.write_json_file(pid, "script", "script.json", doc)
+    txt = store.project_path(pid) / "script_my.txt"
+    txt.write_text("\n\n".join(f"{s['title']}\n" + " ".join(i["my"] for i in s["items"]) for s in sections), "utf-8")
+    store.save_file(pid, "script_txt", txt)
+    return doc
+
+
+def validate_sections(sections) -> list:
+    if not isinstance(sections, list) or not sections or len(sections) > 60:
+        raise ValueError("sections must be a list of 1-60 sections")
+    out = []
+    for s in sections:
+        if not isinstance(s, dict) or not isinstance(s.get("items"), list):
+            raise ValueError("each section needs a title and items")
+        items = []
+        for it in s["items"]:
+            my, en = str((it or {}).get("my", "")).strip(), str((it or {}).get("en", "")).strip()
+            if not my:
+                continue
+            if len(my) > 800 or len(en) > 600:
+                raise ValueError("a sentence is too long (max 800 Burmese / 600 English characters)")
+            items.append({"my": my, "en": en})
+        if items:
+            out.append({"title": str(s.get("title", "Part"))[:120], "kind": str(s.get("kind", "story"))[:20], "items": items})
+    if not out:
+        raise ValueError("script has no sentences")
+    return out
+
+
 def stage_script(ctx: Ctx):
     doc = script_doc(ctx.pid)
     if doc and doc.get("sections"):
