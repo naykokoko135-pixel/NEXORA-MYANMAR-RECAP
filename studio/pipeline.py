@@ -506,6 +506,9 @@ def stage_render(ctx: Ctx):
     if not source_path or not source_path.is_file() or not core.is_within(source_path, core.DATA_DIR):
         raise StageError("Original source video is missing; refusing to render or retain an old MP4.", recoverable=False)
     source_hash = _sha256_file(source_path)
+    analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
+    if analysis.get("source_sha256") != source_hash:
+        raise StageError("Source video changed after analysis; rerun the full-video research stage before rendering.", recoverable=False)
     tl = store.read_json_file(ctx.pid, "scenes")
     cd, srt = cues_doc(ctx.pid), store.file_path(ctx.pid, "srt_en")
     mp3 = store.file_path(ctx.pid, "audio_mp3")
