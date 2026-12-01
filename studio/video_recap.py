@@ -231,7 +231,7 @@ def analyse(path, title, workdir):
         chunks = [(Path(path), 0.0, 0.0, meta["duration"], meta)]
     else:
         offset, part = 0.0, 0
-        suffix = ".mp4"
+        suffix = ".webm" if Path(path).suffix.lower() == ".webm" else ".mp4"
         while offset < meta["duration"]:
             remaining = meta["duration"] - offset
             length = min(chunk_seconds, remaining)
@@ -249,6 +249,17 @@ def analyse(path, title, workdir):
                    "-c", "copy", "-avoid_negative_ts", "make_zero", str(chunk)]
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
             if result.returncode != 0 or not chunk.is_file() or chunk.stat().st_size < 16:
+                chunk.unlink(missing_ok=True)
+                # Some AVI/MPEG/WebM codecs cannot be copied into the chosen container; transcode only that chunk.
+                chunk = workdir / f"video_part_{part:02d}_transcoded.mp4"
+                fallback = ["ffmpeg", "-y", "-v", "error", "-ss", f"{offset:.3f}", "-i", str(path),
+                            "-t", f"{length + 2.0:.3f}", "-map", "0:v:0", "-map", "0:a?",
+                            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+                            "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(chunk)]
+                result = subprocess.run(fallback, capture_output=True, text=True, timeout=900)
+                actual_start = offset  # re-encoding performs accurate seeking at the requested timestamp
+            if result.returncode != 0 or not chunk.is_file() or chunk.stat().st_size < 16:
+                chunk.unlink(missing_ok=True)
                 raise VideoSourceError(f"Could not split full-length video at {offset:.0f}s for complete analysis")
             chunk_meta = probe(chunk)
             chunks.append((chunk, offset, actual_start, offset + length, chunk_meta))
