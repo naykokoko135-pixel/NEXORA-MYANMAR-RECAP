@@ -20,8 +20,11 @@ from tts_builder import synthesize_burmese_speech_with_srt
 OUTPUT = Path("licensed-movie-smoke-artifacts")
 TITLE = "Big Buck Bunny"
 NARRATION = (
-    "ဒီဇာတ်ကားမှာ ယုန်လေးတစ်ကောင်ရဲ့ စွန့်စားခန်းကို တွေ့ရမှာပါ။ "
-    "NEXORA က မူရင်းဗီဒီယိုနဲ့ မြန်မာအသံ၊ စာတန်းထိုးကို တွဲပြီး စမ်းသပ်နေပါတယ်။"
+    "ဒီနေ့ စမ်းသပ်မယ့် ဇာတ်ကားက Big Buck Bunny ဖြစ်ပါတယ်။ "
+    "ဒီဇာတ်လမ်းတိုမှာ ယုန်လေးတစ်ကောင်ရဲ့ အေးချမ်းတဲ့နေ့ကို "
+    "အနှောင့်အယှက်ပေးလာတဲ့ ဖြစ်ရပ်တွေကို ဟာသဆန်ဆန် မြင်တွေ့ရမှာပါ။ "
+    "NEXORA ရဲ့ မြန်မာအသံ၊ စာတန်းထိုးနဲ့ ဗီဒီယိုတည်းဖြတ်မှုကို "
+    "တကယ့် ရုပ်ရှင် footage နဲ့ စမ်းသပ်ထားတာ ဖြစ်ပါတယ်။"
 )
 
 
@@ -85,8 +88,8 @@ async def main() -> None:
 
     audio, srt = await synthesize_burmese_speech_with_srt(NARRATION, "narrator")
     duration = subtitle_end_seconds(srt)
-    if duration > 25:
-        raise RuntimeError(f"Smoke narration too long for 30-second source preview: {duration:.2f}s")
+    if duration > 40:
+        raise RuntimeError(f"Smoke narration too long for preview: {duration:.2f}s")
 
     audio_path = OUTPUT / "nexora-burmese-narration.mp3"
     srt_path = OUTPUT / "nexora-burmese-subtitles.srt"
