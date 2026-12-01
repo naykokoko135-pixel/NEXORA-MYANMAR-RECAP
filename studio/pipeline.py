@@ -87,7 +87,7 @@ def validate_source(src: dict, platform: str) -> list[dict]:
     if src.get("catalog") == "TVmaze":
         animated = "anime" in genres
     checks = [
-        {"name": "not an Indian title", "ok": country not in INDIA, "detail": f"origin: {country or 'unknown'}"},
+        {"name": "not an Indian title / origin verified", "ok": country not in INDIA and (bool(country) or bool(src.get("wiki_url"))), "detail": f"origin: {country or 'unknown — verify title origin'}"},
         {"name": "category is allowed", "ok": cat in core.CATEGORIES, "detail": cat or "missing"},
         {"name": "verified factual source found", "ok": bool(src.get("wiki_url")) or (bool(src.get("video_analysis_ready")) and len(src.get("video_story_notes", "")) >= 500), "detail": src.get("wiki_url") or "full-video AI analysis"},
         {"name": "enough factual source text", "ok": len(src.get("plot", "")) >= (1200 if platform == "tiktok" else 600) and
@@ -182,7 +182,8 @@ def stage_research(ctx: Ctx):
     src["plot"] = (src.get("plot", "") + video_context)[:24000]
     if not src.get("intro"):
         src["intro"] = analysis.get("overall_summary", "")
-    src["sources"] = list(dict.fromkeys([*src.get("sources", []), "User-provided source video", "Gemini full-video analysis"]))
+    existing_sources = src.get("sources") if isinstance(src.get("sources"), list) else []
+    src["sources"] = list(dict.fromkeys([*existing_sources, "User-provided source video", "Gemini full-video analysis"]))
 
     view = source_view(src, ctx.platform)
     bad = [c for c in view["checks"] if not c["ok"]]
