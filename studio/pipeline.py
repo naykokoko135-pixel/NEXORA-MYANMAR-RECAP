@@ -602,8 +602,14 @@ def stage_publish(ctx: Ctx):
     if not tl or tl.get("media_mode") != "video_only":
         raise StageError("Publish blocked: only video-only recap exports may be published.", recoverable=False)
     v = store.file_path(ctx.pid, "video")
-    if not v:
-        raise StageError("No video to publish", recoverable=False)
+    provenance = store.read_json_file(ctx.pid, "render_provenance") or {}
+    source_meta = video_recap.source_for_project(ctx.pid)
+    source_path = Path(source_meta.get("path", "")) if source_meta else None
+    if (not v or not source_path or not source_path.is_file()
+            or provenance.get("media_mode") != "video_only"
+            or provenance.get("source_sha256") != _sha256_file(source_path)
+            or provenance.get("video_sha256") != _sha256_file(v)):
+        raise StageError("Publish blocked: this MP4 has no matching original-video render provenance. Re-run QC from the authorised source video.", recoverable=False)
     project = store.get_project(ctx.pid, with_files=False)
     # Recap scenes use only the uploaded source video; legacy still-image assets are never credited as footage.
     source_meta = video_recap.source_for_project(ctx.pid) or {}
