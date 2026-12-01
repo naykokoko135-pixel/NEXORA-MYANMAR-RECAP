@@ -322,7 +322,7 @@ class RealPipelineTests(EngineBase):
                     "frames": frames, "overall_summary": "Synthetic moving test footage.",
                     "story_notes": "Synthetic moving test footage for automated renderer tests. " * 12,
                     "recap_style": "comedy", "visual_medium": "3d_animation", "audio_notes": "A synthetic tone and no dialogue.",
-                    "analysis_segments": 1, "analysis_method": "Gemini full-video multimodal visual and audio analysis"}
+                    "analysis_segments": 1, "analysis_method": "Gemini full-video multimodal visual and audio analysis", "title_match": "yes", "title_evidence": "Synthetic source fixture matches the test title"}
         analysis["source_sha256"] = pipeline._sha256_file(source)
         store.write_json_file(pid, "video_analysis", "video_analysis.json", analysis)
 
