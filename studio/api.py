@@ -891,14 +891,95 @@ async def vs_put(req):
     return jr(await th(settings.update_voice_settings, await body(req)))
 
 
+
+# ------------------------------------------------------------------------------------------------ source video (video-only recap input)
+@routes.get("/projects/{id}/video-source")
+async def p_video_source(req):
+    pid = pid_of(req)
+    meta = await th(store.read_json_file, pid, "source_video")
+    if not meta:
+        return jr({"ready": False, "message": "Upload an authorised source video to begin."})
+    path = Path(meta.get("path", ""))
+    return jr({"ready": bool(path.is_file() and core.is_within(path, core.DATA_DIR)),
+               "title": meta.get("title"), "filename": meta.get("filename"), "duration": meta.get("duration"),
+               "width": meta.get("width"), "height": meta.get("height"), "size": meta.get("size"),
+               "license": meta.get("license"), "analysis_ready": bool(await th(store.read_json_file, pid, "video_analysis"))})
+
+
+@routes.post("/projects/{id}/video-source")
+async def p_video_source_upload(req):
+    limit(req, "video_upload", 3, 3600)
+    pid = pid_of(req)
+    if db.one("SELECT 1 FROM jobs WHERE project_id=? AND status IN ('queued','running')", (pid,)):
+        raise ApiError(409, "Stop the active project job before replacing its source video", "project_busy")
+    if not (req.content_type or "").startswith("multipart/"):
+        raise ApiError(400, "multipart/form-data required", "invalid")
+    reader = await req.multipart()
+    fields, target, size, header = {}, None, 0, b""
+    project_dir = await th(store.project_path, pid)
+    project_dir.mkdir(parents=True, exist_ok=True)
+    temp = project_dir / "source_video.uploading"
+    try:
+        while True:
+            part = await reader.next()
+            if part is None:
+                break
+            if part.name == "file":
+                filename = security.safe_name(part.filename or "source-video")
+                with temp.open("wb") as out:
+                    while True:
+                        chunk = await part.read_chunk(256 * 1024)
+                        if not chunk:
+                            break
+                        size += len(chunk)
+                        if size > 500 * 1024 * 1024:
+                            raise ApiError(413, "Video exceeds the 500 MB upload limit", "too_large")
+                        if len(header) < 32:
+                            header += chunk[:32 - len(header)]
+                        out.write(chunk)
+                target = filename
+            elif part.name:
+                fields[part.name] = (await part.text())[:500]
+        if not target or not size:
+            raise ApiError(400, "No video file uploaded", "invalid")
+        if fields.get("declaration") != "yes":
+            raise ApiError(400, "Confirm that you own this video or have permission to edit and publish it (declaration=yes)", "rights_declaration_required")
+        kind = security.sniff_video(header)
+        if not kind:
+            raise ApiError(400, "Unsupported video container. Use MP4, MOV, MKV, WebM, AVI or MPEG.", "invalid_video")
+        ext = {"mp4": "mp4", "webm-mkv": "mkv", "avi": "avi", "mpeg": "mpg"}[kind]
+        final_path = project_dir / f"source_video.{ext}"
+        if final_path.exists():
+            final_path.unlink()
+        temp.replace(final_path)
+        from . import video_recap
+        try:
+            meta = await th(video_recap.probe, final_path)
+        except video_recap.VideoSourceError as exc:
+            final_path.unlink(missing_ok=True)
+            raise ApiError(422, str(exc), "invalid_video")
+        # A new source invalidates every derived stage; never leave an old recap attached to new footage.
+        await th(store.invalidate_kinds, pid, ["video_analysis", "script", "script_txt", "audio_mp3", "audio_wav", "cues",
+                                                "srt_en", "srt_my", "scenes", "editing_plan", "video", "qc", "metadata", "credits"])
+        record = {"path": str(final_path), "filename": target, "title": str(fields.get("title") or target)[:160],
+                  "license": "User-declared authorised use", "attribution": str(fields.get("attribution", ""))[:300],
+                  "attribution_required": bool(fields.get("attribution")), "rights_declaration": True, **meta}
+        await th(store.write_json_file, pid, "source_video", "source_video.json", record)
+        await th(db.audit, "admin", "source_video_upload", f"project={pid}; size={size}; filename={target}")
+        return jr({"ok": True, "video": {"filename": target, "duration": meta["duration"], "width": meta["width"],
+                                           "height": meta["height"], "size": size, "message": "Source video saved. Run the recap to start AI scene analysis."}}, 201)
+    finally:
+        temp.unlink(missing_ok=True)
+
 # ------------------------------------------------------------------------------------------------ assets
 @routes.get("/assets/policy")
 async def as_policy(req):
-    return jr({"allowed_licenses": assets_mod.ALLOWED_LICENSES, "rules": assets_mod.RULES})
+    return jr({"allowed_licenses": [], "rules": ["Recap footage is video-only. Still images, posters and generated graphics are not accepted as scene media.", "Upload a source video that you own or are authorised to edit and publish."]})
 
 
 @routes.get("/assets/search")
 async def as_search(req):
+    raise ApiError(410, "Still-image asset search is disabled for recap projects. Upload an authorised source video instead.", "video_only")
     limit(req, "assets", 30)
     q = req.query.get("q", "").strip()
     if not (2 <= len(q) <= 120):
@@ -914,6 +995,7 @@ async def as_search(req):
 
 @routes.post("/projects/{id}/assets")
 async def as_add(req):
+    raise ApiError(410, "Still-image assets are disabled for recap projects. Upload an authorised source video instead.", "video_only")
     limit(req, "assets", 30)
     pid, d = pid_of(req), await body(req)
     try:
@@ -927,6 +1009,7 @@ async def as_add(req):
 
 @routes.post("/projects/{id}/assets/upload")
 async def as_upload(req):
+    raise ApiError(410, "Image uploads are disabled for recap projects. Upload an authorised source video instead.", "video_only")
     limit(req, "upload", 20)
     pid = pid_of(req)
     f, data = await _read_upload(req)
@@ -1151,7 +1234,7 @@ async def root_redirect(req):
 
 
 def build_api_app() -> web.Application:
-    app = web.Application(middlewares=[headers_mw, guard], client_max_size=security.MAX_UPLOAD_BYTES + 1024 * 1024)
+    app = web.Application(middlewares=[headers_mw, guard], client_max_size=520 * 1024 * 1024)
     app.add_routes(routes)
     return app
 
