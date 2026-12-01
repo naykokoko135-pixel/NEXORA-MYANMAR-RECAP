@@ -380,7 +380,7 @@ def stage_voice(ctx: Ctx):
     store.write_json_file(ctx.pid, "cues", "cues.json", {"cues": res["timeline"], "duration": res["duration"], "engine": res["engine"], "quality": res["quality"],
                                                            "voice": res["voice"], "notes": res["notes"]})
     shutil.rmtree(wd, ignore_errors=True)
-    a = qcx.check_audio(out_mp3, ctx.platform, res["duration"])
+    a = qcx.check_audio(out_mp3, ctx.platform, res["duration"], limits=P)
     for w in a.get("warnings", []):
         ctx.log("Audio warning: " + w, "warn")
     if not a["ok"]:
