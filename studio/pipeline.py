@@ -262,13 +262,17 @@ def validate_sections(sections) -> list:
 
 
 def stage_script(ctx: Ctx):
+    analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
+    source_minutes = float((analysis.get("video") or {}).get("duration", 0) or 0) / 60.0
+    source_target = max(0.5, source_minutes * 0.65) if source_minutes else float(ctx.cfg["target_min"])
+    target_min = min(float(ctx.cfg["target_min"]), source_target)
     doc = script_doc(ctx.pid)
     if doc and doc.get("sections"):
         existing_minutes = script_stats(doc["sections"])["est_minutes"]
         # A previous short TikTok draft should not permanently block regeneration after
         # the duration-buffer fix. Preserve human edits; regenerate only AI drafts.
-        if ctx.platform == "tiktok" and not doc.get("edited") and doc.get("provider") != "fixture" and existing_minutes < 4.5:
-            ctx.log(f"Existing TikTok script is only ~{existing_minutes:.1f} min; regenerating with a 6.5 min target buffer")
+        if ctx.platform == "tiktok" and target_min >= 4.5 and not doc.get("edited") and doc.get("provider") != "fixture" and existing_minutes < 4.5:
+            ctx.log(f"Existing TikTok script is only ~{existing_minutes:.1f} min; regenerating to the source-supported target")
         else:
             ctx.log("Script already exists" + (" (manually edited)" if doc.get("edited") else "") + "; keeping it")
             ctx.progress(1.0, "script ready")
@@ -277,10 +281,6 @@ def stage_script(ctx: Ctx):
     if not src:
         raise StageError("No verified research for this project; run the research stage first", recoverable=False)
     providers.install_script_hook()
-    analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
-    source_minutes = float((analysis.get("video") or {}).get("duration", 0) or 0) / 60.0
-    source_target = max(0.5, source_minutes * 0.65) if source_minutes else float(ctx.cfg["target_min"])
-    target_min = min(float(ctx.cfg["target_min"]), source_target)
     if target_min < float(ctx.cfg["target_min"]):
         ctx.log(f"Source video is {source_minutes:.1f} min; adapting narration target to {target_min:.1f} min so footage is not looped or repeated")
     ctx.log(f"Generating Burmese script (~{target_min:.1f} min) with AI provider router")
