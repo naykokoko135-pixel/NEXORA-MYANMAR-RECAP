@@ -111,7 +111,8 @@ def _clip(args):
             vf.append(f"drawtext=fontfile={base.FONT}:text='{_esc(label)}':fontsize={int(fs * 1.25)}:fontcolor=white:borderw=3:bordercolor=black@0.6:"
                       f"x=(w-tw)/2:y='h*0.30+(1-min(1,t/0.7))*h*0.06':alpha='if(lt(t,0.7),t/0.7,if(gt(t,{hold:.2f}),max(0,({hold + 0.6:.2f}-t)/0.6),1))':enable='lt(t,{hold + 0.6:.2f})'")
         if asset and asset.get("attribution_required"):
-            credit = ascii_safe(f"Video: {asset.get('title', '')} - {asset.get('attribution', '')} ({asset.get('license', '')})", 110)
+            credit_kind = "Video" if asset.get("media_type") == "video" else "Image"
+            credit = ascii_safe(f"{credit_kind}: {asset.get('title', '')} - {asset.get('attribution', '')} ({asset.get('license', '')})", 110)
             vf += ["drawbox=x=0:y=ih*0.90:w=iw:h=ih*0.045:color=black@0.55:t=fill",
                    f"drawtext=fontfile={base.FONT}:text='{_esc(credit)}':fontsize={max(12, int(fs * 0.38))}:fontcolor=white@0.9:x=w*0.02:y=h*0.905"]
     done_w = sc["end"] / max(total, 1)
