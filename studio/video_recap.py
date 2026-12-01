@@ -140,7 +140,7 @@ Describe what each important character does, why the visible action matters, the
 story turning points, and transitions between scenes. Distinguish clearly between directly visible/audible facts and uncertain interpretation.
 Return strict JSON only with this schema:
 {{"title_match":"yes|no|uncertain","title_evidence":"brief evidence for whether the video matches the requested title",
-"overall_summary":"chronological summary of the actual video","characters":[{{"label":"stable visible identity","evidence":"how identified"}}],
+"overall_summary":"chronological summary of the actual video","characters":[{{"label":"stable visible identity","role":"role supported by footage","motivation":"explicitly supported or cautious inference; otherwise unknown","evidence":"how identified"}}],
 "scenes":[{{"start":0.0,"end":20.0,"description":"what happens in this exact interval","characters":["..."],
 "actions":["..."],"dialogue":"brief paraphrase of audible dialogue or empty","setting":"...","mood":"...",
 "importance":1,"certainty":"high|medium|low"}}],
@@ -349,7 +349,7 @@ def analyse(path, title, workdir):
         for x in clean
     )
     characters = [
-        {"label": str(x.get("label", "Character"))[:120], "evidence": str(x.get("evidence", ""))[:500]}
+        {"label": str(x.get("label", "Character"))[:120], "role": str(x.get("role", "unknown"))[:300], "motivation": str(x.get("motivation", "unknown"))[:300], "evidence": str(x.get("evidence", ""))[:500]}
         for x in _list(data.get("characters")) if isinstance(x, dict)
     ][:40]
     story_sequence = [str(x)[:700] for x in _list(data.get("story_sequence"))[:100] if str(x).strip()]
