@@ -64,15 +64,25 @@ class SubtitleTextTests(unittest.TestCase):
 class VideoFrameSelectionTests(unittest.TestCase):
     def test_sparse_frames_are_distributed_across_many_narration_scenes(self):
         frames = [{"time": i * 25.0, "description": f"character action scene {i}", "importance": 3} for i in range(5)]
-        chosen, previous = [], -1.0
+        chosen, video_starts, previous, last_start = [], [], -1.0, -1.0
         for i in range(30):
             expected = i / 29 * 100.0
             frame = video_recap.choose_frame({"en": "the and was", "my": ""}, frames, expected_time=expected,
                                              after_time=previous, remaining_scenes=29 - i)
-            chosen.append(float(frame["time"]))
-            previous = float(frame["time"])
+            chosen_time = float(frame["time"])
+            chosen.append(chosen_time)
+            previous = chosen_time
+            clip_len, source_duration = 2.0, 100.0
+            max_start = max(0.0, source_duration - clip_len - 0.05)
+            window = max(20.0, source_duration * 0.02)
+            matched = max(expected - window, min(chosen_time, expected + window))
+            min_step = min(2.0, max(0.5, clip_len * 0.25))
+            start = min(max_start, max(0.0, matched - 1.0, last_start + min_step))
+            video_starts.append(start)
+            last_start = start
         self.assertGreater(len(set(chosen)), 1, chosen)
         self.assertEqual(chosen, sorted(chosen), chosen)
+        self.assertGreater(len(set(video_starts)), 1, video_starts)
 
 
 class SegmentedRenderTests(unittest.TestCase):
