@@ -197,16 +197,22 @@ def validate_sections(sections) -> list:
 def stage_script(ctx: Ctx):
     doc = script_doc(ctx.pid)
     if doc and doc.get("sections"):
-        ctx.log("Script already exists" + (" (manually edited)" if doc.get("edited") else "") + "; keeping it")
-        ctx.progress(1.0, "script ready")
-        return
+        existing_minutes = script_stats(doc["sections"])["est_minutes"]
+        # A previous short TikTok draft should not permanently block regeneration after
+        # the duration-buffer fix. Preserve human edits; regenerate only AI drafts.
+        if ctx.platform == "tiktok" and not doc.get("edited") and existing_minutes < 4.5:
+            ctx.log(f"Existing TikTok script is only ~{existing_minutes:.1f} min; regenerating with a 6.5 min target buffer")
+        else:
+            ctx.log("Script already exists" + (" (manually edited)" if doc.get("edited") else "") + "; keeping it")
+            ctx.progress(1.0, "script ready")
+            return
     src = store.research_of(ctx.pid)
     if not src:
         raise StageError("No verified research for this project; run the research stage first", recoverable=False)
     providers.install_script_hook()
     ctx.log(f"Generating Burmese script (~{ctx.cfg['target_min']} min) with AI provider router")
     try:
-        sections = script_mod.generate(src, ctx.platform, ctx.cfg["target_min"], ctx.log, store=_SectionStore(ctx.pid))
+        sections = script_mod.generate(src, ctx.platform, script_mod.effective_target_minutes(ctx.platform, ctx.cfg["target_min"]), ctx.log, store=_SectionStore(ctx.pid))
     except providers.QuotaPause as e:
         n = store.script_sections_count(ctx.pid)
         raise StagePause(e.until, f"AI quota reached; {n} script section(s) saved, resuming {core.fmt_bkk(e.until)}")
