@@ -130,7 +130,7 @@ Return strict JSON only with this schema:
 "actions":["..."],"dialogue":"brief paraphrase of audible dialogue or empty","setting":"...","mood":"...",
 "importance":1,"certainty":"high|medium|low"}}],
 "story_sequence":["ordered event 1","ordered event 2"],
-"recap_style":"best-fit style such as action, mystery, romance, drama, horror, comedy, adventure, mixed",
+"recap_style":"best-fit style such as action, mystery, romance, drama, horror, comedy, adventure, mixed",\n"visual_medium":"live_action|anime|2d_cartoon|3d_animation|mixed|unknown",
 "audio_notes":"music, effects, spoken language and notable audio cues"}}
 Use source timestamps in seconds. Include as many meaningful scenes as possible (target 20-40 for this analysis segment), merge only repetitive shots, and cover the full beginning, middle and ending. importance must be integer 1-5."""
         response = requests.post(
@@ -191,7 +191,7 @@ def analyse(path, title, workdir):
             chunks.append((chunk, offset, chunk_meta))
             offset += length
             part += 1
-    all_scenes, all_summaries, all_characters, all_story, all_audio, all_styles = [], [], [], [], [], []
+    all_scenes, all_summaries, all_characters, all_story, all_audio, all_styles, all_media = [], [], [], [], [], [], []
     for index, (chunk_path, offset, chunk_meta) in enumerate(chunks):
         try:
             data, _remote_name = _analyse_entire_video(chunk_path, f"{title} (video segment {index + 1}/{len(chunks)})", chunk_meta)
@@ -214,9 +214,12 @@ def analyse(path, title, workdir):
             all_audio.append(str(data["audio_notes"]))
         if data.get("recap_style"):
             all_styles.append(str(data["recap_style"]))
+        if data.get("visual_medium"):
+            all_media.append(str(data["visual_medium"]))
     data = {"scenes": all_scenes, "overall_summary": " ".join(all_summaries),
             "characters": all_characters, "story_sequence": all_story, "audio_notes": " ".join(all_audio),
-            "recap_style": all_styles[0] if all_styles and len(set(all_styles)) == 1 else "mixed"}
+            "recap_style": all_styles[0] if all_styles and len(set(all_styles)) == 1 else "mixed",
+            "visual_medium": all_media[0] if all_media and len(set(all_media)) == 1 else "mixed"}
     clean = []
     for row in data.get("scenes", []):
         try:
@@ -253,6 +256,7 @@ def analyse(path, title, workdir):
                    f"\nORDERED STORY EVENTS:\n" + "\n".join(str(x) for x in _list(data.get("story_sequence"))[:100]))
     return {"video": meta, "title": title, "frames": clean, "overall_summary": str(data.get("overall_summary", ""))[:5000],
             "story_notes": story_notes[:24000], "recap_style": str(data.get("recap_style", "mixed"))[:80],
+            "visual_medium": str(data.get("visual_medium", "unknown"))[:40],
             "audio_notes": str(data.get("audio_notes", ""))[:1200], "remote_file_deleted": True,
             "analysis_segments": len(chunks), "analysis_method": "Gemini full-video multimodal visual and audio analysis"}
 
