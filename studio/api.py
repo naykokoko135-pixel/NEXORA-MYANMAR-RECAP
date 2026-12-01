@@ -17,15 +17,12 @@ from pathlib import Path
 from aiohttp import web
 
 from .base import research as research_mod, state as legacy_state
-from . import assets as assets_mod, core, db, editing, edit_package, kaggle_render, notifier, object_storage, pipeline, providers, publisher, quota, security, settings, store, voice, worker
+from . import assets as assets_mod, core, db, editing, edit_package, kaggle_render, notifier, object_storage, pipeline, providers, publisher, quota, security, settings, store, voice, worker, video_recap
 
 STATIC = Path(__file__).parent / "static"
 
-_VIDEO_UPLOAD_LOCKS = {}
-
 def _video_upload_lock(project_id: int):
-    loop = asyncio.get_running_loop()
-    return _VIDEO_UPLOAD_LOCKS.setdefault((id(loop), int(project_id)), asyncio.Lock())
+    return video_recap.project_upload_lock(project_id)
 
 PUBLIC = {"/auth/login", "/auth/session", "/health"}
 routes = web.RouteTableDef()
@@ -418,9 +415,8 @@ async def p_delete(req):
 async def p_run(req):
     pid = pid_of(req)
     lock = _video_upload_lock(pid)
-    if lock.locked():
+    if not lock.acquire(blocking=False):
         raise ApiError(409, "A source video upload is in progress; retry after it finishes", "video_upload_busy")
-    await lock.acquire()
     try:
         d = await body(req) if req.can_read_body else {}
         job = await th(worker.enqueue_from_stage, pid, d.get("from_stage") or "research", "manual", bool(d.get("force")))
@@ -478,9 +474,8 @@ async def s_put(req):
 async def s_regen(req):
     pid = pid_of(req)
     lock = _video_upload_lock(pid)
-    if lock.locked():
+    if not lock.acquire(blocking=False):
         raise ApiError(409, "A source-video upload is in progress", "video_upload_busy")
-    await lock.acquire()
     try:
         job = await th(worker.enqueue_from_stage, pid, "script", "manual", True)
     finally:
@@ -737,9 +732,8 @@ async def j_get(req):
 async def j_retry(req):
     j = _jid(req)
     lock = _video_upload_lock(j["project_id"])
-    if lock.locked():
+    if not lock.acquire(blocking=False):
         raise ApiError(409, "A source-video upload is in progress", "video_upload_busy")
-    await lock.acquire()
     try:
         job = await th(worker.retry_job, j["id"])
     finally:
@@ -943,11 +937,12 @@ async def p_video_source_upload(req):
     limit(req, "video_upload", 3, 3600)
     pid = pid_of(req)
     lock = _video_upload_lock(pid)
-    if lock.locked():
+    if not lock.acquire(blocking=False):
         raise ApiError(409, "Another source-video upload or project start is already in progress", "video_upload_busy")
-    await lock.acquire()
     temp = None
     try:
+        if db.one("SELECT 1 FROM jobs WHERE project_id=? AND status IN ('queued','running')", (pid,)):
+            raise ApiError(409, "A project job is already queued or running; wait before replacing its source video", "project_busy")
         if not (req.content_type or "").startswith("multipart/"):
             raise ApiError(400, "multipart/form-data required", "invalid")
         reader = await req.multipart()
