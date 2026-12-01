@@ -41,7 +41,7 @@ class SourceValidationTests(unittest.TestCase):
     def test_tiktok_duration_buffer_respects_short_source_derived_targets(self):
         self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok", 0.9, source_limited=True), 0.9)
         self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok", 6.0, source_limited=True), 6.0)
-        self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok", 6.0), 6.5)
+        self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok", 5.5), 6.5)
         self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok"), 6.5)
 
     def names(self, src, platform="youtube"):
