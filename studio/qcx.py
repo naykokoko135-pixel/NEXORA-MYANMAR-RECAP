@@ -37,9 +37,9 @@ def _run(cmd, timeout=900):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
 
-def check_audio(path, platform, duration) -> dict:
+def check_audio(path, platform, duration, limits=None) -> dict:
     issues, warn = [], []
-    P = config.PLATFORMS[platform]
+    P = limits or config.PLATFORMS[platform]
     p = Path(path)
     if not p.exists() or p.stat().st_size < 5000:
         return {"ok": False, "issues": ["narration file missing or empty"], "warnings": []}
