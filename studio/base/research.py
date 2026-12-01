@@ -191,8 +191,13 @@ def verify(c, platform):
     intro, secs = split_sections(text)
     plot = "\n".join(v for k, v in secs.items() if k in PLOT_KEYS or k.startswith("plot"))
     extras = {k: v for k, v in secs.items() if k in EXTRA_KEYS and v}
-    total = len(plot) + len(intro) + sum(len(v) for v in extras.values())
-    if len(plot) < 600 or total < config.PLATFORMS[platform]["min_source"]:
+    # TikTok narration uses only intro + chronological plot; extras (cast/production/
+    # reception) are not counted as story evidence and cannot qualify a thin plot.
+    total = len(plot) + len(intro)
+    if platform != "tiktok":
+        total += sum(len(v) for v in extras.values())
+    min_plot = 1200 if platform == "tiktok" else 600
+    if len(plot) < min_plot or total < config.PLATFORMS[platform]["min_source"]:
         return None  # not enough factual source to write a truthful script
     return {**c, "wiki_title": wt, "wiki_url": "https://en.wikipedia.org/wiki/" + wt.replace(" ", "_"),
             "intro": intro, "plot": plot, "extras": extras, "views": pageviews(wt),
