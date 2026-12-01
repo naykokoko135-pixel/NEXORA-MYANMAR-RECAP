@@ -950,15 +950,14 @@ async def p_video_source_upload(req):
             raise ApiError(400, "Unsupported video container. Use MP4, MOV, MKV, WebM, AVI or MPEG.", "invalid_video")
         ext = {"mp4": ("mov" if ext_hint == ".mov" else "mp4"), "webm-mkv": ("webm" if file_mime == "video/webm" or ext_hint == ".webm" else "mkv"), "avi": "avi", "mpeg": "mpg"}[kind]
         final_path = project_dir / f"source_video.{ext}"
+        from . import video_recap
+        try:
+            meta = await th(video_recap.probe, temp)
+        except video_recap.VideoSourceError as exc:
+            raise ApiError(422, str(exc), "invalid_video")
         if final_path.exists():
             final_path.unlink()
         temp.replace(final_path)
-        from . import video_recap
-        try:
-            meta = await th(video_recap.probe, final_path)
-        except video_recap.VideoSourceError as exc:
-            final_path.unlink(missing_ok=True)
-            raise ApiError(422, str(exc), "invalid_video")
         # A new source invalidates every derived stage; never leave an old recap attached to new footage.
         await th(store.invalidate_kinds, pid, ["video_analysis", "source_video_media", "script", "script_txt", "audio_mp3", "audio_wav", "cues",
                                                 "srt_en", "srt_my", "scenes", "editing_plan", "video", "qc", "metadata", "credits"])
