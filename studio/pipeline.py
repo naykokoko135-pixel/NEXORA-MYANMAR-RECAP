@@ -200,7 +200,7 @@ def stage_script(ctx: Ctx):
         existing_minutes = script_stats(doc["sections"])["est_minutes"]
         # A previous short TikTok draft should not permanently block regeneration after
         # the duration-buffer fix. Preserve human edits; regenerate only AI drafts.
-        if ctx.platform == "tiktok" and not doc.get("edited") and existing_minutes < 4.5:
+        if ctx.platform == "tiktok" and not doc.get("edited") and doc.get("provider") != "fixture" and existing_minutes < 4.5:
             ctx.log(f"Existing TikTok script is only ~{existing_minutes:.1f} min; regenerating with a 6.5 min target buffer")
         else:
             ctx.log("Script already exists" + (" (manually edited)" if doc.get("edited") else "") + "; keeping it")
