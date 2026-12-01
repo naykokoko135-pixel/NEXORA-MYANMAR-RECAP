@@ -1,4 +1,5 @@
 import json
+import hashlib
 import shutil
 import subprocess
 import time
@@ -318,7 +319,10 @@ class RealPipelineTests(EngineBase):
             {"time": 108.0, "end": 132.0, "description": "The moving test pattern changes colour and direction.", "characters": [], "actions": ["changes", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 2, "certainty": "high"},
             {"time": 156.0, "end": 179.5, "description": "The final moving shapes cross the frame and fade.", "characters": [], "actions": ["cross", "fade"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 3, "certainty": "high"},
         ]
-        analysis = {"path_size": source.stat().st_size, "video": {k: meta[k] for k in ("duration", "width", "height", "codec", "size", "fps")},
+        with source.open("rb") as source_file:
+            source_sha256 = hashlib.file_digest(source_file, "sha256").hexdigest()
+        analysis = {"path_size": source.stat().st_size, "source_sha256": source_sha256,
+                    "video": {k: meta[k] for k in ("duration", "width", "height", "codec", "size", "fps")},
                     "frames": frames, "overall_summary": "Synthetic moving test footage.",
                     "story_notes": "Synthetic moving test footage for automated renderer tests. " * 12,
                     "recap_style": "comedy", "visual_medium": "3d_animation", "audio_notes": "A synthetic tone and no dialogue.",
