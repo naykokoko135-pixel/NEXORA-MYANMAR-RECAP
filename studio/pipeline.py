@@ -83,7 +83,9 @@ def validate_source(src: dict, platform: str) -> list[dict]:
     """Concrete, user-visible checks. A title is accepted only when every check passes."""
     cat, country = src.get("category") or "", str(src.get("country") or "")
     genres = [str(g).lower() for g in (src.get("genres") or [])]
-    animated = cat in ("Anime", "Donghua", "Cartoon", "3D Animation") or "16" in genres or "animation" in genres or src.get("hint") == "anime" or src.get("catalog") in ("AniList", "Jikan/MyAnimeList", "Blender Open Movies")
+    animated = "16" in genres or "animation" in genres or src.get("hint") == "anime" or src.get("catalog") in ("AniList", "Jikan/MyAnimeList", "Blender Open Movies") or src.get("visual_medium") in ("anime", "2d_cartoon", "3d_animation")
+    if src.get("visual_medium") == "live_action":
+        animated = False
     if src.get("catalog") == "TVmaze":
         animated = "anime" in genres
     checks = [
@@ -106,7 +108,7 @@ def validate_source(src: dict, platform: str) -> list[dict]:
     if cat == "Drama" and genres and src.get("catalog") == "TVmaze":
         checks.append({"name": "Drama has the Drama genre", "ok": "drama" in genres, "detail": ", ".join(genres)})
     if cat == "International Movies":
-        checks.append({"name": "live-action category excludes animation", "ok": "16" not in genres and "animation" not in genres, "detail": ""})
+        checks.append({"name": "live-action category excludes animation", "ok": not animated, "detail": src.get("visual_medium") or ", ".join(genres)})
     return checks
 
 
@@ -168,6 +170,7 @@ def stage_research(ctx: Ctx):
     src["sources"] = src.get("sources") if isinstance(src.get("sources"), list) else []
 
     src["recap_style"] = analysis.get("recap_style", "mixed")
+    src["visual_medium"] = analysis.get("visual_medium", "unknown")
     src["video_analysis_ready"] = True
     src["video_story_notes"] = analysis.get("story_notes", "")
     src["source_video_url"] = source_meta.get("source_url", "")
