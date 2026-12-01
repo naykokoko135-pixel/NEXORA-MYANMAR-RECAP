@@ -251,4 +251,23 @@ def analyse(path, title, workdir):
     return {"video": meta, "title": title, "frames": clean, "overall_summary": str(data.get("overall_summary", ""))[:5000],
             "story_notes": story_notes[:24000], "recap_style": str(data.get("recap_style", "mixed"))[:80],
             "audio_notes": str(data.get("audio_notes", ""))[:1200], "remote_file_deleted": True,
-            "analysis_method": "Gemini full-video multimodal visual and audio analysis"}
+            "analysis_method": "Gemini full-video multimodal visual and audio analysis"}def choose_frame(scene, frames, expected_time=None, after_time=-1.0):
+    """Match a narration scene to a relevant source moment while preserving chronological flow."""
+    text = (str(scene.get("en", "")) + " " + str(scene.get("my", ""))).lower()
+    words = {w for w in re.findall(r"[a-z0-9]{3,}", text)}
+    if not frames:
+        raise VideoSourceError("No analysed source-video scenes are available")
+    pool = [f for f in frames if float(f.get("time", 0)) >= after_time]
+    if not pool:
+        pool = frames
+    ranked = []
+    for i, frame in enumerate(pool):
+        desc = " ".join([frame.get("description", ""), *frame.get("characters", []), *frame.get("actions", []),
+                         frame.get("dialogue", ""), frame.get("setting", "")]).lower()
+        tokens = set(re.findall(r"[a-z0-9]{3,}", desc))
+        lexical = len(words & tokens)
+        distance = abs(float(frame.get("time", 0)) - expected_time) if expected_time is not None else 0.0
+        # Strong semantic match first; chronological proximity breaks ties when narration is in Burmese.
+        score = lexical * 5.0 + float(frame.get("importance", 1)) * 0.15 - distance * 0.002
+        ranked.append((score, -distance, -i, frame))
+    return max(ranked, key=lambda x: (x[0], x[1], x[2]))[3]
