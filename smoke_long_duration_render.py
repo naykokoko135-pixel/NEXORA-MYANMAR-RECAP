@@ -46,7 +46,7 @@ def make_srt(path: Path, duration: int) -> None:
 
 def probe(path: Path) -> dict:
     result = subprocess.run(
-        [FFMPEG.replace("ffmpeg", "ffprobe"), "-v", "error",
+        ["ffprobe", "-v", "error",
          "-show_entries", "stream=codec_type,width,height",
          "-show_entries", "format=duration,size", "-of", "json", str(path)],
         capture_output=True, text=True, timeout=30, check=True,
