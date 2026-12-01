@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import subprocess
 from pathlib import Path
 
 from clip_source_finder import search_licensed_video
@@ -44,14 +45,9 @@ async def main() -> None:
         )
 
     preview = OUTPUT / "licensed-source-preview.mp4"
-    try:
-        await asyncio.to_thread(render_licensed_preview, source, preview, "youtube")
-    except LicensedClipError as exc:
-        # Wikimedia may rate-limit CI runners. Fall back only to Blender's
-        # official Big Buck Bunny download, whose CC BY 3.0 terms are declared
-        # by the film publisher. Never fall back to unrelated stock footage.
-        print(f"Commons/Blender source unavailable ({exc}); trying the hosted Blender open-movie mirror.")
-        source = {
+
+    def blender_mirror() -> dict:
+        return {
             "title": "Big Buck Bunny 1080p 30s (Blender Foundation CC BY 3.0 mirror)",
             "url": "https://raw.githubusercontent.com/renesas-rz/media/main/Big_Buck_Bunny/big_buck_bunny_1080p_30fps_30s.mp4",
             "source_page": "https://peach.blender.org/about/",
@@ -61,7 +57,30 @@ async def main() -> None:
             "mime": "video/mp4",
             "size": 19068285,
         }
+
+    def probe_duration(path: Path) -> float:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+            capture_output=True, text=True, timeout=20, check=True,
+        )
+        return float(result.stdout.strip())
+
+    try:
         await asyncio.to_thread(render_licensed_preview, source, preview, "youtube")
+    except LicensedClipError as exc:
+        print(f"Commons source unavailable ({exc}); trying the hosted Blender open-movie mirror.")
+        source = blender_mirror()
+        await asyncio.to_thread(render_licensed_preview, source, preview, "youtube")
+
+    source_duration = await asyncio.to_thread(probe_duration, preview)
+    if source_duration < 25:
+        print(f"Commons match is only {source_duration:.2f}s; switching to verified 30-second Blender footage.")
+        source = blender_mirror()
+        await asyncio.to_thread(render_licensed_preview, source, preview, "youtube")
+        source_duration = await asyncio.to_thread(probe_duration, preview)
+    if source_duration < 25:
+        raise RuntimeError(f"Licensed source preview is too short: {source_duration:.2f}s")
 
     # Keep an auditable rights/source record with the test artifacts.
     (OUTPUT / "source-attribution.json").write_text(
