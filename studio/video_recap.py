@@ -355,6 +355,8 @@ def analyse(path, title, workdir):
     return {"video": meta, "title": title, "frames": clean, "overall_summary": str(data.get("overall_summary", ""))[:5000],
             "story_notes": story_notes[:24000], "recap_style": str(data.get("recap_style", "mixed"))[:80],
             "visual_medium": _normalise_medium(data.get("visual_medium", "unknown")),
+            "title_match": str(data.get("title_match", "uncertain"))[:20],
+            "title_evidence": str(data.get("title_evidence", ""))[:2000],
             "audio_notes": str(data.get("audio_notes", ""))[:1200], "remote_file_deleted": True,
             "analysis_segments": len(chunks), "analysis_method": "Gemini full-video multimodal visual and audio analysis"}
 
