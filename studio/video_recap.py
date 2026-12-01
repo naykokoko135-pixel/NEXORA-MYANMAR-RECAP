@@ -176,9 +176,12 @@ Use source timestamps in seconds. Include as many meaningful scenes as possible 
     finally:
         if file_name:
             try:
-                requests.delete(f"https://generativelanguage.googleapis.com/v1beta/{file_name}", headers={"x-goog-api-key": key}, timeout=20)
-            except requests.RequestException:
-                pass
+                deleted = requests.delete(f"https://generativelanguage.googleapis.com/v1beta/{file_name}",
+                                          headers={"x-goog-api-key": key}, timeout=20)
+                if deleted.status_code not in (200, 204, 404):
+                    raise VideoSourceError(f"Gemini temporary video cleanup failed (HTTP {deleted.status_code}); refusing to claim the source was deleted")
+            except requests.RequestException as exc:
+                raise VideoSourceError(f"Gemini temporary video cleanup failed ({type(exc).__name__}); refusing to claim the source was deleted") from exc
 
 
 def _list(value):
