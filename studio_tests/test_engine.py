@@ -265,18 +265,18 @@ class RealPipelineTests(EngineBase):
         source = store.project_path(pid) / "source_video.mp4"
         source.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24",
-                        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100", "-t", "8", "-shortest",
+                        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100", "-t", "90", "-shortest",
                         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", str(source)], check=True, timeout=60)
         meta = {"path": str(source), "filename": "synthetic-testsrc.mp4", "title": "Synthetic moving test footage",
                 "license": "Test fixture", "attribution": "", "attribution_required": False, **video_recap.probe(source)}
         store.write_json_file(pid, "source_video", "source_video.json", meta)
         store.save_file(pid, "source_video_media", source, meta["duration"])
         frames = [
-            {"time": 0.2, "end": 1.5, "description": "A moving test pattern with a figure entering the frame.", "characters": ["figure"], "actions": ["enters", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 3, "certainty": "high"},
-            {"time": 1.7, "end": 3.0, "description": "The figure moves across the coloured test pattern.", "characters": ["figure"], "actions": ["walks", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 4, "certainty": "high"},
-            {"time": 3.2, "end": 4.6, "description": "The coloured shapes change position and cross the screen.", "characters": [], "actions": ["crosses", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 4, "certainty": "high"},
-            {"time": 4.8, "end": 6.2, "description": "The moving test pattern changes colour and direction.", "characters": [], "actions": ["changes", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 2, "certainty": "high"},
-            {"time": 6.4, "end": 7.9, "description": "The final moving shapes cross the frame and fade.", "characters": [], "actions": ["cross", "fade"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 3, "certainty": "high"},
+            {"time": 0.2, "end": 12.0, "description": "A moving test pattern with a figure entering the frame.", "characters": ["figure"], "actions": ["enters", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 3, "certainty": "high"},
+            {"time": 18.0, "end": 30.0, "description": "The figure moves across the coloured test pattern.", "characters": ["figure"], "actions": ["walks", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 4, "certainty": "high"},
+            {"time": 36.0, "end": 48.0, "description": "The coloured shapes change position and cross the screen.", "characters": [], "actions": ["crosses", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 4, "certainty": "high"},
+            {"time": 54.0, "end": 66.0, "description": "The moving test pattern changes colour and direction.", "characters": [], "actions": ["changes", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 2, "certainty": "high"},
+            {"time": 78.0, "end": 89.5, "description": "The final moving shapes cross the frame and fade.", "characters": [], "actions": ["cross", "fade"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 3, "certainty": "high"},
         ]
         analysis = {"path_size": source.stat().st_size, "video": {k: meta[k] for k in ("duration", "width", "height", "codec", "size", "fps")},
                     "frames": frames, "overall_summary": "Synthetic moving test footage.",
@@ -285,6 +285,27 @@ class RealPipelineTests(EngineBase):
                     "analysis_segments": 1, "analysis_method": "Gemini full-video multimodal visual and audio analysis"}
         store.write_json_file(pid, "video_analysis", "video_analysis.json", analysis)
 
+
+    def test_many_narration_scenes_map_to_distinct_chronological_source_times(self):
+        p = self.project(category="3D Animation", country="NL")
+        self.attach_video_source(p["id"])
+        analysis = store.read_json_file(p["id"], "video_analysis")
+        analysis["video"]["duration"] = 300.0
+        analysis["frames"] = [
+            {**analysis["frames"][i], "time": t, "end": t + 40.0}
+            for i, t in enumerate((0.2, 74.0, 149.0, 224.0, 298.0))
+        ]
+        store.write_json_file(p["id"], "video_analysis", "video_analysis.json", analysis)
+        sections = [{"title": f"Part {i + 1}", "kind": "story", "items": [{"my": "ဇာတ်ကောင်က လှုပ်ရှားနေသည်။", "en": f"The character moves through scene {i + 1}."}]} for i in range(30)]
+        pipeline.save_script(p["id"], sections, provider="fixture")
+        cues = [{"start": i * 2.0, "end": i * 2.0 + 1.5, "my": "ဇာတ်ကောင်က လှုပ်ရှားနေသည်။",
+                 "en": f"The character moves through scene {i + 1}.", "sec": i} for i in range(30)]
+        store.write_json_file(p["id"], "cues", "cues.json", {"cues": cues, "duration": 60.0})
+        timeline = pipeline.build_scenes(p["id"])
+        starts = [round(sc["video_start"], 2) for sc in timeline["scenes"]]
+        self.assertEqual(len(starts), 30)
+        self.assertGreater(len(set(starts)), 20, starts)
+        self.assertTrue(all(a < b for a, b in zip(starts, starts[1:])), starts)
 
     def test_full_pipeline_produces_verified_mp4_and_files(self):
         import os
