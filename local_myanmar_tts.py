@@ -141,7 +141,7 @@ def _join_wav_bytes(parts: list[bytes]) -> bytes:
         raise RuntimeError("Local MyanmarTTS မှ အသံဒေတာ မရရှိပါ။")
     frames = []
     params = None
-    silence = b"\\x00\\x00" * int(SAMPLE_RATE * CHUNK_PAUSE_SECONDS)
+    silence = b"\x00\x00" * int(SAMPLE_RATE * CHUNK_PAUSE_SECONDS)
     for part in parts:
         with wave.open(BytesIO(part), "rb") as wav:
             current_params = (wav.getnchannels(), wav.getsampwidth(), wav.getframerate())
