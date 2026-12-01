@@ -161,7 +161,7 @@ def stage_research(ctx: Ctx):
         analysis["path_size"] = source_path.stat().st_size
         store.write_json_file(ctx.pid, "video_analysis", "video_analysis.json", analysis)
     src["recap_style"] = analysis.get("recap_style", "mixed")
-    src["plot"] = (src.get("plot", "") + "\\n\\nFULL-VIDEO AI ANALYSIS — BEST-FIT RECAP STYLE: " + analysis.get("recap_style", "mixed") +
+    src["plot"] = (src.get("plot", "") + "\n\nFULL-VIDEO AI ANALYSIS — BEST-FIT RECAP STYLE: " + analysis.get("recap_style", "mixed") +
                    "\\nVIDEO SUMMARY: " + analysis.get("overall_summary", "") + "\\nAUDIO / DIALOGUE NOTES: " + analysis.get("audio_notes", "") +
                    "\\nCHRONOLOGICAL VISUAL AND DIALOGUE OBSERVATIONS (timestamps in seconds):\\n" + analysis["story_notes"])[:24000]
     store.set_research(ctx.pid, src)
