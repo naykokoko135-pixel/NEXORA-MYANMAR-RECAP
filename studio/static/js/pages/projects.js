@@ -51,7 +51,7 @@ export default async function page(ctx) {
     async function loadAll() {
       root.replaceChildren(skeleton('rows', 6));
       try {
-        const [det, f, pub, source] = await Promise.all([api.get(`/api/projects/${enc(id)}`), api.get(`/api/projects/${enc(id)}/files`), api.get(`/api/projects/${enc(id)}/publish`).catch(() => null), api.get(`/api/projects/${enc(id)}/video-source`).catch(() => ({ ready: false }))]);
+        const [det, f, pub, source] = await Promise.all([api.get(`/api/projects/${enc(id)}`), api.get(`/api/projects/${enc(id)}/files`), api.get(`/api/projects/${enc(id)}/publish`).catch(() => null), api.get(`/api/projects/${enc(id)}/video-source`).catch((e) => ({ error: e?.message || 'Unable to load source-video status' }))]);
         d = det; files = f;
         dr.title = det.project.title;
         build(pub, source);
@@ -112,9 +112,10 @@ export default async function page(ctx) {
       };
       panes.source.replaceChildren(h('div', { class: 'stack' },
         h('div', { class: 'card' }, h('div', { class: 'row between' }, h('b', {}, 'Original source video'), source?.ready ? badge('Ready', 'success') : badge('Required', 'warning')),
-          source?.ready ? h('div', { class: 'stack' }, kv('File', source.filename || 'Source video'), kv('Duration', fmtDur(source.duration)), kv('Resolution', source.width + '×' + source.height), kv('AI analysis', source.analysis_ready ? 'Complete' : 'Pending'), kv('AI-selected style', source.recap_style || 'Auto-select after analysis'), kv('Analysed scenes', source.scene_count || 'Pending'), kv('Rights', source.license || 'User-declared authorised use')) :
+          source?.error ? h('div', { class: 'banner error', role: 'alert' }, icon('alert'), h('span', {}, `Could not check source-video status: ${source.error}`)) :
+            source?.ready ? h('div', { class: 'stack' }, kv('File', source.filename || 'Source video'), kv('Duration', fmtDur(source.duration)), kv('Resolution', source.width + '×' + source.height), kv('AI analysis', source.analysis_ready ? 'Complete' : 'Pending'), kv('AI-selected style', source.recap_style || 'Auto-select after analysis'), kv('Analysed scenes', source.scene_count || 'Pending'), kv('Rights', source.license || 'User-declared authorised use')) :
             h('p', { class: 'muted sm' }, 'No source video is attached. Upload an authorised moving-video file before running the recap.')),
-        !source?.durable_storage ? h('div', { class: 'banner warn' }, icon('alert-triangle'), h('span', {}, 'Media storage is local/ephemeral. Configure private S3-compatible storage before relying on files surviving a Render restart.')) : null,
+        source && !source.error && !source.durable_storage ? h('div', { class: 'banner warn' }, icon('alert-triangle'), h('span', {}, 'Media storage is local/ephemeral. Configure private S3-compatible storage before relying on files surviving a Render restart.')) : null,
         h('div', { class: 'card stack' }, h('b', {}, 'Upload / replace source video'),
           h('p', { class: 'muted sm' }, 'NEXORA analyses the full video, including audible dialogue. Still images, posters and generated graphics are not accepted. Maximum 500 MB. Replacing the source invalidates all later outputs.'),
           h('div', { class: 'field' }, h('label', {}, 'Video file'), sourceInput),
