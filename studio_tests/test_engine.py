@@ -49,6 +49,9 @@ class SourceValidationTests(unittest.TestCase):
     def test_india_is_excluded(self):
         for c in ("IN", "India", "hi", "ta"):
             self.assertIn("not an Indian title", self.names(make_src("X", "International Movies", c, genres=["Drama"])))
+        unknown_origin = make_src("Unknown", "International Movies", "", genres=["Drama"])
+        unknown_origin["wiki_url"] = "https://en.wikipedia.org/wiki/Example"
+        self.assertIn("not an Indian title", self.names(unknown_origin))
 
     def test_category_integrity(self):
         self.assertIn("Donghua is Chinese-origin", self.names(make_src("A", "Donghua", "JP")))
