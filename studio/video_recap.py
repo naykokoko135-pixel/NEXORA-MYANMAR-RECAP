@@ -203,6 +203,23 @@ def _normalise_medium(value):
     return "unknown"
 
 
+def _previous_keyframe_time(path, offset):
+    """Return the source timestamp of the keyframe ffmpeg will use for a stream-copy seek."""
+    if float(offset) <= 0:
+        return 0.0
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", f"{float(offset):.3f}%+1",
+           "-show_packets", "-show_entries", "packet=pts_time,flags", "-of", "json", str(path)]
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        packets = json.loads(result.stdout or "{}").get("packets", [])
+        for packet in packets:
+            if "K" in str(packet.get("flags", "")):
+                return float(packet.get("pts_time") or packet.get("dts_time") or 0.0)
+    except (subprocess.SubprocessError, ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise VideoSourceError(f"Could not determine the source keyframe timestamp ({type(exc).__name__})") from exc
+    raise VideoSourceError(f"No seek keyframe was found near source timestamp {offset:.1f}s")
+
+
 def analyse(path, title, workdir):
     meta = probe(path)
     workdir = Path(workdir)
@@ -211,7 +228,7 @@ def analyse(path, title, workdir):
     chunk_seconds = 50 * 60
     chunks = []
     if meta["duration"] <= chunk_seconds:
-        chunks = [(Path(path), 0.0, meta)]
+        chunks = [(Path(path), 0.0, 0.0, meta["duration"], meta)]
     else:
         offset, part = 0.0, 0
         suffix = ".mp4"
@@ -220,20 +237,23 @@ def analyse(path, title, workdir):
             length = min(chunk_seconds, remaining)
             if remaining > chunk_seconds and remaining - chunk_seconds < 5 * 60:
                 length = remaining  # merge a short tail so every AI segment has enough story context
+            actual_start = _previous_keyframe_time(path, offset)
+            preroll = max(0.0, offset - actual_start)
             chunk = workdir / f"video_part_{part:02d}{suffix}"
-            # Re-encode chunks so -ss is frame-accurate; stream-copy can snap to an earlier keyframe.
-            cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{offset:.3f}", "-i", str(path), "-t", f"{length:.3f}",
-                   "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
-                   "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(chunk)]
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+            # Stream-copy chunks to avoid CPU-heavy full-length re-encoding on small Render instances.
+            # The measured keyframe start is used below to restore exact global timestamps.
+            cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{offset:.3f}", "-i", str(path),
+                   "-t", f"{length + preroll + 2.0:.3f}", "-map", "0:v:0", "-map", "0:a?",
+                   "-c", "copy", "-avoid_negative_ts", "make_zero", str(chunk)]
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
             if result.returncode != 0 or not chunk.is_file() or chunk.stat().st_size < 16:
                 raise VideoSourceError(f"Could not split full-length video at {offset:.0f}s for complete analysis")
             chunk_meta = probe(chunk)
-            chunks.append((chunk, offset, chunk_meta))
+            chunks.append((chunk, offset, actual_start, offset + length, chunk_meta))
             offset += length
             part += 1
     all_scenes, all_summaries, all_characters, all_story, all_audio, all_styles, all_media = [], [], [], [], [], [], []
-    for index, (chunk_path, offset, chunk_meta) in enumerate(chunks):
+    for index, (chunk_path, nominal_start, actual_start, nominal_end, chunk_meta) in enumerate(chunks):
         try:
             data, _remote_name = _analyse_entire_video(chunk_path, f"{title} (video segment {index + 1}/{len(chunks)})", chunk_meta)
         finally:
@@ -243,8 +263,12 @@ def analyse(path, title, workdir):
             if isinstance(row, dict):
                 row = dict(row)
                 try:
-                    row["start"] = float(row.get("start")) + offset
-                    row["end"] = float(row.get("end")) + offset
+                    row_start = float(row.get("start")) + actual_start
+                    row_end = float(row.get("end")) + actual_start
+                    if row_end <= nominal_start or row_start >= nominal_end:
+                        continue
+                    row["start"] = max(row_start, nominal_start)
+                    row["end"] = min(row_end, nominal_end)
                 except (TypeError, ValueError):
                     continue
                 all_scenes.append(row)
