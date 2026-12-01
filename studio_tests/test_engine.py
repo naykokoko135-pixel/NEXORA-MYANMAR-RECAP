@@ -1,5 +1,6 @@
 import json
 import shutil
+import subprocess
 import time
 import unittest
 from unittest import mock
@@ -256,7 +257,23 @@ class PlannerTests(EngineBase):
 
 @unittest.skipUnless(HAVE_MEDIA, "ffmpeg and espeak-ng are required")
 class RealPipelineTests(EngineBase):
-    """Runs the real stages (espeak TTS, ffmpeg render, QC) on a 2-section script with the platform minimum relaxed for speed."""
+    """Runs the real stages (espeak TTS, ffmpeg render, QC) using synthetic moving footage."""
+    def attach_video_source(self, pid):
+        from studio import video_recap
+        source = store.project_path(pid) / "source_video.mp4"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24",
+                        "-t", "8", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source)], check=True, timeout=60)
+        meta = {"path": str(source), "filename": "synthetic-testsrc.mp4", "title": "Synthetic moving test footage",
+                "license": "Test fixture", "attribution": "", "attribution_required": False, **video_recap.probe(source)}
+        store.write_json_file(pid, "source_video", "source_video.json", meta)
+        analysis = {"path_size": source.stat().st_size, "video": {k: meta[k] for k in ("duration", "width", "height", "codec", "size", "fps")},
+                    "frames": [{"time": 0.5, "description": "A moving test pattern with a person-like figure and changing shapes.", "characters": ["figure"], "actions": ["moves"], "setting": "test pattern", "mood": "neutral", "importance": 3},
+                               {"time": 3.0, "description": "The moving shapes change position and cross the screen.", "characters": [], "actions": ["crosses", "moves"], "setting": "test pattern", "mood": "neutral", "importance": 4},
+                               {"time": 6.0, "description": "The coloured test pattern continues moving across the frame.", "characters": [], "actions": ["moves"], "setting": "test pattern", "mood": "neutral", "importance": 2}],
+                    "overall_summary": "Synthetic moving test footage.", "story_notes": "Synthetic moving test footage for automated renderer tests."}
+        store.write_json_file(pid, "video_analysis", "video_analysis.json", analysis)
+
 
     def test_full_pipeline_produces_verified_mp4_and_files(self):
         import os
@@ -265,6 +282,7 @@ class RealPipelineTests(EngineBase):
         try:
             config.PLATFORMS["tiktok"] = {**P, "min": 0.3, "max": 7}
             p = self.project(research=make_src("Big Buck Bunny", "3D Animation", "NL", genres=["Animation", "Comedy"], plot_len=3000, catalog="Blender Open Movies"))
+            self.attach_video_source(p["id"])
             pipeline.save_script(p["id"], fx.sections()[:2], provider="fixture")
             store.enqueue(p["id"], "tiktok", "research", trigger="manual")
             self.engine.start()
@@ -297,6 +315,7 @@ class RealPipelineTests(EngineBase):
         os.environ["NEXORA_TTS_ENGINES"] = "espeak"
         try:
             p = self.project(research=dict(fx.SRC))
+            self.attach_video_source(p["id"])
             pipeline.save_script(p["id"], fx.sections()[:1], provider="fixture")  # ~1 min < TikTok's 4 min minimum
             store.enqueue(p["id"], "tiktok", "voice", trigger="manual")
             with mock.patch.object(pipeline.script_mod, "extend", return_value=0):
