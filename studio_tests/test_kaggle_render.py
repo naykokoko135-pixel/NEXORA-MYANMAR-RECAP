@@ -12,7 +12,7 @@ from unittest import mock
 
 from studio import kaggle_render as kr, pipeline, qcx, renderer, store
 from studio_tests.test_engine import clean_db
-from studio_tests.test_render_segments import CUES, make_audio, scenes
+from studio_tests.test_render_segments import CUES, make_audio, make_video_asset, scenes
 
 REPO = Path(__file__).resolve().parents[1]
 SECRET = "kaggle-SECRET-KEY-123456"
@@ -101,7 +101,7 @@ class KaggleCase(unittest.TestCase):
         self.audio = self.tmp / "a.mp3"
         make_audio(self.audio, 12)
         self.wd = self.tmp / "render"
-        self.spec = dict(scenes=scenes(), cues=CUES, title="Kaggle test", channel="Ze", W=360, H=640, fps=24, crf=26, burn=True, end_card=None, segment_s=4.0, assets={}, wd=str(self.wd))
+        self.spec = dict(scenes=scenes(), cues=CUES, title="Kaggle test", channel="Ze", W=360, H=640, fps=24, crf=26, burn=True, end_card=None, segment_s=4.0, assets=make_video_asset(self.tmp / "source.mp4"), wd=str(self.wd))
 
     def fake(self, outcomes):
         f = FakeKaggle(self.tmp, outcomes)
