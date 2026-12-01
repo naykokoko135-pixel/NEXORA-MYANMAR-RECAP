@@ -131,8 +131,8 @@ async def main() -> None:
         True,
         None,
         "bottom-right",
-        "cinematic",
-        False,
+        "yellow",
+        True,
         0.6,
         "720p",
     )
