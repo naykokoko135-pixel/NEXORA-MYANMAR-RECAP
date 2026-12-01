@@ -963,7 +963,7 @@ async def p_video_source_upload(req):
             raise ApiError(422, str(exc), "invalid_video")
         # Remove old media rows before replacing the local path (otherwise cleanup could delete the new upload).
         await th(store.invalidate_kinds, pid, ["video_analysis", "source_video_media", "script", "script_txt", "audio_mp3", "audio_wav", "cues",
-                                                "srt_en", "srt_my", "scenes", "editing_plan", "video", "qc", "metadata", "credits"])
+                                                "srt_en", "srt_my", "scenes", "editing_plan", "video", "render_provenance", "qc", "metadata", "credits"])
         if final_path.exists():
             final_path.unlink()
         temp.replace(final_path)
