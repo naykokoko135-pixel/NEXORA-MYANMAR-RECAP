@@ -104,6 +104,8 @@ def validate_source(src: dict, platform: str) -> list[dict]:
         checks.append({"name": "Donghua is Chinese-origin", "ok": country_code in ("CN", "ZH", "TW", "HK"), "detail": country})
     if cat == "Anime":
         checks.append({"name": "Anime is Japanese-origin", "ok": country_code in ("JP", "JA"), "detail": country})
+    if src.get("video_analysis_ready") and src.get("visual_medium") not in ("live_action", "anime", "2d_cartoon", "3d_animation"):
+        checks.append({"name": "verified visual medium", "ok": False, "detail": src.get("visual_medium") or "AI could not classify the source video"})
     if src.get("visual_medium") == "mixed":
         checks.append({"name": "single consistent visual medium", "ok": False, "detail": "the uploaded video mixes live-action and animation; choose a matching single-medium category"})
     if cat in ("3D Animation", "Cartoon", "Anime", "Donghua"):
