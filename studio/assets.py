@@ -303,9 +303,17 @@ def delete_asset(asset_id: int) -> bool:
 
 
 def relevant(item: dict, title: str) -> bool:
-    """An automatically chosen asset must plausibly depict the work (title words in its name/description)."""
+    """An automatically chosen asset must plausibly depict the work, not a namesake."""
+    hay = (str(item.get("title", "")) + " " + str(item.get("description", ""))).lower()
+    # Reject common unrelated subjects that can share a character/work title.
+    # In particular, Wikimedia has images of the TJPW wrestler named Suzume.
+    unrelated = (
+        r"\\bwrestler\\b", r"\\bwrestling\\b", r"\\btjpw\\b",
+        r"\\bprofessional wrestler\\b", r"\\bwrestling ring\\b",
+    )
+    if any(re.search(pattern, hay) for pattern in unrelated):
+        return False
     words = [w for w in re.findall(r"[a-z0-9]{4,}", title.lower()) if w not in {"the", "that", "this", "with", "from", "movie", "film", "part"}]
-    hay = (item.get("title", "") + " " + item.get("description", "")).lower()
     return bool(words) and any(w in hay for w in words)
 
 
