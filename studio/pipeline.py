@@ -531,9 +531,8 @@ def stage_publish(ctx: Ctx):
     if not v:
         raise StageError("No video to publish", recoverable=False)
     project = store.get_project(ctx.pid, with_files=False)
-    credits = [a for a in assets_mod.list_assets(ctx.pid) if a["verified"]]
-    used = {s["asset_id"] for s in (store.read_json_file(ctx.pid, "scenes") or {}).get("scenes", []) if s.get("asset_id")}
-    credits = [a for a in credits if a["id"] in used]
+    # Recap scenes use only the uploaded source video; legacy still-image assets are never credited as footage.
+    credits = []
     _no_duplicate_upload(ctx, v)
     meta = publisher.build_metadata(project, store.research_of(ctx.pid), credits, ctx.cfg)
     mode = settings.effective_publish_mode(ctx.cfg.get("publish_mode", "draft"))
