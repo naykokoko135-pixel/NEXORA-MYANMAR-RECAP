@@ -198,8 +198,14 @@ def stage_research(ctx: Ctx):
     src["extras"] = src.get("extras") if isinstance(src.get("extras"), dict) else {}
     src["sources"] = src.get("sources") if isinstance(src.get("sources"), list) else []
 
+    if analysis.get("title_match") == "no":
+        raise StageError("The uploaded video appears not to match the selected title. Check the title and source file before continuing.", recoverable=False)
+    if analysis.get("title_match") != "yes":
+        ctx.log("The video title could not be independently identified; continuing based on your title and rights confirmation", "warn")
     src["recap_style"] = analysis.get("recap_style", "mixed")
     src["visual_medium"] = analysis.get("visual_medium", "unknown")
+    src["video_summary"] = str(analysis.get("overall_summary", ""))[:2500]
+    src["video_audio_notes"] = str(analysis.get("audio_notes", ""))[:1200]
     src["video_analysis_ready"] = True
     src["video_story_notes"] = analysis.get("story_notes", "")
     src["source_video_url"] = source_meta.get("source_url", "")
