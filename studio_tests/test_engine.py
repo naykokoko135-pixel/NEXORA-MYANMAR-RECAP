@@ -265,7 +265,8 @@ class RealPipelineTests(EngineBase):
         source = store.project_path(pid) / "source_video.mp4"
         source.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24",
-                        "-t", "8", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source)], check=True, timeout=60)
+                        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100", "-t", "8", "-shortest",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", str(source)], check=True, timeout=60)
         meta = {"path": str(source), "filename": "synthetic-testsrc.mp4", "title": "Synthetic moving test footage",
                 "license": "Test fixture", "attribution": "", "attribution_required": False, **video_recap.probe(source)}
         store.write_json_file(pid, "source_video", "source_video.json", meta)
