@@ -6,6 +6,7 @@ import asyncio
 import math
 import os
 import subprocess
+import sys
 import wave
 from pathlib import Path
 
@@ -98,7 +99,7 @@ def run_myanmar() -> None:
 
 
 def run_nara(voice: str, model_dir: Path) -> None:
-    import numpy as np
+    sys.path.insert(0, str(Path.cwd()))
     from synthesize import synthesize
 
     OUT.mkdir(exist_ok=True)
