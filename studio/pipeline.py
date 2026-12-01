@@ -147,7 +147,7 @@ def stage_research(ctx: Ctx):
         raise StageError("Title rejected: " + "; ".join(f"{c['name']} ({c['detail']})" for c in bad), recoverable=False)
     src["source_refs"] = view["sources"]
     # Ground the recap in the actual source video, never a poster/image slideshow.
-    source_meta = store.read_json_file(ctx.pid, "source_video")
+    source_meta = video_recap.source_for_project(ctx.pid)
     source_path = Path(source_meta.get("path", "")) if source_meta else None
     if not source_path or not source_path.is_file() or not core.is_within(source_path, core.DATA_DIR):
         raise StageError("Upload an owned/licensed source video in Recap Studio before starting this recap. Still images and generated graphics are not accepted.", recoverable=False)
@@ -361,7 +361,7 @@ def stage_srt(ctx: Ctx):
 
 # ------------------------------------------------------------------------------------------------ assets / timeline
 def stage_assets(ctx: Ctx):
-    meta = store.read_json_file(ctx.pid, "source_video")
+    meta = video_recap.source_for_project(ctx.pid)
     analysis = store.read_json_file(ctx.pid, "video_analysis")
     path = Path(meta.get("path", "")) if meta else None
     if not meta or not analysis or not path or not path.is_file() or not core.is_within(path, core.DATA_DIR):
@@ -408,7 +408,7 @@ def stage_timeline(ctx: Ctx):
 
 
 def _asset_map(pid: int) -> dict:
-    meta = store.read_json_file(pid, "source_video")
+    meta = video_recap.source_for_project(pid)
     path = Path(meta.get("path", "")) if meta else None
     if not path or not path.is_file() or not core.is_within(path, core.DATA_DIR):
         return {}
