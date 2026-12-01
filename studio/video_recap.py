@@ -6,7 +6,9 @@ maps narration scenes to source timestamps. It never creates still-image or grap
 """
 import base64
 import json
+import mimetypes
 import os
+import time
 import re
 import subprocess
 from pathlib import Path
@@ -112,55 +114,137 @@ def _gemini_batch(frames, title):
         raise VideoSourceError("Vision model returned invalid scene-analysis JSON") from exc
 
 
+def _analyse_entire_video(path, title, meta):
+    """Upload the complete source video to Gemini Files and ask a multimodal model to inspect its visuals and audio."""
+    key = os.getenv("GEMINI_API_KEY", "") or config.GEMINI_KEY
+    if not key:
+        raise VideoSourceError("Full-video analysis needs GEMINI_API_KEY; add it in Render environment settings")
+    model = os.getenv("NEXORA_VISION_MODEL", "gemini-2.5-flash")
+    p = Path(path)
+    mime = mimetypes.guess_type(p.name)[0] or "video/mp4"
+    if mime == "video/x-matroska":
+        raise VideoSourceError("For full-video AI analysis, upload MP4 or WebM (MKV is not supported by the video-analysis provider).")
+    size = p.stat().st_size
+    headers = {
+        "x-goog-api-key": key,
+        "X-Goog-Upload-Protocol": "resumable",
+        "X-Goog-Upload-Command": "start",
+        "X-Goog-Upload-Header-Content-Length": str(size),
+        "X-Goog-Upload-Header-Content-Type": mime,
+        "Content-Type": "application/json",
+    }
+    try:
+        start = requests.post("https://generativelanguage.googleapis.com/upload/v1beta/files",
+                              headers=headers, json={"file": {"display_name": f"NEXORA-{title[:60]}"}},
+                              timeout=60)
+        if start.status_code not in (200, 201):
+            raise VideoSourceError(f"Gemini video upload initialisation failed (HTTP {start.status_code}): {start.text[:160]}")
+        upload_url = start.headers.get("X-Goog-Upload-URL")
+        if not upload_url:
+            raise VideoSourceError("Gemini did not return a resumable upload URL")
+        with p.open("rb") as stream:
+            uploaded = requests.post(upload_url, headers={"X-Goog-Upload-Offset": "0",
+                                     "X-Goog-Upload-Command": "upload, finalize"}, data=stream,
+                                     timeout=(30, 1200))
+        if uploaded.status_code not in (200, 201):
+            raise VideoSourceError(f"Gemini video upload failed (HTTP {uploaded.status_code}): {uploaded.text[:160]}")
+        file_obj = uploaded.json().get("file", uploaded.json())
+        file_name, file_uri = file_obj.get("name"), file_obj.get("uri")
+        if not file_name or not file_uri:
+            raise VideoSourceError("Gemini video upload returned incomplete file metadata")
+        # Gemini processes uploaded video asynchronously before it can be used as model input.
+        active = False
+        for _ in range(180):
+            status = requests.get(f"https://generativelanguage.googleapis.com/v1beta/{file_name}",
+                                  params={"key": key}, timeout=30)
+            if status.status_code != 200:
+                raise VideoSourceError(f"Gemini video processing status failed (HTTP {status.status_code})")
+            state = status.json().get("state", "")
+            if state == "ACTIVE":
+                active = True
+                break
+            if state == "FAILED":
+                raise VideoSourceError("Gemini could not process this source video")
+            time.sleep(5)
+        if not active:
+            raise VideoSourceError("Gemini video processing timed out after 15 minutes")
+        prompt = f"""You are the video editor and story analyst for a Burmese recap of: {title}.
+Inspect the COMPLETE uploaded source video, including its visual scenes and audible dialogue/audio, in chronological order.
+Do not rely on posters, external plot summaries, assumptions or invented events. Identify recurring characters by visible identity/role;
+when names are not spoken or verifiable, use consistent visual descriptions instead of guessing names.
+Describe what each important character does, why the visible action matters, the emotional tone, setting, key dialogue (brief paraphrase, not long quotes),
+story turning points, and transitions between scenes. Distinguish clearly between directly visible/audible facts and uncertain interpretation.
+Return strict JSON only with this schema:
+{{"overall_summary":"chronological summary of the actual video","characters":[{{"label":"stable visible identity","evidence":"how identified"}}],
+"scenes":[{{"start":0.0,"end":20.0,"description":"what happens in this exact interval","characters":["..."],
+"actions":["..."],"dialogue":"brief paraphrase of audible dialogue or empty","setting":"...","mood":"...",
+"importance":1,"certainty":"high|medium|low"}}],
+"story_sequence":["ordered event 1","ordered event 2"],
+"recap_style":"best-fit style such as action, mystery, romance, drama, horror, comedy, adventure, mixed",
+"audio_notes":"music, effects, spoken language and notable audio cues"}}
+Use source timestamps in seconds. Include as many meaningful scenes as possible (target 30-80 for a feature-length video), merge only repetitive shots, and cover the full beginning, middle and ending. importance must be integer 1-5."""
+        response = requests.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            params={"key": key},
+            json={"contents": [{"role": "user", "parts": [
+                {"text": prompt},
+                {"file_data": {"mime_type": mime, "file_uri": file_uri}},
+            ]}], "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json", "maxOutputTokens": 8192}},
+            timeout=600,
+        )
+        if response.status_code != 200:
+            raise VideoSourceError(f"Full-video understanding failed (HTTP {response.status_code}): {response.text[:180]}")
+        raw = "".join(x.get("text", "") for x in response.json()["candidates"][0]["content"]["parts"])
+        data = json.loads(raw)
+        scenes = data.get("scenes", [])
+        if not isinstance(scenes, list) or len(scenes) < 5:
+            raise VideoSourceError("AI did not return enough chronological scene observations from the full video")
+        return data, file_name
+    except requests.RequestException as exc:
+        raise VideoSourceError(f"Full-video analysis request failed: {str(exc)[:160]}") from exc
+    finally:
+        # File deletion is handled by caller once file_name is available; failed uploads expire under provider retention.
+        pass
+
+
 def analyse(path, title, workdir):
     meta = probe(path)
-    workdir = Path(workdir)
-    workdir.mkdir(parents=True, exist_ok=True)
-    frames = _extract_frames(path, meta["duration"], workdir)
-    all_rows, summaries = [], []
-    # Small batches keep image payloads and peak memory bounded on Render's 512 MB plan.
-    for i in range(0, len(frames), 6):
-        rows, summary = _gemini_batch(frames[i:i + 6], title)
-        all_rows.extend(rows)
-        if summary:
-            summaries.append(summary)
+    data, remote_name = _analyse_entire_video(path, title, meta)
     clean = []
-    for row in all_rows:
+    for row in data.get("scenes", []):
         try:
-            stamp = float(row.get("time"))
+            start_s = float(row.get("start"))
+            end_s = float(row.get("end"))
         except (TypeError, ValueError):
             continue
+        if start_s < 0 or end_s <= start_s or start_s >= meta["duration"]:
+            continue
         clean.append({
-            "time": max(0.0, min(meta["duration"] - 0.5, stamp)),
-            "description": str(row.get("description", ""))[:700],
-            "characters": [str(x)[:100] for x in row.get("characters", [])[:8]],
-            "actions": [str(x)[:120] for x in row.get("actions", [])[:8]],
+            "time": min(meta["duration"] - 0.1, start_s),
+            "end": min(meta["duration"], end_s),
+            "description": str(row.get("description", ""))[:900],
+            "characters": [str(x)[:100] for x in row.get("characters", [])[:10]],
+            "actions": [str(x)[:140] for x in row.get("actions", [])[:10]],
+            "dialogue": str(row.get("dialogue", ""))[:400],
             "setting": str(row.get("setting", ""))[:180],
             "mood": str(row.get("mood", ""))[:120],
             "importance": max(1, min(5, int(row.get("importance", 1) or 1))),
+            "certainty": str(row.get("certainty", "medium"))[:12],
         })
     clean.sort(key=lambda x: x["time"])
-    if len(clean) < 3:
-        raise VideoSourceError("AI did not return enough timestamped scene observations")
+    if len(clean) < 5:
+        raise VideoSourceError("Full-video AI analysis returned fewer than five valid timestamped scenes")
     narrative = "\n".join(
-        f"[{x['time']:.1f}s] {x['description']} Characters: {', '.join(x['characters'])}. "
-        f"Actions: {', '.join(x['actions'])}. Setting: {x['setting']}. Mood: {x['mood']}."
+        f"[{x['time']:.1f}-{x['end']:.1f}s] {x['description']} Characters: {', '.join(x['characters'])}. "
+        f"Actions: {', '.join(x['actions'])}. Dialogue: {x['dialogue']}. Setting: {x['setting']}. "
+        f"Mood: {x['mood']}. Certainty: {x['certainty']}."
         for x in clean
     )
-    return {"video": meta, "title": title, "frames": clean, "overall_summary": " ".join(summaries)[:2500],
-            "story_notes": narrative[:18000], "analysis_method": "Gemini multimodal sampled-frame analysis"}
-
-
-def choose_frame(scene, frames):
-    """Choose the closest visual moment to the narration cue, with chronology as a deterministic tie-break."""
-    text = (str(scene.get("en", "")) + " " + str(scene.get("my", ""))).lower()
-    words = {w for w in re.findall(r"[a-z0-9]{3,}", text)}
-    if not frames:
-        raise VideoSourceError("No analysed source-video frames are available")
-    ranked = []
-    for i, frame in enumerate(frames):
-        desc = " ".join([frame.get("description", ""), *frame.get("characters", []), *frame.get("actions", []), frame.get("setting", "")]).lower()
-        tokens = set(re.findall(r"[a-z0-9]{3,}", desc))
-        score = len(words & tokens)
-        ranked.append((score, frame.get("importance", 1), -i, frame))
-    return max(ranked, key=lambda x: (x[0], x[1], x[2]))[3]
+    characters = data.get("characters", [])
+    char_notes = "\n".join(f"{x.get('label', 'Character')}: {x.get('evidence', '')}" for x in characters if isinstance(x, dict))
+    story_notes = (f"WHOLE-VIDEO CHRONOLOGICAL OBSERVATIONS:\n{narrative}\n\nCHARACTER IDENTIFICATION:\n{char_notes}\n"
+                   f"\nORDERED STORY EVENTS:\n" + "\n".join(str(x) for x in data.get("story_sequence", [])[:100]))
+    return {"video": meta, "title": title, "frames": clean, "overall_summary": str(data.get("overall_summary", ""))[:5000],
+            "story_notes": story_notes[:24000], "recap_style": str(data.get("recap_style", "mixed"))[:80],
+            "audio_notes": str(data.get("audio_notes", ""))[:1200], "remote_file": remote_name,
+            "analysis_method": "Gemini full-video multimodal visual and audio analysis"}
