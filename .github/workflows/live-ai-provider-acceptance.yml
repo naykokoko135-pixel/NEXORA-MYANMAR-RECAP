@@ -1,0 +1,102 @@
+name: Live AI Provider Acceptance
+on:
+  push:
+    branches: [test/free-burmese-tts-matrix-20261201]
+    paths:
+      - ".github/workflows/live-ai-provider-acceptance.yml"
+      - "studio/providers.py"
+      - "studio/quota.py"
+      - "studio/settings.py"
+permissions:
+  contents: read
+concurrency:
+  group: nexora-live-ai-acceptance
+  cancel-in-progress: false
+jobs:
+  live-ai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
+      DATA_DIR: ${{ runner.temp }}/nexora-live-ai/data
+      WORK_DIR: ${{ runner.temp }}/nexora-live-ai/work
+      OUT_DIR: ${{ runner.temp }}/nexora-live-ai/out
+      STATE_DIR: ${{ runner.temp }}/nexora-live-ai/state
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install production dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Make one real provider request and validate Burmese output
+        run: |
+          python - <<'PY'
+          import json, os, sys, time
+          from pathlib import Path
+          from studio import core, db, providers, settings
+          root = Path(os.environ["DATA_DIR"]).parent
+          core.configure(data_dir=Path(os.environ["DATA_DIR"]), work_dir=Path(os.environ["WORK_DIR"]))
+          db.migrate()
+          cfg = settings.ai_settings()
+          order = cfg["order"] if cfg["fallback"] else [cfg["primary"]]
+          configured = [p for p in order if providers.configured(p)]
+          print("Configured provider order:", configured)
+          if not configured:
+              raise SystemExit("FAIL: no live AI provider secret is configured in GitHub Actions")
+          primary = configured[0]
+          result = providers.test(primary)
+          print("Primary provider test:", json.dumps(result, ensure_ascii=False))
+          if not result.get("ok"):
+              raise SystemExit("FAIL: selected live AI provider test failed: " + str(result.get("error")))
+          prompt = (
+              "မြန်မာဘာသာဖြင့် ဇာတ်လမ်းအကျဉ်း narration ၃ ကြောင်းရေးပါ။ "
+              "ခေါင်းစဉ်မှာ 'စွန့်စားခန်းစတင်ခြင်း' ဖြစ်သည်။ "
+              "ဖြစ်ရပ်အသေးစိတ် မတီထွင်ဘဲ အထွေထွေ စကားလုံးသာ သုံးပါ။"
+          )
+          started = time.time()
+          answer = providers.complete(
+              prompt,
+              system="You are a careful Burmese-language movie recap narrator. Reply in natural Burmese only.",
+              json_mode=False,
+              retries=0,
+              purpose="live_acceptance",
+          )
+          myanmar = sum("\u1000" <= c <= "\u109f" for c in answer)
+          if len(answer.strip()) < 40 or myanmar < 20:
+              raise SystemExit("FAIL: live provider returned too little Burmese text")
+          if any(secret and secret in answer for secret in [os.getenv(k, "") for k in (
+              "GEMINI_API_KEY","OPENAI_API_KEY","GROQ_API_KEY","CLOUDFLARE_API_TOKEN",
+              "OPENROUTER_API_KEY","DEEPSEEK_API_KEY","COHERE_API_KEY")]):
+              raise SystemExit("FAIL: secret leakage detected in AI output")
+          report = {
+              "passed": True,
+              "primary_provider": primary,
+              "provider_test_latency_ms": result.get("latency_ms"),
+              "generation_elapsed_s": round(time.time()-started, 2),
+              "myanmar_characters": myanmar,
+              "response_characters": len(answer),
+              "response_preview": answer[:500],
+              "provider_stats": providers.stats(),
+              "note": "One live request only; no mock AI. This does not test full source-video recap or video-scene matching."
+          }
+          out = root / "live-ai-report.json"
+          out.parent.mkdir(parents=True, exist_ok=True)
+          out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+          print(json.dumps(report, ensure_ascii=False, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nexora-live-ai-provider-report
+          path: ${{ runner.temp }}/nexora-live-ai/live-ai-report.json
+          if-no-files-found: ignore
+          retention-days: 7
