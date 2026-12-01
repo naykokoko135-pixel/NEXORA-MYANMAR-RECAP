@@ -133,6 +133,18 @@ class FallbackTests(Base):
             if len(v) > 6:
                 self.assertNotIn(v, blob)
 
+    def test_retired_groq_and_openrouter_models_are_migrated(self):
+        settings.update_ai({"models": {
+            "groq": "llama-3.3-70b-versatile",
+            "openrouter": "meta-llama/llama-3.3-70b-instruct:free",
+        }})
+        cfg = settings.ai_settings()
+        self.assertEqual(cfg["models"]["groq"], "openai/gpt-oss-120b")
+        self.assertEqual(cfg["models"]["openrouter"], "openrouter/free")
+        saved = settings.ai_settings()
+        self.assertEqual(saved["models"]["groq"], "openai/gpt-oss-120b")
+        self.assertEqual(saved["models"]["openrouter"], "openrouter/free")
+
     def test_settings_validation(self):
         with self.assertRaises(ValueError):
             settings.update_ai({"primary": "nope"})
