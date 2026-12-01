@@ -201,6 +201,16 @@ def stage_research(ctx: Ctx):
     ctx.progress(1.0, "full-video analysis verified")
 
 
+def script_doc(pid: int) -> dict | None:
+    return store.read_json_file(pid, "script")
+
+
+def script_stats(sections) -> dict:
+    items = [it for s in sections for it in s.get("items", [])]
+    chars = sum(len(i.get("my", "")) for i in items)
+    return {"sentences": len(items), "my_chars": chars, "est_minutes": round(chars / config.CHARS_PER_SEC / 60, 1)}
+
+
 def save_script(pid: int, sections, provider=None, edited=False) -> dict:
     row = store.get_row(pid)
     doc = {"sections": sections, "provider": provider, "edited": edited, "saved": time.time()}
