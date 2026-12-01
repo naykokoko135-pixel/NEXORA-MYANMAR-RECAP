@@ -443,7 +443,7 @@ def stage_render(ctx: Ctx):
         ctx.log("Render slot acquired")
         try:
             meta = renderer.render(tl["scenes"], mp3, (wd / "subs.srt") if mode == "en" and srt else None, out, title=ctx.row["title"], channel=config.CHANNEL_NAME, W=W, H=H,
-                                   workdir=wd, burn_subs=burn, assets=_asset_map(ctx.pid), progress=lambda f, s="": ctx.progress(f, s or "rendering"),
+                                   workdir=wd, burn_subs=burn, assets=video_assets, progress=lambda f, s="": ctx.progress(f, s or "rendering"),
                                    run=worker.cancellable_run(ctx), cancel=ctx.check_cancel, workers=1, log=ctx.log, cues=cues, end_card=end_card)
         except Cancelled:
             raise
