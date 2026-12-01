@@ -60,7 +60,7 @@ def probe(path):
     if duration < 5 or width < 160 or height < 120:
         raise VideoSourceError("Video must be at least 5 seconds and 160x120 pixels")
     return {"duration": duration, "width": width, "height": height, "codec": v.get("codec_name", ""),
-            "size": p.stat().st_size, "fps": v.get("avg_frame_rate", "")}
+            "size": p.stat().st_size, "fps": v.get("avg_frame_rate", ""), "has_audio": any(s.get("codec_type") == "audio" for s in data.get("streams", []))}
 
 
 def _analyse_entire_video(path, title, meta):
