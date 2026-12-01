@@ -85,8 +85,8 @@ class SegmentedRenderTests(unittest.TestCase):
             raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(png), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
             yellow = sum(1 for i in range(0, len(raw), 3) if raw[i] > 200 and raw[i + 1] > 200 and raw[i + 2] < 90)
             self.assertGreater(yellow, 100, "no yellow subtitle pixels found")
-            # vertical layout keeps black bars above and below the picture band
-            self.assertTrue(all(b < 30 for b in raw[: 360 * 3 * 20]))
+            # video-only vertical recaps use moving source footage edge-to-edge, not letterboxed still-image bands
+            self.assertTrue(any(b > 30 for b in raw[: 360 * 3 * 20]), "source footage should fill the top of the vertical frame")
 
     def test_resume_reuses_verified_segments_and_never_reuses_stale_ones(self):
         with tempfile.TemporaryDirectory() as d:
