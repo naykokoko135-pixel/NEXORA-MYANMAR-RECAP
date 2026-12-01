@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -147,7 +148,10 @@ class KaggleTests(KaggleCase):
         self.assertEqual(job["only"], [0, 1, 2])
         self.assertNotIn(SECRET, json.dumps(f.calls))  # the key never appears in any CLI argument
         names = {p.name for p in Path(f.ds[next(iter(f.ds))]).iterdir()}
-        self.assertEqual(names, {"code.zip", "job.json", "scenes.json", "cues.json", "dataset-metadata.json"})  # no audio, no secrets
+        self.assertEqual(names, {"code.zip", "assets.zip", "job.json", "scenes.json", "cues.json", "dataset-metadata.json"})  # source video only; no narration audio or secrets
+        with zipfile.ZipFile(Path(f.ds[next(iter(f.ds))]) / "assets.zip") as z:
+            self.assertEqual(z.namelist(), ["a1.mp4"])
+        self.assertEqual(job["assets"]["1"]["media_type"], "video")
         real = renderer._clip
         calls = []
         with mock.patch.object(renderer, "_clip", side_effect=lambda a: (calls.append(1), real(a))[1]):
