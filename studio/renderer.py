@@ -302,6 +302,22 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
                 ms = int(t * 1000)
                 parts.append(f"[w{k}]adelay={ms}|{ms},volume=0.45[x{k}]")
                 mix_in.append(f"[x{k}]")
+        # Preserve a quiet bed of original film/series audio, aligned to selected source timestamps.
+        source_video = next((a for a in assets.values() if a.get("media_type") == "video" and a.get("has_audio")), None)
+        if source_video:
+            source_idx = len([x for x in ain if x == "-i"])
+            ain += ["-i", source_video["path"]]
+            n_audio = len(scenes)
+            labels = "".join(f"[src{k}]" for k in range(n_audio))
+            parts.append(f"[{source_idx}:a]asplit={n_audio}{labels}")
+            audio_labels = []
+            for k, sc in enumerate(scenes):
+                start_s = max(0.0, float(sc.get("video_start", 0.0) or 0.0))
+                duration_s = max(0.05, float(sc["end"]) - float(sc["start"]))
+                parts.append(f"[src{k}]atrim=start={start_s:.3f}:duration={duration_s:.3f},asetpts=PTS-STARTPTS,apad,atrim=duration={duration_s:.3f},volume=0.16[oa{k}]")
+                audio_labels.append(f"[oa{k}]")
+            parts.append("".join(audio_labels) + f"concat=n={n_audio}:v=0:a=1[original_audio]")
+            mix_in.append("[original_audio]")
         parts.append("".join(mix_in) + f"amix=inputs={len(mix_in)}:duration=first:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11[a]")
         fc = ";".join(parts)
         rc, err = run(["ffmpeg", "-y", "-v", "error", "-threads", THREADS, *ain, "-filter_complex", fc, "-map", "[a]", "-t", f"{total:.3f}", "-c:a", "aac", "-b:a", "128k", "-ar", "44100", str(mix)])
