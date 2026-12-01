@@ -191,7 +191,7 @@ def stage_research(ctx: Ctx):
     )
     public_plot = src.get("catalog_plot", "")[:3500]
     # Preserve the complete chronological video notes; keep the smaller catalog summary before them.
-    src["plot"] = ("PUBLIC TITLE CONTEXT:\n" + public_plot + video_context)[:32000]
+    src["plot"] = "PUBLIC TITLE CONTEXT:\n" + public_plot + video_context
     if not src.get("intro"):
         src["intro"] = analysis.get("overall_summary", "")
     existing_sources = src.get("sources") if isinstance(src.get("sources"), list) else []
