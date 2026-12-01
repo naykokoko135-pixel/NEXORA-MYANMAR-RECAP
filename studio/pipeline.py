@@ -132,6 +132,8 @@ def source_view(src: dict, platform: str, source_id: str = "") -> dict:
 
 
 def stage_research(ctx: Ctx):
+    if video_recap.upload_in_progress(ctx.pid):
+        raise StagePause(time.time() + 3, "Waiting for the source-video upload to finish", kind="wait")
     # The uploaded source video is mandatory and is the primary factual source.
     source_meta = video_recap.source_for_project(ctx.pid)
     source_path = Path(source_meta.get("path", "")) if source_meta else None
