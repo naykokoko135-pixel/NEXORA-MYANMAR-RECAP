@@ -960,12 +960,13 @@ async def p_video_source_upload(req):
             final_path.unlink(missing_ok=True)
             raise ApiError(422, str(exc), "invalid_video")
         # A new source invalidates every derived stage; never leave an old recap attached to new footage.
-        await th(store.invalidate_kinds, pid, ["video_analysis", "script", "script_txt", "audio_mp3", "audio_wav", "cues",
+        await th(store.invalidate_kinds, pid, ["video_analysis", "source_video_media", "script", "script_txt", "audio_mp3", "audio_wav", "cues",
                                                 "srt_en", "srt_my", "scenes", "editing_plan", "video", "qc", "metadata", "credits"])
         record = {"path": str(final_path), "filename": target, "title": str(fields.get("title") or target)[:160],
                   "license": "User-declared authorised use", "attribution": str(fields.get("attribution", ""))[:300],
                   "attribution_required": bool(fields.get("attribution")), "rights_declaration": True, **meta}
         await th(store.write_json_file, pid, "source_video", "source_video.json", record)
+        await th(store.save_file, pid, "source_video_media", final_path, meta["duration"])
         await th(db.audit, "admin", "source_video_upload", f"project={pid}; size={size}; filename={target}")
         return jr({"ok": True, "video": {"filename": target, "duration": meta["duration"], "width": meta["width"],
                                            "height": meta["height"], "size": size, "message": "Source video saved. Run the recap to start AI scene analysis."}}, 201)
