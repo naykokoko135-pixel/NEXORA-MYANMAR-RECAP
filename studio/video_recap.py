@@ -139,7 +139,8 @@ when names are not spoken or verifiable, use consistent visual descriptions inst
 Describe what each important character does, why the visible action matters, the emotional tone, setting, key dialogue (brief paraphrase, not long quotes),
 story turning points, and transitions between scenes. Distinguish clearly between directly visible/audible facts and uncertain interpretation.
 Return strict JSON only with this schema:
-{{"overall_summary":"chronological summary of the actual video","characters":[{{"label":"stable visible identity","evidence":"how identified"}}],
+{{"title_match":"yes|no|uncertain","title_evidence":"brief evidence for whether the video matches the requested title",
+"overall_summary":"chronological summary of the actual video","characters":[{{"label":"stable visible identity","evidence":"how identified"}}],
 "scenes":[{{"start":0.0,"end":20.0,"description":"what happens in this exact interval","characters":["..."],
 "actions":["..."],"dialogue":"brief paraphrase of audible dialogue or empty","setting":"...","mood":"...",
 "importance":1,"certainty":"high|medium|low"}}],
@@ -266,7 +267,7 @@ def analyse(path, title, workdir):
             chunks.append((chunk, offset, actual_start, offset + length, chunk_meta))
             offset += length
             part += 1
-    all_scenes, all_summaries, all_characters, all_story, all_audio, all_styles, all_media = [], [], [], [], [], [], []
+    all_scenes, all_summaries, all_characters, all_story, all_audio, all_styles, all_media, all_title_matches, all_title_evidence = [], [], [], [], [], [], [], [], []
     for index, (chunk_path, nominal_start, actual_start, nominal_end, chunk_meta) in enumerate(chunks):
         try:
             data, _remote_name = _analyse_entire_video(chunk_path, f"{title} (video segment {index + 1}/{len(chunks)})", chunk_meta)
@@ -295,12 +296,18 @@ def analyse(path, title, workdir):
             all_styles.append(str(data["recap_style"]))
         if data.get("visual_medium"):
             all_media.append(_normalise_medium(data["visual_medium"]))
+        match = str(data.get("title_match", "uncertain")).strip().lower()
+        all_title_matches.append(match if match in ("yes", "no", "uncertain") else "uncertain")
+        if data.get("title_evidence"):
+            all_title_evidence.append(str(data["title_evidence"])[:500])
     known_media = {x for x in all_media if x != "unknown"}
     merged_media = "unknown" if not known_media else (next(iter(known_media)) if len(known_media) == 1 else "mixed")
     data = {"scenes": all_scenes, "overall_summary": " ".join(all_summaries),
             "characters": all_characters, "story_sequence": all_story, "audio_notes": " ".join(all_audio),
             "recap_style": all_styles[0] if all_styles and len(set(all_styles)) == 1 else "mixed",
-            "visual_medium": merged_media}
+            "visual_medium": merged_media,
+            "title_match": "no" if "no" in all_title_matches else ("yes" if all_title_matches and all(x == "yes" for x in all_title_matches) else "uncertain"),
+            "title_evidence": " | ".join(all_title_evidence)[:2000]}
     clean = []
     for row in data.get("scenes", []):
         try:
