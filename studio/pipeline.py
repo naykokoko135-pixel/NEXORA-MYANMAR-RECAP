@@ -273,6 +273,7 @@ def stage_script(ctx: Ctx):
     analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
     source_minutes = float((analysis.get("video") or {}).get("duration", 0) or 0) / 60.0
     source_target = max(0.5, source_minutes * 0.65) if source_minutes else float(ctx.cfg["target_min"])
+    source_limited = bool(source_minutes and source_target < float(ctx.cfg["target_min"]))
     target_min = min(float(ctx.cfg["target_min"]), source_target)
     doc = script_doc(ctx.pid)
     if doc and doc.get("sections"):
@@ -293,8 +294,8 @@ def stage_script(ctx: Ctx):
         ctx.log(f"Source video is {source_minutes:.1f} min; adapting narration target to {target_min:.1f} min so footage is not looped or repeated")
     ctx.log(f"Generating Burmese script (~{target_min:.1f} min) with AI provider router")
     try:
-        sections = script_mod.generate(src, ctx.platform, script_mod.effective_target_minutes(
-            ctx.platform, target_min, source_limited=target_min < float(config.PLATFORMS[ctx.platform]["target"])), ctx.log, store=_SectionStore(ctx.pid))
+        sections = script_mod.generate(src, ctx.platform, target_min=target_min, log=ctx.log,
+                                       store=_SectionStore(ctx.pid), source_limited=source_limited)
     except providers.QuotaPause as e:
         n = store.script_sections_count(ctx.pid)
         raise StagePause(e.until, f"AI quota reached; {n} script section(s) saved, resuming {core.fmt_bkk(e.until)}")
