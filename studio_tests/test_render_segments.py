@@ -84,7 +84,7 @@ class VideoFrameSelectionTests(unittest.TestCase):
             max_start = max(0.0, source_duration - clip_len - 0.05)
             window = max(20.0, source_duration * 0.02)
             matched = max(expected - window, min(chosen_time, expected + window))
-            min_step = min(2.0, max(0.5, clip_len * 0.25))
+            min_step = min(clip_len, max(0.5, clip_len * 0.8))
             start = min(max_start, max(0.0, matched - 1.0, last_start + min_step))
             video_starts.append(start)
             last_start = start
