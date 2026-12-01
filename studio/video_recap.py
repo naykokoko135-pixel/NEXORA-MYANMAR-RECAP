@@ -238,6 +238,8 @@ def analyse(path, title, workdir):
             if remaining > chunk_seconds and remaining - chunk_seconds < 5 * 60:
                 length = remaining  # merge a short tail so every AI segment has enough story context
             actual_start = _previous_keyframe_time(path, offset)
+            if actual_start > offset + 0.05:
+                raise VideoSourceError(f"The seek keyframe starts after the requested timestamp {offset:.1f}s; refusing to shift scene times")
             preroll = max(0.0, offset - actual_start)
             chunk = workdir / f"video_part_{part:02d}{suffix}"
             # Stream-copy chunks to avoid CPU-heavy full-length re-encoding on small Render instances.
