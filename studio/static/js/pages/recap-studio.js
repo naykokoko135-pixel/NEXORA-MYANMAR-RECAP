@@ -64,6 +64,8 @@ export default async function page(ctx) {
     const v = S.verify;
     const videoInput = h('input', { type: 'file', accept: 'video/mp4,video/webm,video/quicktime,video/avi,video/mpeg' });
     const rights = h('input', { type: 'checkbox' });
+    const videoCredit = h('input', { type: 'text', placeholder: 'Optional creator / attribution' });
+    const videoSourceUrl = h('input', { type: 'url', placeholder: 'Optional original source URL' });
     const create = async (autostart, btn) => {
       const errs = S.form.validate();
       if (errs.length) { errs.forEach((e) => toast(e, 'err')); return; }
@@ -77,6 +79,8 @@ export default async function page(ctx) {
         fd.append('file', videoInput.files[0]);
         fd.append('declaration', 'yes');
         fd.append('title', v?.title || S.picked.title);
+        if (videoCredit.value.trim()) fd.append('attribution', videoCredit.value.trim());
+        if (videoSourceUrl.value.trim()) fd.append('source_url', videoSourceUrl.value.trim());
         const uploaded = await act(() => api.upload(`/api/projects/${p.id}/video-source`, fd), { btn, ok: 'Source video uploaded and validated' });
         if (!uploaded) return;
       }
@@ -92,6 +96,8 @@ export default async function page(ctx) {
       card('Original source video · Required', h('div', { class: 'stack' },
         h('p', { class: 'muted sm' }, 'NEXORA analyses the actual moving video and selects matching scenes. Still images, posters and slideshow footage are disabled. Maximum upload: 500 MB.'),
         h('div', { class: 'field' }, h('label', {}, 'Choose source video'), videoInput),
+        h('div', { class: 'field' }, h('label', {}, 'Video credit (optional)'), videoCredit),
+        h('div', { class: 'field' }, h('label', {}, 'Source page URL (optional)'), videoSourceUrl),
         h('label', { class: 'check-row' }, rights, 'I own this video or have permission to edit and publish it.')),
         { sub: 'Only upload video you are authorised to use.' }),
       h('div', { class: 'sticky-bar' }, h('span', { class: 'muted sm' }, v?.verified ? 'Source video required to start.' : 'Choose an authorised source video before saving or starting.'),
