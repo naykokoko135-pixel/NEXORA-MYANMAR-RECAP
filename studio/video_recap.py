@@ -106,7 +106,7 @@ def _analyse_entire_video(path, title, meta):
         active = False
         for _ in range(180):
             status = requests.get(f"https://generativelanguage.googleapis.com/v1beta/{file_name}",
-                                  params={"key": key}, timeout=30)
+                                  headers={"x-goog-api-key": key}, timeout=30)
             if status.status_code != 200:
                 raise VideoSourceError(f"Gemini video processing status failed (HTTP {status.status_code})")
             state = status.json().get("state", "")
@@ -136,7 +136,7 @@ Return strict JSON only with this schema:
 Use source timestamps in seconds. Include as many meaningful scenes as possible (target 20-40 for this analysis segment), merge only repetitive shots, and cover the full beginning, middle and ending. importance must be integer 1-5."""
         response = requests.post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-            params={"key": key},
+            headers={"x-goog-api-key": key},
             json={"contents": [{"role": "user", "parts": [
                 {"text": prompt},
                 {"file_data": {"mime_type": mime, "file_uri": file_uri}},
@@ -158,11 +158,11 @@ Use source timestamps in seconds. Include as many meaningful scenes as possible 
             raise VideoSourceError("AI did not return enough chronological scene observations from the full video")
         return data, file_name
     except requests.RequestException as exc:
-        raise VideoSourceError(f"Full-video analysis request failed: {str(exc)[:160]}") from exc
+        raise VideoSourceError(f"Full-video analysis request failed ({type(exc).__name__})") from exc
     finally:
         if file_name:
             try:
-                requests.delete(f"https://generativelanguage.googleapis.com/v1beta/{file_name}", params={"key": key}, timeout=20)
+                requests.delete(f"https://generativelanguage.googleapis.com/v1beta/{file_name}", headers={"x-goog-api-key": key}, timeout=20)
             except requests.RequestException:
                 pass
 
