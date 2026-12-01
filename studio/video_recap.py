@@ -251,7 +251,10 @@ def analyse(path, title, workdir):
     return {"video": meta, "title": title, "frames": clean, "overall_summary": str(data.get("overall_summary", ""))[:5000],
             "story_notes": story_notes[:24000], "recap_style": str(data.get("recap_style", "mixed"))[:80],
             "audio_notes": str(data.get("audio_notes", ""))[:1200], "remote_file_deleted": True,
-            "analysis_method": "Gemini full-video multimodal visual and audio analysis"}def choose_frame(scene, frames, expected_time=None, after_time=-1.0):
+            "analysis_method": "Gemini full-video multimodal visual and audio analysis"}
+
+
+def choose_frame(scene, frames, expected_time=None, after_time=-1.0):
     """Match a narration scene to a relevant source moment while preserving chronological flow."""
     text = (str(scene.get("en", "")) + " " + str(scene.get("my", ""))).lower()
     words = {w for w in re.findall(r"[a-z0-9]{3,}", text)}
