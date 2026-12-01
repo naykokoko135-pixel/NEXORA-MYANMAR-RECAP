@@ -9,6 +9,7 @@ import asyncio
 import os
 import re
 import struct
+import sys
 import threading
 import wave
 from io import BytesIO
@@ -56,6 +57,9 @@ def _get_model_and_reference():
         try:
             from huggingface_hub import hf_hub_download
             from myanmar_tts.api import StableTTSAPI
+            repo_id = "freococo/MyanmarTTS"
+            burmese_path = hf_hub_download(repo_id=repo_id, filename="burmese.py")
+            sys.path.insert(0, str(__import__("pathlib").Path(burmese_path).parent))
             from burmese import burmese_to_ipa2
         except ImportError as exc:
             raise RuntimeError(
@@ -63,7 +67,6 @@ def _get_model_and_reference():
                 "requirements-local-tts.txt ကို install လုပ်ပါ။"
             ) from exc
 
-        repo_id = "freococo/MyanmarTTS"
         try:
             model_path = hf_hub_download(repo_id=repo_id, filename="model_fp16.pt")
             vocoder_path = hf_hub_download(repo_id=repo_id, filename="vocos.pt")
