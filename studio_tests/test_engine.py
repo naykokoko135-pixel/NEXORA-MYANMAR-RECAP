@@ -82,6 +82,8 @@ class LicenseAndSecurityTests(unittest.TestCase):
         self.assertEqual(security.sniff_audio(b"RIFF\0\0\0\0WAVE"), "wav")
         self.assertIsNone(security.sniff_audio(b"MZ\x90\x00 executable"))
         self.assertEqual(security.sniff_image(b"\x89PNG\r\n\x1a\n"), "png")
+        self.assertEqual(security.sniff_video(b"\\x00\\x00\\x00\\x18ftypmp42"), "mp4")
+        self.assertEqual(security.sniff_video(b"\\x1a\\x45\\xdf\\xa3\\x93"), "webm-mkv")
         self.assertIsNone(security.sniff_image(b"<svg onload=alert(1)>"))
         self.assertEqual(security.safe_name("../../etc/passwd"), "etcpasswd")
 
