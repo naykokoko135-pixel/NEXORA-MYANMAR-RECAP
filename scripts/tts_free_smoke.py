@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import array
 import asyncio
 import math
 import os
@@ -39,6 +40,10 @@ def convert_and_caption(wav_path: Path, label: str) -> None:
     )
     with wave.open(str(wav_path), "rb") as wav:
         duration = wav.getnframes() / wav.getframerate()
+        pcm = array.array("h")
+        pcm.frombytes(wav.readframes(wav.getnframes()))
+    if not pcm or max(abs(sample) for sample in pcm) < 32:
+        raise RuntimeError(f"Silent WAV output: {label}")
     if not math.isfinite(duration) or duration <= 0 or mp3_path.stat().st_size < 1000:
         raise RuntimeError(f"Invalid MP3/WAV output: {label}")
     end_ms = int(duration * 1000)
