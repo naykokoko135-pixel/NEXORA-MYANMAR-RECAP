@@ -66,6 +66,8 @@ class SourceValidationTests(unittest.TestCase):
         self.assertIn("animated work (not live-action)", self.names(live))  # live-action must not enter the 3D category
         unclassified = {**make_src("Unknown", "Anime", "JP"), "video_analysis_ready": True, "visual_medium": "unknown"}
         self.assertIn("verified visual medium", self.names(unclassified))
+        anime_with_live_action = {**make_src("Anime", "Anime", "JP"), "video_analysis_ready": True, "visual_medium": "live_action"}
+        self.assertIn("Anime source medium", self.names(anime_with_live_action))
         anim = make_src("Toy", "International Movies", "US", genres=["16"], catalog="TMDB")
         self.assertIn("live-action category excludes animation", self.names(anim))
 
