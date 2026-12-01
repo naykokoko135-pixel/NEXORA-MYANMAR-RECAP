@@ -16,7 +16,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .base import research as research_mod, state as legacy_state
-from . import assets as assets_mod, core, db, editing, edit_package, kaggle_render, notifier, pipeline, providers, publisher, quota, security, settings, store, voice, worker
+from . import assets as assets_mod, core, db, editing, edit_package, kaggle_render, notifier, object_storage, pipeline, providers, publisher, quota, security, settings, store, voice, worker
 
 STATIC = Path(__file__).parent / "static"
 PUBLIC = {"/auth/login", "/auth/session", "/health"}
@@ -899,12 +899,12 @@ async def p_video_source(req):
     from . import video_recap
     meta = await th(video_recap.source_for_project, pid)
     if not meta:
-        return jr({"ready": False, "message": "Upload an authorised source video to begin."})
+        return jr({"ready": False, "durable_storage": object_storage.configured(), "message": "Upload an authorised source video to begin."})
     path = Path(meta.get("path", ""))
     return jr({"ready": bool(path.is_file() and core.is_within(path, core.DATA_DIR)),
                "title": meta.get("title"), "filename": meta.get("filename"), "duration": meta.get("duration"),
                "width": meta.get("width"), "height": meta.get("height"), "size": meta.get("size"),
-               "license": meta.get("license"), "analysis_ready": bool(await th(store.read_json_file, pid, "video_analysis"))})
+               "license": meta.get("license"), "durable_storage": object_storage.configured(), "analysis_ready": bool(await th(store.read_json_file, pid, "video_analysis"))})
 
 
 @routes.post("/projects/{id}/video-source")
@@ -969,7 +969,7 @@ async def p_video_source_upload(req):
         await th(store.save_file, pid, "source_video_media", final_path, meta["duration"])
         await th(db.audit, "admin", "source_video_upload", f"project={pid}; size={size}; filename={target}")
         return jr({"ok": True, "video": {"filename": target, "duration": meta["duration"], "width": meta["width"],
-                                           "height": meta["height"], "size": size, "message": "Source video saved. Run the recap to start AI scene analysis."}}, 201)
+                                           "height": meta["height"], "size": size, "durable_storage": object_storage.configured(), "message": "Source video saved. Run the recap to start AI scene analysis."}}, 201)
     finally:
         temp.unlink(missing_ok=True)
 
