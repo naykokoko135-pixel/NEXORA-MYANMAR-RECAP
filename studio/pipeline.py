@@ -463,7 +463,7 @@ def build_scenes(pid: int) -> dict:
         # cannot become the source for every remaining narration cue.
         window = max(20.0, source_duration * 0.02)
         matched_time = max(expected_time - window, min(float(chosen["time"]), expected_time + window))
-        min_step = min(2.0, max(0.5, clip_len * 0.25))
+        min_step = min(clip_len, max(0.5, clip_len * 0.8))
         sc["video_start"] = min(max_start, max(0.0, matched_time - 1.0, last_video_start + min_step))
         last_video_start = sc["video_start"]
         sc["video_observation"] = chosen.get("description", "")[:240]
