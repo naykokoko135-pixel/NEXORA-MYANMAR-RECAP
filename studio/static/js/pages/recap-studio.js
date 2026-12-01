@@ -73,7 +73,7 @@ export default async function page(ctx) {
       if (errs.length) { errs.forEach((e) => toast(e, 'err')); return; }
       if (!videoInput.files?.[0]) { toast('Choose the original source video before creating the project.', 'warn'); videoInput.focus(); return; }
       if (videoInput.files?.[0] && !rights.checked) { toast('Confirm that you own or have permission to use this video.', 'warn'); return; }
-      if (!v?.verified && !videoOrigin.value.trim()) { toast('Enter the title country of origin (ISO code) when catalog verification is unavailable.', 'warn'); videoOrigin.focus(); return; }
+      if (!(v?.country || videoOrigin.value.trim())) { toast('Enter the title country of origin (ISO code), even when the title is catalog-verified.', 'warn'); videoOrigin.focus(); return; }
       const body = { title: v?.title || S.picked.title, platform: S.platform, category: v?.category || S.picked.category || undefined, country: v?.country || videoOrigin.value.trim(), source_id: v?.source_id, config: S.form.value(), autostart: false };
       const nextDraftKey = `${body.title}|${body.platform}|${body.category || ''}`;
       if (draft && draftKey !== nextDraftKey) draft = null;
