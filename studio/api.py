@@ -477,7 +477,14 @@ async def s_put(req):
 @routes.post("/projects/{id}/script/regenerate")
 async def s_regen(req):
     pid = pid_of(req)
-    job = await th(worker.enqueue_from_stage, pid, "script", "manual", True)
+    lock = _video_upload_lock(pid)
+    if lock.locked():
+        raise ApiError(409, "A source-video upload is in progress", "video_upload_busy")
+    await lock.acquire()
+    try:
+        job = await th(worker.enqueue_from_stage, pid, "script", "manual", True)
+    finally:
+        lock.release()
     return jr({"ok": True, "job": store.job_to_api(job)})
 
 
@@ -729,7 +736,15 @@ async def j_get(req):
 @routes.post("/jobs/{id}/retry")
 async def j_retry(req):
     j = _jid(req)
-    return jr({"ok": True, "job": await th(worker.retry_job, j["id"])})
+    lock = _video_upload_lock(j["project_id"])
+    if lock.locked():
+        raise ApiError(409, "A source-video upload is in progress", "video_upload_busy")
+    await lock.acquire()
+    try:
+        job = await th(worker.retry_job, j["id"])
+    finally:
+        lock.release()
+    return jr({"ok": True, "job": job})
 
 
 @routes.post("/jobs/{id}/cancel")
