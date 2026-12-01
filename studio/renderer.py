@@ -86,7 +86,7 @@ def _clip(args):
     if asset and asset.get("media_type") == "video" and asset.get("path"):
         clip_start = max(0.0, float(sc.get("video_start", 0.0) or 0.0))
         bw, bh = _even(W), _even(Bh)
-        src = (["-stream_loop", "-1"] if d > float(asset.get("duration", 0) or 0) else []) + ["-ss", f"{clip_start:.3f}", "-i", asset["path"]]
+        src = (["-stream_loop", "-1"] if d > max(0.0, float(asset.get("duration", 0) or 0) - clip_start) else []) + ["-ss", f"{clip_start:.3f}", "-i", asset["path"]]
         vf.append(f"scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},fps={fps},setpts=PTS-STARTPTS")
         vf.append("drawbox=x=0:y=0:w=iw:h=ih*0.2:color=black@0.5:t=fill")
     elif video_only:
