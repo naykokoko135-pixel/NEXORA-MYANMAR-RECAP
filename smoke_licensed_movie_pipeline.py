@@ -138,7 +138,6 @@ async def main() -> None:
     )
 
     import imageio_ffmpeg
-    import subprocess
 
     ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
     probe = subprocess.run(
