@@ -960,12 +960,12 @@ async def p_video_source_upload(req):
             meta = await th(video_recap.probe, temp)
         except video_recap.VideoSourceError as exc:
             raise ApiError(422, str(exc), "invalid_video")
+        # Remove old media rows before replacing the local path (otherwise cleanup could delete the new upload).
+        await th(store.invalidate_kinds, pid, ["video_analysis", "source_video_media", "script", "script_txt", "audio_mp3", "audio_wav", "cues",
+                                                "srt_en", "srt_my", "scenes", "editing_plan", "video", "qc", "metadata", "credits"])
         if final_path.exists():
             final_path.unlink()
         temp.replace(final_path)
-        # A new source invalidates every derived stage; never leave an old recap attached to new footage.
-        await th(store.invalidate_kinds, pid, ["video_analysis", "source_video_media", "script", "script_txt", "audio_mp3", "audio_wav", "cues",
-                                                "srt_en", "srt_my", "scenes", "editing_plan", "video", "qc", "metadata", "credits"])
         record = {"path": str(final_path), "filename": target, "title": str(fields.get("title") or target)[:160],
                   "license": "User-declared authorised use", "attribution": str(fields.get("attribution", ""))[:300], "source_url": str(fields.get("source_url", ""))[:500],
                   "attribution_required": bool(fields.get("attribution")), "rights_declaration": True, **meta}
