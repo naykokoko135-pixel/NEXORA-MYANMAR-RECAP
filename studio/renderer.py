@@ -190,7 +190,7 @@ def _segment_ok(path, expect_s) -> bool:
     return p.exists() and p.stat().st_size > 2000 and abs(_duration(p) - expect_s) < 0.25
 
 
-def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, burn_subs=True, assets=None, video_only=False, fps=None, bgm=True, crf=24,
+def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, burn_subs=True, assets=None, video_only=True, fps=None, bgm=True, crf=24,
            progress=lambda f, s="": None, run=default_run, cancel=lambda: None, workers=1, log=print, cues=None, end_card=None, segment_s=None, sfx=True, only=None, segments_only=False):
     """Segmented, low-memory render: scenes -> ~5 min verified video-only segments (resumable) -> one audio mix -> stream-copy mux.
 
