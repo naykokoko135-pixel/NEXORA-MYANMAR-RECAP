@@ -87,7 +87,7 @@ def validate_source(src: dict, platform: str) -> list[dict]:
     if src.get("catalog") == "TVmaze":
         animated = "anime" in genres
     checks = [
-        {"name": "not an Indian title / origin verified", "ok": country not in INDIA and (bool(country) or bool(src.get("wiki_url"))), "detail": f"origin: {country or 'unknown — verify title origin'}"},
+        {"name": "not an Indian title", "ok": country not in INDIA and (bool(country) or bool(src.get("wiki_url"))), "detail": f"origin: {country or 'unknown — verify title origin'}"},
         {"name": "category is allowed", "ok": cat in core.CATEGORIES, "detail": cat or "missing"},
         {"name": "verified factual source found", "ok": bool(src.get("wiki_url")) or (bool(src.get("video_analysis_ready")) and len(src.get("video_story_notes", "")) >= 500), "detail": src.get("wiki_url") or "full-video AI analysis"},
         {"name": "enough factual source text", "ok": len(src.get("plot", "")) >= (1200 if platform == "tiktok" else 600) and
