@@ -154,14 +154,16 @@ def stage_research(ctx: Ctx):
     source_path = Path(source_meta.get("path", "")) if source_meta else None
     if not source_path or not source_path.is_file() or not core.is_within(source_path, core.DATA_DIR):
         raise StageError("Upload an owned/licensed source video in Recap Studio before starting this recap. Still images and generated graphics are not accepted.", recoverable=False)
+    source_hash = _sha256_file(source_path)
     analysis = store.read_json_file(ctx.pid, "video_analysis")
-    if not analysis or analysis.get("path_size") != source_path.stat().st_size:
+    if not analysis or analysis.get("source_sha256") != source_hash:
         ctx.log("Analysing the complete original video with multimodal AI (visual scenes and audible dialogue)")
         try:
             analysis = video_recap.analyse(source_path, ctx.row["title"], core.work_dir(ctx.pid) / "video_analysis")
         except video_recap.VideoSourceError as e:
             raise StageError(f"Original-video analysis failed: {e}", recoverable=_is_network(e))
         analysis["path_size"] = source_path.stat().st_size
+        analysis["source_sha256"] = source_hash
         store.write_json_file(ctx.pid, "video_analysis", "video_analysis.json", analysis)
     ctx.check_cancel()
 
