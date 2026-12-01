@@ -43,8 +43,9 @@ def check_audio(path, platform, duration) -> dict:
     p = Path(path)
     if not p.exists() or p.stat().st_size < 5000:
         return {"ok": False, "issues": ["narration file missing or empty"], "warnings": []}
-    if not (P["min"] * 60 <= duration <= P["max"] * 60):
-        issues.append(f"duration {duration / 60:.1f} min is outside {platform}'s {P['min']}-{P['max']} min range")
+    output_min = P.get("output_min", P["min"])
+    if not (output_min * 60 <= duration <= P["max"] * 60):
+        issues.append(f"duration {duration / 60:.1f} min is outside {platform}'s usable {output_min:g}-{P['max']} min range")
     r = _run(["ffmpeg", "-hide_banner", "-i", str(p), "-af", "volumedetect,silencedetect=n=-45dB:d=8", "-vn", "-f", "null", "-"])
     m = re.search(r"max_volume: (-?[\d.]+) dB", r.stderr)
     if m and float(m.group(1)) >= -0.1:
@@ -100,8 +101,9 @@ def check_video(path, platform, width, height, expect_duration=None) -> dict:
     if not a or a["codec_name"] != "aac":
         issues.append("audio stream is not AAC")
     dur = float(info["format"]["duration"])
-    if not (P["min"] * 60 <= dur <= P["max"] * 60):
-        issues.append(f"duration {dur / 60:.2f} min is outside {platform}'s {P['min']}-{P['max']} min range")
+    output_min = P.get("output_min", P["min"])
+    if not (output_min * 60 <= dur <= P["max"] * 60):
+        issues.append(f"duration {dur / 60:.2f} min is outside {platform}'s usable {output_min:g}-{P['max']} min range")
     if expect_duration and abs(dur - expect_duration) > 3:
         issues.append(f"video length {dur:.1f}s differs from narration {expect_duration:.1f}s")
     if v and (v["width"], v["height"]) != (width, height):
