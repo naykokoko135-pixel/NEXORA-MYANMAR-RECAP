@@ -112,7 +112,7 @@ export default async function page(ctx) {
       };
       panes.source.replaceChildren(h('div', { class: 'stack' },
         h('div', { class: 'card' }, h('div', { class: 'row between' }, h('b', {}, 'Original source video'), source?.ready ? badge('Ready', 'success') : badge('Required', 'warning')),
-          source?.ready ? h('div', { class: 'stack' }, kv('File', source.filename || 'Source video'), kv('Duration', fmtDur(source.duration)), kv('Resolution', source.width + '×' + source.height), kv('AI analysis', source.analysis_ready ? 'Complete' : 'Pending'), kv('Rights', source.license || 'User-declared authorised use')) :
+          source?.ready ? h('div', { class: 'stack' }, kv('File', source.filename || 'Source video'), kv('Duration', fmtDur(source.duration)), kv('Resolution', source.width + '×' + source.height), kv('AI analysis', source.analysis_ready ? 'Complete' : 'Pending'), kv('AI-selected style', source.recap_style || 'Auto-select after analysis'), kv('Analysed scenes', source.scene_count || 'Pending'), kv('Rights', source.license || 'User-declared authorised use')) :
             h('p', { class: 'muted sm' }, 'No source video is attached. Upload an authorised moving-video file before running the recap.')),
         !source?.durable_storage ? h('div', { class: 'banner warn' }, icon('alert-triangle'), h('span', {}, 'Media storage is local/ephemeral. Configure private S3-compatible storage before relying on files surviving a Render restart.')) : null,
         h('div', { class: 'card stack' }, h('b', {}, 'Upload / replace source video'),
