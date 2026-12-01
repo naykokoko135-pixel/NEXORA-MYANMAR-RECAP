@@ -277,9 +277,15 @@ def stage_script(ctx: Ctx):
     if not src:
         raise StageError("No verified research for this project; run the research stage first", recoverable=False)
     providers.install_script_hook()
-    ctx.log(f"Generating Burmese script (~{ctx.cfg['target_min']} min) with AI provider router")
+    analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
+    source_minutes = float((analysis.get("video") or {}).get("duration", 0) or 0) / 60.0
+    source_target = max(0.5, source_minutes * 0.65) if source_minutes else float(ctx.cfg["target_min"])
+    target_min = min(float(ctx.cfg["target_min"]), source_target)
+    if target_min < float(ctx.cfg["target_min"]):
+        ctx.log(f"Source video is {source_minutes:.1f} min; adapting narration target to {target_min:.1f} min so footage is not looped or repeated")
+    ctx.log(f"Generating Burmese script (~{target_min:.1f} min) with AI provider router")
     try:
-        sections = script_mod.generate(src, ctx.platform, script_mod.effective_target_minutes(ctx.platform, ctx.cfg["target_min"]), ctx.log, store=_SectionStore(ctx.pid))
+        sections = script_mod.generate(src, ctx.platform, script_mod.effective_target_minutes(ctx.platform, target_min), ctx.log, store=_SectionStore(ctx.pid))
     except providers.QuotaPause as e:
         n = store.script_sections_count(ctx.pid)
         raise StagePause(e.until, f"AI quota reached; {n} script section(s) saved, resuming {core.fmt_bkk(e.until)}")
@@ -317,7 +323,14 @@ def stage_voice(ctx: Ctx):
     if not doc:
         raise StageError("No script to narrate", recoverable=False)
     sections = doc["sections"]
-    P = config.PLATFORMS[ctx.platform]
+    P = dict(config.PLATFORMS[ctx.platform])
+    analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
+    source_minutes = float((analysis.get("video") or {}).get("duration", 0) or 0) / 60.0
+    if source_minutes:
+        source_cap = max(0.5, source_minutes * 0.8)
+        P["max"] = min(float(P["max"]), source_cap)
+        P["min"] = min(float(P["min"]), max(0.5, source_cap * 0.75))
+        P["output_min"] = min(float(P.get("output_min", P["min"])), P["min"])
     vs = settings.voice_settings()
     pdir, wd = store.project_path(ctx.pid), core.work_dir(ctx.pid) / "tts"
     out_mp3, out_wav = pdir / "narration.mp3", (pdir / "narration.wav") if ctx.cfg.get("export_wav") else None
@@ -360,7 +373,7 @@ def stage_voice(ctx: Ctx):
         got = f"{res['duration'] / 60:.1f} min" if res else "none"
         raise StageError(f"Narration length ({got}) is below the minimum usable {output_min:g} min or above {P['max']} min.", recoverable=False)
     if res["duration"] < P["min"] * 60:
-        ctx.log(f"TikTok target not reached; exporting the verified-source narration at its available length ({res['duration'] / 60:.1f} min).", "warn")
+        ctx.log(f"Platform duration target reduced to fit the source video; exporting the verified narration at {res['duration'] / 60:.1f} min.", "warn")
     store.save_file(ctx.pid, "audio_mp3", out_mp3, res["duration"])
     if out_wav is not None and out_wav.exists():
         store.save_file(ctx.pid, "audio_wav", out_wav, res["duration"])
