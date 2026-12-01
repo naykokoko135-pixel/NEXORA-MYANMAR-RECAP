@@ -419,11 +419,13 @@ def build_scenes(pid: int) -> dict:
     if total_narration > source_duration * 1.05:
         raise StageError("Narration is longer than the uploaded source video. Refusing to loop or repeat scenes; shorten the narration or upload the complete source.", recoverable=False)
     last_video_start = -1.0
+    last_video_time = -1.0
     for i, sc in enumerate(scenes):
         sc["section"] = sc.pop("sec", 0)
         sc["label"] = titles[sc["section"]] if sc["section"] < len(titles) else ""
         expected_time = (sc["start"] / total_narration) * source_duration
-        chosen = video_recap.choose_frame(sc, analysis["frames"], expected_time=expected_time, remaining_scenes=len(scenes) - i - 1)
+        chosen = video_recap.choose_frame(sc, analysis["frames"], expected_time=expected_time, after_time=last_video_time, remaining_scenes=len(scenes) - i - 1)
+        last_video_time = float(chosen["time"])
         sc["asset_id"] = 1
         clip_len = max(0.1, sc["end"] - sc["start"])
         max_start = max(0.0, source_duration - clip_len - 0.05)
