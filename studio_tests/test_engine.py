@@ -51,6 +51,10 @@ class SourceValidationTests(unittest.TestCase):
 
     def test_category_integrity(self):
         self.assertIn("Donghua is Chinese-origin", self.names(make_src("A", "Donghua", "JP")))
+        preanalysis_3d = make_src("3D Feature", "3D Animation", "US", genres=["Animation"], catalog="TMDB")
+        self.assertNotIn("3D animation footage", self.names(preanalysis_3d))
+        live_action_3d = {**preanalysis_3d, "visual_medium": "live_action"}
+        self.assertIn("3D animation footage", self.names(live_action_3d))
         self.assertIn("Anime is Japanese-origin", self.names(make_src("A", "Anime", "CN")))
         live = make_src("Live", "3D Animation", "US", genres=["Drama"], catalog="TMDB")
         self.assertIn("animated work (not live-action)", self.names(live))  # live-action must not enter the 3D category
