@@ -121,6 +121,7 @@ def _analyse_entire_video(path, title, meta):
         raise VideoSourceError("Full-video analysis needs GEMINI_API_KEY; add it in Render environment settings")
     model = os.getenv("NEXORA_VISION_MODEL", "gemini-2.5-flash")
     p = Path(path)
+    file_name = None
     mime = mimetypes.guess_type(p.name)[0] or "video/mp4"
     if mime == "video/x-matroska":
         raise VideoSourceError("For full-video AI analysis, upload MP4 or WebM (MKV is not supported by the video-analysis provider).")
@@ -203,8 +204,11 @@ Use source timestamps in seconds. Include as many meaningful scenes as possible 
     except requests.RequestException as exc:
         raise VideoSourceError(f"Full-video analysis request failed: {str(exc)[:160]}") from exc
     finally:
-        # File deletion is handled by caller once file_name is available; failed uploads expire under provider retention.
-        pass
+        if file_name:
+            try:
+                requests.delete(f"https://generativelanguage.googleapis.com/v1beta/{file_name}", params={"key": key}, timeout=20)
+            except requests.RequestException:
+                pass
 
 
 def analyse(path, title, workdir):
@@ -246,5 +250,5 @@ def analyse(path, title, workdir):
                    f"\nORDERED STORY EVENTS:\n" + "\n".join(str(x) for x in data.get("story_sequence", [])[:100]))
     return {"video": meta, "title": title, "frames": clean, "overall_summary": str(data.get("overall_summary", ""))[:5000],
             "story_notes": story_notes[:24000], "recap_style": str(data.get("recap_style", "mixed"))[:80],
-            "audio_notes": str(data.get("audio_notes", ""))[:1200], "remote_file": remote_name,
+            "audio_notes": str(data.get("audio_notes", ""))[:1200], "remote_file_deleted": True,
             "analysis_method": "Gemini full-video multimodal visual and audio analysis"}
