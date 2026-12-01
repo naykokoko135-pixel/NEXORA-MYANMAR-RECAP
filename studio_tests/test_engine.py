@@ -70,7 +70,7 @@ class SourceValidationTests(unittest.TestCase):
         confirmed_3d = {**preanalysis_3d, "visual_medium": "3d_animation", "video_analysis_ready": True}
         self.assertNotIn("3D animation footage", self.names(confirmed_3d))
         self.assertIn("Anime is Japanese-origin", self.names(make_src("A", "Anime", "CN")))
-        live = make_src("Live", "3D Animation", "US", genres=["Drama"], catalog="TMDB")
+        live = {**make_src("Live", "3D Animation", "US", genres=["Drama"], catalog="TMDB"), "visual_medium": "live_action", "video_analysis_ready": True}
         self.assertIn("animated work (not live-action)", self.names(live))  # live-action must not enter the 3D category
         unclassified = {**make_src("Unknown", "Anime", "JP"), "video_analysis_ready": True, "visual_medium": "unknown"}
         self.assertIn("verified visual medium", self.names(unclassified))
@@ -305,18 +305,18 @@ class RealPipelineTests(EngineBase):
         source = store.project_path(pid) / "source_video.mp4"
         source.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24",
-                        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100", "-t", "90", "-shortest",
+                        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100", "-t", "180", "-shortest",
                         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", str(source)], check=True, timeout=60)
         meta = {"path": str(source), "filename": "synthetic-testsrc.mp4", "title": "Synthetic moving test footage",
                 "license": "Test fixture", "attribution": "", "attribution_required": False, **video_recap.probe(source)}
         store.write_json_file(pid, "source_video", "source_video.json", meta)
         store.save_file(pid, "source_video_media", source, meta["duration"])
         frames = [
-            {"time": 0.2, "end": 12.0, "description": "A moving test pattern with a figure entering the frame.", "characters": ["figure"], "actions": ["enters", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 3, "certainty": "high"},
-            {"time": 18.0, "end": 30.0, "description": "The figure moves across the coloured test pattern.", "characters": ["figure"], "actions": ["walks", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 4, "certainty": "high"},
-            {"time": 36.0, "end": 48.0, "description": "The coloured shapes change position and cross the screen.", "characters": [], "actions": ["crosses", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 4, "certainty": "high"},
-            {"time": 54.0, "end": 66.0, "description": "The moving test pattern changes colour and direction.", "characters": [], "actions": ["changes", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 2, "certainty": "high"},
-            {"time": 78.0, "end": 89.5, "description": "The final moving shapes cross the frame and fade.", "characters": [], "actions": ["cross", "fade"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 3, "certainty": "high"},
+            {"time": 0.2, "end": 24.0, "description": "A moving test pattern with a figure entering the frame.", "characters": ["figure"], "actions": ["enters", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 3, "certainty": "high"},
+            {"time": 36.0, "end": 60.0, "description": "The figure moves across the coloured test pattern.", "characters": ["figure"], "actions": ["walks", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 4, "certainty": "high"},
+            {"time": 72.0, "end": 96.0, "description": "The coloured shapes change position and cross the screen.", "characters": [], "actions": ["crosses", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 4, "certainty": "high"},
+            {"time": 108.0, "end": 132.0, "description": "The moving test pattern changes colour and direction.", "characters": [], "actions": ["changes", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 2, "certainty": "high"},
+            {"time": 156.0, "end": 179.5, "description": "The final moving shapes cross the frame and fade.", "characters": [], "actions": ["cross", "fade"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 3, "certainty": "high"},
         ]
         analysis = {"path_size": source.stat().st_size, "video": {k: meta[k] for k in ("duration", "width", "height", "codec", "size", "fps")},
                     "frames": frames, "overall_summary": "Synthetic moving test footage.",
