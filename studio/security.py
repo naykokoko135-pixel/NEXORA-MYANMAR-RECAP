@@ -168,11 +168,11 @@ def sniff_video(head: bytes) -> str | None:
     b = bytes(head or b"")[:32]
     if len(b) >= 12 and b[4:8] == b"ftyp":
         return "mp4"
-    if b.startswith(b"\\x1a\\x45\\xdf\\xa3"):
+    if b.startswith(b"\x1a\x45\xdf\xa3"):
         return "webm-mkv"
     if len(b) >= 12 and b[:4] == b"RIFF" and b[8:12] == b"AVI ":
         return "avi"
-    if b.startswith(b"\\x00\\x00\\x01\\xba") or b.startswith(b"\\x00\\x00\\x01\\xb3"):
+    if b.startswith(b"\x00\x00\x01\xba") or b.startswith(b"\x00\x00\x01\xb3"):
         return "mpeg"
     return None
 
