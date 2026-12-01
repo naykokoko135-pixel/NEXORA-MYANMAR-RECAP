@@ -195,7 +195,7 @@ Return strict JSON only with this schema:
 "story_sequence":["ordered event 1","ordered event 2"],
 "recap_style":"best-fit style such as action, mystery, romance, drama, horror, comedy, adventure, mixed",
 "audio_notes":"music, effects, spoken language and notable audio cues"}}
-Use source timestamps in seconds. Include as many meaningful scenes as possible (target 30-80 for a feature-length video), merge only repetitive shots, and cover the full beginning, middle and ending. importance must be integer 1-5."""
+Use source timestamps in seconds. Include as many meaningful scenes as possible (target 20-40 for this analysis segment), merge only repetitive shots, and cover the full beginning, middle and ending. importance must be integer 1-5."""
         response = requests.post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
             params={"key": key},
@@ -227,16 +227,12 @@ def _list(value):
     return value if isinstance(value, list) else []
 
 
-def _list(value):
-    return value if isinstance(value, list) else []
-
-
 def analyse(path, title, workdir):
     meta = probe(path)
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
     # Split feature-length uploads into 40-minute pieces, analyse every piece, then restore global timestamps.
-    chunk_seconds = 40 * 60
+    chunk_seconds = 50 * 60
     chunks = []
     if meta["duration"] <= chunk_seconds:
         chunks = [(Path(path), 0.0, meta)]
@@ -244,7 +240,10 @@ def analyse(path, title, workdir):
         offset, part = 0.0, 0
         suffix = Path(path).suffix.lower() or ".mp4"
         while offset < meta["duration"]:
-            length = min(chunk_seconds, meta["duration"] - offset)
+            remaining = meta["duration"] - offset
+            length = min(chunk_seconds, remaining)
+            if remaining > chunk_seconds and remaining - chunk_seconds < 5 * 60:
+                length = remaining  # merge a short tail so every AI segment has enough story context
             chunk = workdir / f"video_part_{part:02d}{suffix}"
             cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{offset:.3f}", "-i", str(path), "-t", f"{length:.3f}",
                    "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-avoid_negative_ts", "make_zero", str(chunk)]
@@ -257,7 +256,11 @@ def analyse(path, title, workdir):
             part += 1
     all_scenes, all_summaries, all_characters, all_story, all_audio, all_styles = [], [], [], [], [], []
     for index, (chunk_path, offset, chunk_meta) in enumerate(chunks):
-        data, _remote_name = _analyse_entire_video(chunk_path, f"{title} (video segment {index + 1}/{len(chunks)})", chunk_meta)
+        try:
+            data, _remote_name = _analyse_entire_video(chunk_path, f"{title} (video segment {index + 1}/{len(chunks)})", chunk_meta)
+        finally:
+            if chunk_path != Path(path):
+                chunk_path.unlink(missing_ok=True)
         for row in _list(data.get("scenes")):
             if isinstance(row, dict):
                 row = dict(row)
@@ -274,8 +277,6 @@ def analyse(path, title, workdir):
             all_audio.append(str(data["audio_notes"]))
         if data.get("recap_style"):
             all_styles.append(str(data["recap_style"]))
-        if chunk_path != Path(path):
-            chunk_path.unlink(missing_ok=True)
     data = {"scenes": all_scenes, "overall_summary": " ".join(all_summaries),
             "characters": all_characters, "story_sequence": all_story, "audio_notes": " ".join(all_audio),
             "recap_style": all_styles[0] if all_styles and len(set(all_styles)) == 1 else "mixed"}
