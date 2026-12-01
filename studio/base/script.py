@@ -290,7 +290,7 @@ def effective_target_minutes(platform, configured=None):
     if platform == "tiktok":
         # Provider output and fact-check filtering routinely reduce the initial character estimate.
         # Aim near the upper half of the allowed window; voice-stage QA still measures and trims.
-        target = max(target, 6.5)
+        target = max(target, 6.5) if target >= 4.0 else max(target, 0.5)
         target = min(target, limits["max"] - 0.25)
     return target
 
