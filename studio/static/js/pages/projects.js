@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { h, icon, badge, statusBadge, platformBadge, progressBar, act, loadView, emptyState, errorState, skeleton, drawer, confirmDialog, fmtRel, fmtSize, fmtDur, fmtDateTime, titleCase, PLATFORMS, PLATFORM_LABEL, STAGES } from '../ui.js';
+import { h, icon, badge, statusBadge, platformBadge, progressBar, act, loadView, emptyState, errorState, skeleton, drawer, confirmDialog, toast, fmtRel, fmtSize, fmtDur, fmtDateTime, titleCase, PLATFORMS, PLATFORM_LABEL, STAGES } from '../ui.js';
 import { pageHead, card, kv, tabs, dataTable, pipeline, logList, fileRows } from '../comp.js';
 import { enc, extLink } from './_util.js';
 
