@@ -381,7 +381,8 @@ def build_scenes(pid: int) -> dict:
         sc["label"] = titles[sc["section"]] if sc["section"] < len(titles) else ""
         chosen = video_recap.choose_frame(sc, analysis["frames"])
         sc["asset_id"] = 1
-        clip_len = max(0.1, sc["end"] - sc["start"])\n        source_duration = float(analysis["video"]["duration"])\n        sc["video_start"] = max(0.0, min(chosen["time"] - 1.0, max(0.0, source_duration - clip_len - 0.05)))
+        clip_len = max(0.1, sc["end"] - sc["start"])
+        source_duration = float(analysis["video"]["duration"])\n        sc["video_start"] = max(0.0, min(chosen["time"] - 1.0, max(0.0, source_duration - clip_len - 0.05)))
         sc["video_observation"] = chosen.get("description", "")[:240]
         sc["i"] = i
     return {"scenes": scenes, "total": scenes[-1]["end"] if scenes else 0.0, "has_scenes": bool(scenes), "media_mode": "video_only"}
