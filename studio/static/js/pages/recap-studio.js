@@ -16,6 +16,54 @@ export default async function page(ctx) {
   const resumeBox = h('div', {});
   const stepsBar = h('div', { class: 'steps' });
 
+  // Keep a direct video-upload entry visible immediately; the verified-title flow below remains available.
+  const quickTitle = h('input', { type: 'text', maxlength: 200, placeholder: 'Movie / anime / series title', 'aria-label': 'Project title' });
+  const quickPlatform = h('select', { 'aria-label': 'Target platform' }, PLATFORMS.map((p) => h('option', { value: p }, PLATFORM_LABEL[p])));
+  const quickCategory = h('select', { 'aria-label': 'Recap category' }, h('option', { value: '' }, 'Choose category'), CATEGORIES.map((c) => h('option', { value: c }, c)));
+  const quickCountry = h('input', { type: 'text', maxlength: 2, placeholder: 'Country code, e.g. CN / JP / US', 'aria-label': 'Country of origin' });
+  const quickVideo = h('input', { type: 'file', accept: 'video/mp4,video/webm,video/quicktime,video/x-msvideo,video/mpeg,.mp4,.mov,.webm,.avi,.mpg,.mpeg', 'aria-label': 'Original source video' });
+  const quickFileInfo = h('p', { class: 'upload-file-info muted sm', 'aria-live': 'polite' }, 'No video selected · MP4 / MOV / WebM / AVI / MPEG · max 500 MB');
+  quickVideo.addEventListener('change', () => {
+    const f = quickVideo.files?.[0];
+    quickFileInfo.textContent = f ? `${f.name} · ${(f.size / 1024 / 1024).toFixed(1)} MB` : 'No video selected · MP4 / MOV / WebM / AVI / MPEG · max 500 MB';
+    quickFileInfo.classList.toggle('txt-err', !!f && f.size > 500 * 1024 * 1024);
+  });
+  const quickRights = h('input', { type: 'checkbox' });
+  const quickUpload = async (btn) => {
+    const title = quickTitle.value.trim(), category = quickCategory.value, country = quickCountry.value.trim().toUpperCase();
+    const file = quickVideo.files?.[0];
+    if (!title) { toast('Enter the movie / anime / series title.', 'warn'); quickTitle.focus(); return; }
+    if (!category) { toast('Choose a recap category.', 'warn'); quickCategory.focus(); return; }
+    if (!/^[A-Z]{2}$/.test(country)) { toast('Enter a 2-letter country code, e.g. CN or JP.', 'warn'); quickCountry.focus(); return; }
+    if (!file) { toast('Choose the original moving video file.', 'warn'); quickVideo.focus(); return; }
+    if (file.size > 500 * 1024 * 1024) { toast('Video is larger than the 500 MB upload limit.', 'warn'); quickVideo.focus(); return; }
+    if (!quickRights.checked) { toast('Confirm that you own or are authorised to use this video.', 'warn'); return; }
+    const p = await act(() => api.post('/api/projects', { title, platform: quickPlatform.value, category, country, autostart: false }), { btn, ok: 'Project draft created' });
+    if (!p) return;
+    const fd = new FormData();
+    fd.append('file', file); fd.append('declaration', 'yes'); fd.append('title', title);
+    const uploaded = await act(() => api.upload(`/api/projects/${p.id}/video-source`, fd), { btn, ok: 'Source video uploaded and validated' });
+    if (!uploaded) {
+      toast(`Project #${p.id} was saved as a draft. Open Projects → Source video to retry the upload.`, 'warn');
+      return;
+    }
+    toast(`Video attached to project #${p.id}. Review it in Projects before starting AI analysis.`, 'ok');
+    quickTitle.value = ''; quickCountry.value = ''; quickCategory.value = ''; quickVideo.value = ''; quickRights.checked = false;
+    loadResume();
+    ctx.navigate('#/projects');
+  };
+  const quickUploadCard = card('Upload source video · Quick start', h('div', { class: 'stack' },
+    h('p', { class: 'muted sm' }, 'The upload form is available here without needing to search and verify a title first. This creates a draft only; review the title and source before starting AI analysis. Moving video only — no posters or still images. Maximum 500 MB.'),
+    h('div', { class: 'form-grid' },
+      h('div', { class: 'field' }, h('label', {}, 'Title'), quickTitle),
+      h('div', { class: 'field' }, h('label', {}, 'Platform'), quickPlatform),
+      h('div', { class: 'field' }, h('label', {}, 'Category'), quickCategory),
+      h('div', { class: 'field' }, h('label', {}, 'Country of origin'), quickCountry),
+      h('div', { class: 'field upload-file-field', style: { gridColumn: '1 / -1' } }, h('label', {}, 'Original source video'), quickVideo, quickFileInfo)),
+    h('label', { class: 'check-row' }, quickRights, 'I own this video or have permission to edit and publish it.'),
+    h('button', { class: 'btn primary', write: true, disabled: !ctx.canWrite || undefined, onclick: (e) => quickUpload(e.currentTarget) }, icon('upload', 16), 'Create draft & upload video')),
+    { cls: 'upload-hero', sub: 'Video-first workflow · Create a draft, upload your footage, then review before AI analysis' });
+
   const drawSteps = () => stepsBar.replaceChildren(...['Search & pick', 'Verify', 'Options & create'].map((t, i) => {
     const done = (i === 0 && S.picked) || (i === 1 && S.verify?.verified) ;
     const on = (i === 0 && !S.picked) || (i === 1 && S.picked && !S.verify?.verified) || (i === 2 && S.verify);
@@ -128,7 +176,7 @@ export default async function page(ctx) {
     });
   }
 
-  ctx.root.append(pageHead('Recap Studio', 'Create a one-off recap: search a title, verify its sources, choose options and start the pipeline.'), stepsBar,
+  ctx.root.append(pageHead('Recap Studio', 'Create a one-off recap: search a title, verify its sources, choose options and start the pipeline.'), quickUploadCard, stepsBar,
     h('div', { class: 'stack' },
       card('1 · Find a title', h('div', { class: 'stack' }, h('form', { class: 'search-row', onsubmit: (e) => { e.preventDefault(); search(); } }, q, cat, h('button', { class: 'btn primary', type: 'submit' }, icon('search', 16), 'Search')),
         h('div', { class: 'row' }, h('span', { class: 'lbl-s' }, 'Platform'), platChips), results)),

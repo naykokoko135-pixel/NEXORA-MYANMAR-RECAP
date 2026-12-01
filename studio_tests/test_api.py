@@ -157,8 +157,9 @@ class ProjectFlowTests(ApiBase):
         self.assertNotIn("test-admin-password", json.dumps(d))
 
     async def test_create_validate_delete(self):
-        p = await self.new_project()
+        p = await self.new_project(country="CN")
         self.assertEqual((p["platform"], p["status"], p["config"]["format"]), ("tiktok", "draft", "vertical_9_16"))
+        self.assertEqual(p["country"], "CN")
         self.assertIn("youtube.com/@ze.recab.channel", p["config"]["cta"])
         self.assertEqual((await self.post("/api/projects", json={"title": "", "platform": "tiktok"})).status, 400)
         self.assertEqual((await self.post("/api/projects", json={"title": "A", "platform": "vimeo"})).status, 400)
