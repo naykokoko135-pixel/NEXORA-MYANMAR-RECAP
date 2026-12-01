@@ -153,7 +153,7 @@ def stage_research(ctx: Ctx):
         raise StageError("Upload an owned/licensed source video in Recap Studio before starting this recap. Still images and generated graphics are not accepted.", recoverable=False)
     analysis = store.read_json_file(ctx.pid, "video_analysis")
     if not analysis or analysis.get("path_size") != source_path.stat().st_size:
-        ctx.log("Analysing the original video with multimodal AI (sampled moving-video frames)")
+        ctx.log("Analysing the complete original video with multimodal AI (visual scenes and audible dialogue)")
         try:
             analysis = video_recap.analyse(source_path, src.get("title") or ctx.row["title"], core.work_dir(ctx.pid) / "video_analysis")
         except video_recap.VideoSourceError as e:
