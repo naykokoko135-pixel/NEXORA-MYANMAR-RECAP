@@ -161,7 +161,7 @@ def stage_research(ctx: Ctx):
         analysis["path_size"] = source_path.stat().st_size
         store.write_json_file(ctx.pid, "video_analysis", "video_analysis.json", analysis)
     # Add timestamped visual observations as a second factual grounding source for the narrator.
-    src["plot"] = (src.get("plot", "") + "\\n\\nVISUAL OBSERVATIONS FROM THE ACTUAL SOURCE VIDEO (timestamps in seconds; describe only what is visible):\\n" + analysis["story_notes"])[:24000]
+    src["plot"] = (src.get("plot", "") + "\\n\\nFULL-VIDEO AI ANALYSIS — BEST-FIT RECAP STYLE: " + analysis.get("recap_style", "mixed") + "\\nVIDEO SUMMARY: " + analysis.get("overall_summary", "") + "\\nAUDIO / DIALOGUE NOTES: " + analysis.get("audio_notes", "") + "\\nCHRONOLOGICAL VISUAL AND DIALOGUE OBSERVATIONS (timestamps in seconds):\\n" + analysis["story_notes"])[:24000]
     store.set_research(ctx.pid, src)
     store.write_json_file(ctx.pid, "source", "source.json", {k: v for k, v in view.items()} | {"fetched": time.time()})
     ctx.log(f"Verified: {src['title']} ({src.get('year')}) [{src.get('category')}] from {', '.join(src.get('sources', []))}")
