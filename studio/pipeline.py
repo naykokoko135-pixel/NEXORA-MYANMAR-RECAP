@@ -205,6 +205,8 @@ def stage_research(ctx: Ctx):
     src["source_video_url"] = source_meta.get("source_url", "")
     src["video_summary"] = analysis.get("overall_summary", "")
     src["video_audio_notes"] = analysis.get("audio_notes", "")
+    src["video_characters"] = analysis.get("characters", [])
+    src["video_story_sequence"] = analysis.get("story_sequence", [])
     if not src.get("intro"):
         src["intro"] = analysis.get("overall_summary", "")
     existing_sources = src.get("sources") if isinstance(src.get("sources"), list) else []
