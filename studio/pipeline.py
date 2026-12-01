@@ -101,8 +101,12 @@ def validate_source(src: dict, platform: str) -> list[dict]:
         checks.append({"name": "Donghua is Chinese-origin", "ok": country in ("CN", "zh", "TW", "HK"), "detail": country})
     if cat == "Anime":
         checks.append({"name": "Anime is Japanese-origin", "ok": country in ("JP", "ja"), "detail": country})
+    if src.get("visual_medium") == "mixed":
+        checks.append({"name": "single consistent visual medium", "ok": False, "detail": "the uploaded video mixes live-action and animation; choose a matching single-medium category"})
     if cat in ("3D Animation", "Cartoon", "Anime", "Donghua"):
-        checks.append({"name": "animated work (not live-action)", "ok": animated, "detail": "genre/catalog says animation" if animated else "no animation genre"})
+        checks.append({"name": "animated work (not live-action)", "ok": animated, "detail": src.get("visual_medium") or ("genre/catalog says animation" if animated else "no animation evidence")})
+    if cat == "3D Animation":
+        checks.append({"name": "3D animation footage", "ok": src.get("visual_medium") == "3d_animation" or (src.get("visual_medium") in (None, "unknown") and src.get("catalog") == "Blender Open Movies"), "detail": src.get("visual_medium") or src.get("catalog", "3D medium not verified")})
     if cat in ("Drama", "TV Series"):
         checks.append({"name": "live-action series category excludes animation", "ok": not animated, "detail": ""})
     if cat == "Drama" and genres and src.get("catalog") == "TVmaze":
