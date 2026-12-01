@@ -931,14 +931,15 @@ async def p_video_source_upload(req):
     if lock.locked():
         raise ApiError(409, "Another source-video upload or project start is already in progress", "video_upload_busy")
     await lock.acquire()
-    if not (req.content_type or "").startswith("multipart/"):
-        raise ApiError(400, "multipart/form-data required", "invalid")
-    reader = await req.multipart()
-    fields, target, size, header, file_mime, ext_hint = {}, None, 0, b"", "", ""
-    project_dir = await th(store.project_path, pid)
-    project_dir.mkdir(parents=True, exist_ok=True)
-    temp = project_dir / f"source_video.{uuid.uuid4().hex}.uploading"
+    temp = None
     try:
+        if not (req.content_type or "").startswith("multipart/"):
+            raise ApiError(400, "multipart/form-data required", "invalid")
+        reader = await req.multipart()
+        fields, target, size, header, file_mime, ext_hint = {}, None, 0, b"", "", ""
+        project_dir = await th(store.project_path, pid)
+        await asyncio.to_thread(project_dir.mkdir, parents=True, exist_ok=True)
+        temp = project_dir / f"source_video.{uuid.uuid4().hex}.uploading"
         while True:
             part = await reader.next()
             if part is None:
@@ -998,7 +999,8 @@ async def p_video_source_upload(req):
         return jr({"ok": True, "video": {"filename": target, "duration": meta["duration"], "width": meta["width"],
                                            "height": meta["height"], "size": size, "durable_storage": object_storage.configured(), "message": "Source video saved. Run the recap to start AI scene analysis."}}, 201)
     finally:
-        temp.unlink(missing_ok=True)
+        if temp is not None:
+            await asyncio.to_thread(temp.unlink, missing_ok=True)
         lock.release()
 
 # ------------------------------------------------------------------------------------------------ assets
