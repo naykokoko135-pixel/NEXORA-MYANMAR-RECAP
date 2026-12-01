@@ -83,7 +83,7 @@ def validate_source(src: dict, platform: str) -> list[dict]:
     """Concrete, user-visible checks. A title is accepted only when every check passes."""
     cat, country = src.get("category") or "", str(src.get("country") or "")
     genres = [str(g).lower() for g in (src.get("genres") or [])]
-    animated = "16" in genres or "animation" in genres or src.get("hint") == "anime" or src.get("catalog") in ("AniList", "Jikan/MyAnimeList", "Blender Open Movies") or src.get("visual_medium") in ("anime", "2d_cartoon", "3d_animation")
+    animated = cat in ("3D Animation", "Cartoon", "Anime", "Donghua") or "16" in genres or "animation" in genres or src.get("hint") == "anime" or src.get("catalog") in ("AniList", "Jikan/MyAnimeList", "Blender Open Movies") or src.get("visual_medium") in ("anime", "2d_cartoon", "3d_animation")
     if src.get("visual_medium") == "live_action":
         animated = False
     if src.get("catalog") == "TVmaze":
