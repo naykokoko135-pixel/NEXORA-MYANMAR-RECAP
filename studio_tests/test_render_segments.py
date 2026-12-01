@@ -10,7 +10,7 @@ from studio import pipeline, qcx, renderer, subtitles_ass as sa
 
 
 def scenes(n=6, each=2.0):
-    return [{"start": i * each, "end": (i + 1) * each, "section": i // 3, "asset_id": None} for i in range(n)]
+    return [{"start": i * each, "end": (i + 1) * each, "section": i // 3, "asset_id": "source", "video_start": i * each} for i in range(n)]
 
 
 CUES = [{"start": 0.0, "end": 5.0, "my": "ဇာတ်လမ်းအစမှာ လူငယ်တစ်ဦးက မြို့တော်သို့ ပြန်လာခဲ့ပါသည်။ သူ့ကို အားလုံးက စောင့်နေကြသည်။"},
@@ -19,6 +19,14 @@ CUES = [{"start": 0.0, "end": 5.0, "my": "ဇာတ်လမ်းအစမှ�
 
 def make_audio(path, secs):
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"sine=frequency=300:duration={secs}", "-c:a", "libmp3lame", str(path)], check=True)
+
+def make_video_asset(path, secs=12):
+    path = Path(path)
+    if not path.exists():
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24",
+                        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100", "-t", str(secs), "-shortest",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", str(path)], check=True, timeout=60)
+    return {"source": {"path": str(path), "media_type": "video", "duration": float(secs), "has_audio": True}}
 
 
 class SubtitleTextTests(unittest.TestCase):
@@ -58,8 +66,9 @@ class SegmentedRenderTests(unittest.TestCase):
         a = Path(wd) / "a.mp3"
         if not a.exists():
             make_audio(a, 12)
+        assets = make_video_asset(Path(wd) / "source.mp4")
         return renderer.render(scenes(), a, None, out, title="Test", channel="Ze", W=kw.pop("W", 360), H=kw.pop("H", 640), workdir=Path(wd) / "r", cues=CUES, bgm=False,
-                               segment_s=4.0, fps=24, log=lambda *_: None, **kw)
+                               assets=assets, video_only=True, segment_s=4.0, fps=24, log=lambda *_: None, **kw)
 
     def test_segments_join_into_a_verified_frame_exact_mp4_with_yellow_captions(self):
         with tempfile.TemporaryDirectory() as d:
@@ -102,8 +111,9 @@ class SegmentedRenderTests(unittest.TestCase):
             audio = Path(d) / "a.mp3"
             make_audio(audio, 12)
             wd = Path(d) / "r"
+            assets = make_video_asset(Path(d) / "source.mp4")
             kwargs = dict(title="Test", channel="Ze", W=360, H=640, workdir=wd, cues=CUES, bgm=False, sfx=False,
-                          segment_s=4.0, fps=24, log=lambda *_: None)
+                          assets=assets, video_only=True, segment_s=4.0, fps=24, log=lambda *_: None)
             renderer.render(scenes(), audio, None, out, **kwargs)
             segments = {p.name: p.stat().st_mtime_ns for p in wd.glob("seg_*.mp4")}
             mix = wd / "mix.m4a"
@@ -202,7 +212,8 @@ class EditingPlanTests(unittest.TestCase):
             out = Path(d) / "o.mp4"
             a = Path(d) / "a.mp3"
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "12", "-c:a", "libmp3lame", str(a)], check=True)  # silent narration
-            renderer.render(scenes(), a, None, out, title="t", channel="c", W=360, H=640, workdir=Path(d) / "r", cues=CUES, bgm=False, segment_s=4.0, log=lambda *_: None)
+            assets = make_video_asset(Path(d) / "source.mp4")
+            renderer.render(scenes(), a, None, out, title="t", channel="c", W=360, H=640, workdir=Path(d) / "r", cues=CUES, assets=assets, video_only=True, bgm=False, segment_s=4.0, log=lambda *_: None)
             r = subprocess.run(["ffmpeg", "-i", str(out), "-af", "volumedetect", "-vn", "-f", "null", "-"], capture_output=True, text=True)
             import re as _re
             peak = float(_re.search(r"max_volume: (-?[\d.]+) dB", r.stderr).group(1))
