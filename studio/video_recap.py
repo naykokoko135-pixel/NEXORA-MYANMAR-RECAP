@@ -204,7 +204,7 @@ def analyse(path, title, workdir):
     meta = probe(path)
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
-    # Split feature-length uploads into 40-minute pieces, analyse every piece, then restore global timestamps.
+    # Split feature-length uploads into 50-minute pieces, analyse every piece, then restore global timestamps.
     chunk_seconds = 50 * 60
     chunks = []
     if meta["duration"] <= chunk_seconds:
