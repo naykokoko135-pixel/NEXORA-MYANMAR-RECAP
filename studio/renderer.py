@@ -78,7 +78,7 @@ def _clip(args):
     frames = max(1, f1 - f0)  # frame-exact: boundaries are rounded once, so segment lengths never drift
     d = frames / fps
     out = Path(wd) / f"c{i:05d}.mp4"
-    Bh = band_height(W, H)
+    Bh = H if video_only else band_height(W, H)
     fs = max(18, int(min(W, Bh) * 0.06))
     max_title = 26 if H > W else 48
     motion = sc.get("motion", "zoom_in")
