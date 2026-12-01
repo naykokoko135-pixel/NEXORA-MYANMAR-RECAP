@@ -122,7 +122,7 @@ def _analyse_entire_video(path, title, meta):
     model = os.getenv("NEXORA_VISION_MODEL", "gemini-2.5-flash")
     p = Path(path)
     file_name = None
-    mime = mimetypes.guess_type(p.name)[0] or "video/mp4"
+    mime = {".mp4": "video/mp4", ".mov": "video/mov", ".webm": "video/webm", ".avi": "video/avi", ".mpg": "video/mpeg", ".mpeg": "video/mpeg"}.get(p.suffix.lower(), mimetypes.guess_type(p.name)[0] or "video/mp4")
     if mime == "video/x-matroska":
         raise VideoSourceError("For full-video AI analysis, upload MP4 or WebM (MKV is not supported by the video-analysis provider).")
     size = p.stat().st_size
