@@ -223,6 +223,10 @@ Use source timestamps in seconds. Include as many meaningful scenes as possible 
                 pass
 
 
+def _list(value):
+    return value if isinstance(value, list) else []
+
+
 def analyse(path, title, workdir):
     meta = probe(path)
     data, remote_name = _analyse_entire_video(path, title, meta)
@@ -239,12 +243,12 @@ def analyse(path, title, workdir):
             "time": min(meta["duration"] - 0.1, start_s),
             "end": min(meta["duration"], end_s),
             "description": str(row.get("description", ""))[:900],
-            "characters": [str(x)[:100] for x in row.get("characters", [])[:10]],
-            "actions": [str(x)[:140] for x in row.get("actions", [])[:10]],
+            "characters": [str(x)[:100] for x in _list(row.get("characters"))[:10]],
+            "actions": [str(x)[:140] for x in _list(row.get("actions"))[:10]],
             "dialogue": str(row.get("dialogue", ""))[:400],
             "setting": str(row.get("setting", ""))[:180],
             "mood": str(row.get("mood", ""))[:120],
-            "importance": max(1, min(5, int(row.get("importance", 1) or 1))),
+            "importance": max(1, min(5, int(row.get("importance", 1) or 1))) if str(row.get("importance", 1)).lstrip("-").isdigit() else 1,
             "certainty": str(row.get("certainty", "medium"))[:12],
         })
     clean.sort(key=lambda x: x["time"])
@@ -257,9 +261,9 @@ def analyse(path, title, workdir):
         for x in clean
     )
     characters = data.get("characters", [])
-    char_notes = "\n".join(f"{x.get('label', 'Character')}: {x.get('evidence', '')}" for x in characters if isinstance(x, dict))
+    char_notes = "\n".join(f"{x.get('label', 'Character')}: {x.get('evidence', '')}" for x in _list(characters) if isinstance(x, dict))
     story_notes = (f"WHOLE-VIDEO CHRONOLOGICAL OBSERVATIONS:\n{narrative}\n\nCHARACTER IDENTIFICATION:\n{char_notes}\n"
-                   f"\nORDERED STORY EVENTS:\n" + "\n".join(str(x) for x in data.get("story_sequence", [])[:100]))
+                   f"\nORDERED STORY EVENTS:\n" + "\n".join(str(x) for x in _list(data.get("story_sequence"))[:100]))
     return {"video": meta, "title": title, "frames": clean, "overall_summary": str(data.get("overall_summary", ""))[:5000],
             "story_notes": story_notes[:24000], "recap_style": str(data.get("recap_style", "mixed"))[:80],
             "audio_notes": str(data.get("audio_notes", ""))[:1200], "remote_file_deleted": True,
@@ -277,7 +281,7 @@ def choose_frame(scene, frames, expected_time=None, after_time=-1.0):
         pool = frames
     ranked = []
     for i, frame in enumerate(pool):
-        desc = " ".join([frame.get("description", ""), *frame.get("characters", []), *frame.get("actions", []),
+        desc = " ".join([frame.get("description", ""), *_list(frame.get("characters")), *_list(frame.get("actions")),
                          frame.get("dialogue", ""), frame.get("setting", "")]).lower()
         tokens = set(re.findall(r"[a-z0-9]{3,}", desc))
         lexical = len(words & tokens)
