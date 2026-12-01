@@ -387,7 +387,7 @@ async def p_create(req):
         research = ent[1]
         title = research.get("title") or title
     p = await th(store.create_project, platform, title, category=d.get("category") or (research or {}).get("category", ""), year=(research or {}).get("year"),
-                 country=(research or {}).get("country", ""), origin="manual", config=d.get("config") or {}, research=research)
+                 country=str(d.get("country") or (research or {}).get("country") or "")[:80], origin="manual", config=d.get("config") or {}, research=research)
     if d.get("autostart"):
         await th(store.enqueue, p["id"], p["platform"], "research", trigger="manual")
         p = store.get_project(p["id"])
