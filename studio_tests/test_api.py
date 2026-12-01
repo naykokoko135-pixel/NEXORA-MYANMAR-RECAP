@@ -2,6 +2,8 @@ import asyncio
 import json
 import os
 import re
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -260,6 +262,38 @@ class ProjectFlowTests(ApiBase):
             c.execute("UPDATE project_files SET path='/etc/hostname' WHERE id=?", (f["id"],))
         self.assertEqual((await self.client.get(f"/api/files/{f['id']}/download")).status, 404)
         self.assertEqual((await self.client.delete(f"/api/files/{f['id']}", headers=self.h)).status, 400)
+
+    async def test_video_source_upload_requires_rights_and_disables_image_assets(self):
+        p = await self.new_project()
+        import aiohttp
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source.mp4"
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24",
+                            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100", "-t", "8", "-shortest",
+                            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(source)],
+                           check=True, timeout=60)
+            payload = source.read_bytes()
+            def video_form(declaration=True):
+                fd = aiohttp.FormData()
+                if declaration:
+                    fd.add_field("declaration", "yes")
+                fd.add_field("title", "Synthetic moving test")
+                fd.add_field("file", payload, filename="source.mp4", content_type="video/mp4")
+                return fd
+            denied = await self.post(f"/api/projects/{p['id']}/video-source", data=video_form(False))
+            self.assertEqual((denied.status, (await denied.json())["code"]), (400, "rights_declaration_required"))
+            uploaded = await self.post(f"/api/projects/{p['id']}/video-source", data=video_form(True))
+            self.assertEqual(uploaded.status, 201, await uploaded.text())
+            result = await uploaded.json()
+            self.assertTrue(result["video"]["duration"] >= 7.5)
+            status = await (await self.client.get(f"/api/projects/{p['id']}/video-source")).json()
+            self.assertTrue(status["ready"])
+            self.assertFalse(status["analysis_ready"])
+        fd = aiohttp.FormData()
+        fd.add_field("declaration", "yes")
+        fd.add_field("file", b"\\x89PNG\\r\\n\\x1a\\n" + b"0" * 64, filename="poster.png", content_type="image/png")
+        image = await self.post(f"/api/projects/{p['id']}/assets/upload", data=fd)
+        self.assertEqual((image.status, (await image.json())["code"]), (410, "video_only"))
 
     async def test_upload_validation(self):
         p = await self.new_project()
