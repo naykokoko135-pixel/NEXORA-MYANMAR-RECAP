@@ -967,7 +967,7 @@ async def p_video_source_upload(req):
         await th(store.invalidate_kinds, pid, ["video_analysis", "source_video_media", "script", "script_txt", "audio_mp3", "audio_wav", "cues",
                                                 "srt_en", "srt_my", "scenes", "editing_plan", "video", "qc", "metadata", "credits"])
         record = {"path": str(final_path), "filename": target, "title": str(fields.get("title") or target)[:160],
-                  "license": "User-declared authorised use", "attribution": str(fields.get("attribution", ""))[:300],
+                  "license": "User-declared authorised use", "attribution": str(fields.get("attribution", ""))[:300], "source_url": str(fields.get("source_url", ""))[:500],
                   "attribution_required": bool(fields.get("attribution")), "rights_declaration": True, **meta}
         await th(store.write_json_file, pid, "source_video", "source_video.json", record)
         await th(store.save_file, pid, "source_video_media", final_path, meta["duration"])
