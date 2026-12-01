@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: free-burmese-tts-${{ github.ref }}
+  group: free-burmese-tts-matrix
   cancel-in-progress: true
 
 jobs:
