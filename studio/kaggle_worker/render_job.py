@@ -56,7 +56,7 @@ def main() -> int:
         cues = json.loads((root / "cues.json").read_text("utf-8"))["cues"] if (root / "cues.json").exists() else None
         wd = OUT / "_render"
         out = renderer.render(scenes, None, None, OUT / "unused.mp4", title=job["title"], channel=job["channel"], W=job["W"], H=job["H"], workdir=wd,
-                              burn_subs=job["burn_subs"], assets=assets, fps=job["fps"], crf=job["crf"], cues=cues, end_card=job.get("end_card"), segment_s=job["segment_s"],
+                              burn_subs=job["burn_subs"], assets=assets, video_only=True, fps=job["fps"], crf=job["crf"], cues=cues, end_card=job.get("end_card"), segment_s=job["segment_s"],
                               workers=1, bgm=False, only=set(job["only"]), segments_only=True, log=print)
         res["sig"] = out["sig"]
         for s in out["segments"]:

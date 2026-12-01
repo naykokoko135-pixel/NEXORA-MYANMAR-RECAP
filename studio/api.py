@@ -11,14 +11,19 @@ import json
 import os
 import secrets
 import time
+import uuid
 from pathlib import Path
 
 from aiohttp import web
 
 from .base import research as research_mod, state as legacy_state
-from . import assets as assets_mod, core, db, editing, edit_package, kaggle_render, notifier, pipeline, providers, publisher, quota, security, settings, store, voice, worker
+from . import assets as assets_mod, core, db, editing, edit_package, kaggle_render, notifier, object_storage, pipeline, providers, publisher, quota, security, settings, store, voice, worker, video_recap
 
 STATIC = Path(__file__).parent / "static"
+
+def _video_upload_lock(project_id: int):
+    return video_recap.project_upload_lock(project_id)
+
 PUBLIC = {"/auth/login", "/auth/session", "/health"}
 routes = web.RouteTableDef()
 _source_cache: dict[str, tuple[float, dict]] = {}
@@ -409,8 +414,14 @@ async def p_delete(req):
 @routes.post("/projects/{id}/run")
 async def p_run(req):
     pid = pid_of(req)
-    d = await body(req) if req.can_read_body else {}
-    job = await th(worker.enqueue_from_stage, pid, d.get("from_stage") or "research", "manual", bool(d.get("force")))
+    lock = _video_upload_lock(pid)
+    if not lock.acquire(blocking=False):
+        raise ApiError(409, "A source video upload is in progress; retry after it finishes", "video_upload_busy")
+    try:
+        d = await body(req) if req.can_read_body else {}
+        job = await th(worker.enqueue_from_stage, pid, d.get("from_stage") or "research", "manual", bool(d.get("force")))
+    finally:
+        lock.release()
     return jr({"ok": True, "job": store.job_to_api(job)})
 
 
@@ -462,7 +473,13 @@ async def s_put(req):
 @routes.post("/projects/{id}/script/regenerate")
 async def s_regen(req):
     pid = pid_of(req)
-    job = await th(worker.enqueue_from_stage, pid, "script", "manual", True)
+    lock = _video_upload_lock(pid)
+    if not lock.acquire(blocking=False):
+        raise ApiError(409, "A source-video upload is in progress", "video_upload_busy")
+    try:
+        job = await th(worker.enqueue_from_stage, pid, "script", "manual", True)
+    finally:
+        lock.release()
     return jr({"ok": True, "job": store.job_to_api(job)})
 
 
@@ -714,7 +731,14 @@ async def j_get(req):
 @routes.post("/jobs/{id}/retry")
 async def j_retry(req):
     j = _jid(req)
-    return jr({"ok": True, "job": await th(worker.retry_job, j["id"])})
+    lock = _video_upload_lock(j["project_id"])
+    if not lock.acquire(blocking=False):
+        raise ApiError(409, "A source-video upload is in progress", "video_upload_busy")
+    try:
+        job = await th(worker.retry_job, j["id"])
+    finally:
+        lock.release()
+    return jr({"ok": True, "job": job})
 
 
 @routes.post("/jobs/{id}/cancel")
@@ -891,14 +915,113 @@ async def vs_put(req):
     return jr(await th(settings.update_voice_settings, await body(req)))
 
 
+
+# ------------------------------------------------------------------------------------------------ source video (video-only recap input)
+@routes.get("/projects/{id}/video-source")
+async def p_video_source(req):
+    pid = pid_of(req)
+    from . import video_recap
+    meta = await th(video_recap.source_for_project, pid)
+    if not meta:
+        return jr({"ready": False, "durable_storage": object_storage.configured(), "message": "Upload an authorised source video to begin."})
+    path = Path(meta.get("path", ""))
+    analysis = await th(store.read_json_file, pid, "video_analysis")
+    return jr({"ready": bool(path.is_file() and core.is_within(path, core.DATA_DIR)),
+               "title": meta.get("title"), "filename": meta.get("filename"), "duration": meta.get("duration"),
+               "width": meta.get("width"), "height": meta.get("height"), "size": meta.get("size"),
+               "license": meta.get("license"), "durable_storage": object_storage.configured(), "analysis_ready": bool(analysis), "recap_style": (analysis or {}).get("recap_style"), "scene_count": len((analysis or {}).get("frames", []))})
+
+
+@routes.post("/projects/{id}/video-source")
+async def p_video_source_upload(req):
+    limit(req, "video_upload", 3, 3600)
+    pid = pid_of(req)
+    lock = _video_upload_lock(pid)
+    if not lock.acquire(blocking=False):
+        raise ApiError(409, "Another source-video upload or project start is already in progress", "video_upload_busy")
+    temp = None
+    try:
+        if db.one("SELECT 1 FROM jobs WHERE project_id=? AND status IN ('queued','running')", (pid,)):
+            raise ApiError(409, "A project job is already queued or running; wait before replacing its source video", "project_busy")
+        if not (req.content_type or "").startswith("multipart/"):
+            raise ApiError(400, "multipart/form-data required", "invalid")
+        reader = await req.multipart()
+        fields, target, size, header, file_mime, ext_hint = {}, None, 0, b"", "", ""
+        project_dir = await th(store.project_path, pid)
+        await asyncio.to_thread(project_dir.mkdir, parents=True, exist_ok=True)
+        temp = project_dir / f"source_video.{uuid.uuid4().hex}.uploading"
+        while True:
+            part = await reader.next()
+            if part is None:
+                break
+            if part.name == "file":
+                original_name = Path(part.filename or "source-video").name
+                filename = security.safe_name(original_name)
+                ext_hint = Path(original_name).suffix.lower()
+                file_mime = part.headers.get("Content-Type", "").lower()
+                out = await asyncio.to_thread(temp.open, "wb")
+                try:
+                    while True:
+                        chunk = await part.read_chunk(1024 * 1024)
+                        if not chunk:
+                            break
+                        size += len(chunk)
+                        if size > 500 * 1024 * 1024:
+                            raise ApiError(413, "Video exceeds the 500 MB upload limit", "too_large")
+                        if len(header) < 32:
+                            header += chunk[:32 - len(header)]
+                        await asyncio.to_thread(out.write, chunk)
+                finally:
+                    await asyncio.to_thread(out.close)
+                target = filename
+            elif part.name:
+                fields[part.name] = (await part.text())[:500]
+        if not target or not size:
+            raise ApiError(400, "No video file uploaded", "invalid")
+        if fields.get("declaration") != "yes":
+            raise ApiError(400, "Confirm that you own this video or have permission to edit and publish it (declaration=yes)", "rights_declaration_required")
+        kind = security.sniff_video(header)
+        if not kind:
+            raise ApiError(400, "Unsupported video container. Use MP4, MOV, WebM, AVI or MPEG.", "invalid_video")
+        ext = {"mp4": ("mov" if ext_hint == ".mov" else "mp4"), "webm-mkv": ("webm" if file_mime == "video/webm" or ext_hint == ".webm" else "mkv"), "avi": "avi", "mpeg": "mpg"}[kind]
+        if ext == "mkv":
+            raise ApiError(415, "MKV is not accepted by the full-video AI analyser. Convert it to MP4 or WebM first.", "unsupported_video_format")
+        final_path = project_dir / f"source_video.{ext}"
+        from . import video_recap
+        try:
+            meta = await th(video_recap.probe, temp)
+        except video_recap.VideoSourceError as exc:
+            raise ApiError(422, str(exc), "invalid_video")
+        if db.one("SELECT 1 FROM jobs WHERE project_id=? AND status IN ('queued','running')", (pid,)):
+            raise ApiError(409, "A project job started during the upload; retry after it finishes", "project_busy")
+        # Remove old media rows before replacing the local path (otherwise cleanup could delete the new upload).
+        await th(store.invalidate_kinds, pid, ["video_analysis", "source_video_media", "script", "script_txt", "audio_mp3", "audio_wav", "cues",
+                                                "srt_en", "srt_my", "scenes", "editing_plan", "video", "render_provenance", "qc", "metadata", "credits"])
+        if final_path.exists():
+            final_path.unlink()
+        temp.replace(final_path)
+        record = {"path": str(final_path), "filename": target, "title": str(fields.get("title") or target)[:160],
+                  "license": "User-declared authorised use", "attribution": str(fields.get("attribution", ""))[:300], "source_url": str(fields.get("source_url", ""))[:500],
+                  "attribution_required": bool(fields.get("attribution")), "rights_declaration": True, **meta}
+        await th(store.write_json_file, pid, "source_video", "source_video.json", record)
+        await th(store.save_file, pid, "source_video_media", final_path, meta["duration"])
+        await th(db.audit, "admin", "source_video_upload", f"project={pid}; size={size}; filename={target}")
+        return jr({"ok": True, "video": {"filename": target, "duration": meta["duration"], "width": meta["width"],
+                                           "height": meta["height"], "size": size, "durable_storage": object_storage.configured(), "message": "Source video saved. Run the recap to start AI scene analysis."}}, 201)
+    finally:
+        if temp is not None:
+            await asyncio.to_thread(temp.unlink, missing_ok=True)
+        lock.release()
+
 # ------------------------------------------------------------------------------------------------ assets
 @routes.get("/assets/policy")
 async def as_policy(req):
-    return jr({"allowed_licenses": assets_mod.ALLOWED_LICENSES, "rules": assets_mod.RULES})
+    return jr({"allowed_licenses": [], "rules": ["Recap footage is video-only. Still images, posters and generated graphics are not accepted as scene media.", "Upload a source video that you own or are authorised to edit and publish."]})
 
 
 @routes.get("/assets/search")
 async def as_search(req):
+    raise ApiError(410, "Still-image asset search is disabled for recap projects. Upload an authorised source video instead.", "video_only")
     limit(req, "assets", 30)
     q = req.query.get("q", "").strip()
     if not (2 <= len(q) <= 120):
@@ -914,6 +1037,7 @@ async def as_search(req):
 
 @routes.post("/projects/{id}/assets")
 async def as_add(req):
+    raise ApiError(410, "Still-image assets are disabled for recap projects. Upload an authorised source video instead.", "video_only")
     limit(req, "assets", 30)
     pid, d = pid_of(req), await body(req)
     try:
@@ -929,18 +1053,12 @@ async def as_add(req):
 async def as_upload(req):
     limit(req, "upload", 20)
     pid = pid_of(req)
-    f, data = await _read_upload(req)
-    if f.get("declaration") != "yes":
+    _f, data = await _read_upload(req)
+    if _f.get("declaration") != "yes":
         raise ApiError(400, "You must declare that you own or are licensed to use this image (declaration=yes)", "declaration_required")
     if not security.sniff_image(data[:16]):
-        raise ApiError(400, "Unsupported or corrupt image (png, jpg, webp, gif)", "invalid_file")
-    try:
-        a = await th(assets_mod.add_upload, pid, data, f.get("license", ""), f.get("attribution", ""), "upload")
-    except assets_mod.LicenseRejected as e:
-        raise ApiError(422, str(e), "license_rejected")
-    store.invalidate_kinds(pid, ["scenes", "video", "qc"])
-    return jr(a, 201)
-
+        raise ApiError(400, "invalid image file", "invalid_file")
+    raise ApiError(410, "Image uploads are disabled for recap projects. Upload an authorised source video instead.", "video_only")
 
 @routes.delete("/assets/{id}")
 async def as_del(req):

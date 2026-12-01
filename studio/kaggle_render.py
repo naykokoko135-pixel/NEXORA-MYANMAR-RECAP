@@ -118,7 +118,7 @@ def slugs(pid):
 
 # ------------------------------------------------------------------------------------------------ bundle
 def build_bundle(spec, job, dest: Path) -> Path:
-    """Private dataset contents: code.zip (the renderer only), assets.zip (authorised images only), job/scenes/cues JSON. No secrets, no audio."""
+    """Private dataset contents: renderer code, authorised source-video assets and scene/cue JSON. No secrets or narration audio."""
     dest.mkdir(parents=True, exist_ok=True)
     studio = Path(__file__).resolve().parent
     with zipfile.ZipFile(dest / "code.zip", "w", zipfile.ZIP_DEFLATED) as z:
@@ -128,13 +128,16 @@ def build_bundle(spec, job, dest: Path) -> Path:
             z.write(f, f"studio/fonts/{f.name}")
     amap = {}
     used = {s.get("asset_id") for s in spec["scenes"] if s.get("asset_id")}
-    if used & set(spec["assets"]):
+    selected = used & set(spec["assets"])
+    if not selected or any(spec["assets"][aid].get("media_type") != "video" for aid in selected):
+        raise KaggleError("Video-only remote rendering requires authorised moving-video sources for every scene; still images and graphics are forbidden")
+    if selected:
         with zipfile.ZipFile(dest / "assets.zip", "w", zipfile.ZIP_STORED) as z:
             for aid in sorted(used & set(spec["assets"])):
                 a = spec["assets"][aid]
                 name = f"a{aid}{Path(a['path']).suffix or '.jpg'}"
                 z.write(a["path"], name)
-                amap[str(aid)] = {k: a.get(k) for k in ("title", "attribution", "license", "attribution_required")} | {"file": name}
+                amap[str(aid)] = {k: a.get(k) for k in ("title", "attribution", "license", "attribution_required", "media_type", "duration", "has_audio")} | {"file": name}
     (dest / "scenes.json").write_text(json.dumps({"scenes": spec["scenes"]}), "utf-8")
     if spec.get("cues"):
         (dest / "cues.json").write_text(json.dumps({"cues": spec["cues"]}, ensure_ascii=False), "utf-8")

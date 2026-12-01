@@ -1,7 +1,5 @@
-"""Studio video renderer: ffmpeg + libx264 (H.264) + AAC, any aspect ratio / resolution.
-
-Visuals are (a) authorised still images (Commons/Openverse/user uploads) with a slow zoom and visible attribution when
-required, or (b) self-generated animated graphics. Nothing is presented as footage from the movie.
+"""Studio video renderer: authorised moving source-video clips only, with H.264/AAC output.
+Still images, posters, gradients and generated graphics are rejected as recap footage.
 """
 import hashlib
 import json
@@ -74,18 +72,26 @@ def _transition_filters(sc, d):
 
 
 def _clip(args):
-    i, sc, total, title, sec_title, W, H, fps, wd, asset, channel, run, cancel = args
+    i, sc, total, title, sec_title, W, H, fps, wd, asset, channel, run, cancel, video_only = args
     cancel()
     f0, f1 = round(sc["start"] * fps), round(sc["end"] * fps)
     frames = max(1, f1 - f0)  # frame-exact: boundaries are rounded once, so segment lengths never drift
     d = frames / fps
     out = Path(wd) / f"c{i:05d}.mp4"
-    Bh = band_height(W, H)
+    Bh = H if video_only else band_height(W, H)
     fs = max(18, int(min(W, Bh) * 0.06))
     max_title = 26 if H > W else 48
     motion = sc.get("motion", "zoom_in")
     vf = []
-    if asset:
+    if asset and asset.get("media_type") == "video" and asset.get("path"):
+        clip_start = max(0.0, float(sc.get("video_start", 0.0) or 0.0))
+        bw, bh = _even(W), _even(Bh)
+        src = (["-stream_loop", "-1"] if d > max(0.0, float(asset.get("duration", 0) or 0) - clip_start) else []) + ["-ss", f"{clip_start:.3f}", "-i", asset["path"]]
+        vf.append(f"scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},fps={fps},setpts=PTS-STARTPTS")
+        vf.append("drawbox=x=0:y=0:w=iw:h=ih*0.2:color=black@0.5:t=fill")
+    elif video_only:
+        raise RuntimeError(f"scene {i} has no authorised moving-video source; image and generated-graphic fallbacks are disabled")
+    elif asset:
         bw, bh = _even(W * 1.5), _even(Bh * 1.5)
         src = ["-i", asset["path"]]
         vf.append(f"scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},{_motion_zoompan(motion, frames, W, Bh, fps)}")
@@ -105,7 +111,8 @@ def _clip(args):
             vf.append(f"drawtext=fontfile={base.FONT}:text='{_esc(label)}':fontsize={int(fs * 1.25)}:fontcolor=white:borderw=3:bordercolor=black@0.6:"
                       f"x=(w-tw)/2:y='h*0.30+(1-min(1,t/0.7))*h*0.06':alpha='if(lt(t,0.7),t/0.7,if(gt(t,{hold:.2f}),max(0,({hold + 0.6:.2f}-t)/0.6),1))':enable='lt(t,{hold + 0.6:.2f})'")
         if asset and asset.get("attribution_required"):
-            credit = ascii_safe(f"Image: {asset.get('title', '')} - {asset.get('attribution', '')} ({asset.get('license', '')})", 110)
+            credit_kind = "Video" if asset.get("media_type") == "video" else "Image"
+            credit = ascii_safe(f"{credit_kind}: {asset.get('title', '')} - {asset.get('attribution', '')} ({asset.get('license', '')})", 110)
             vf += ["drawbox=x=0:y=ih*0.90:w=iw:h=ih*0.045:color=black@0.55:t=fill",
                    f"drawtext=fontfile={base.FONT}:text='{_esc(credit)}':fontsize={max(12, int(fs * 0.38))}:fontcolor=white@0.9:x=w*0.02:y=h*0.905"]
     done_w = sc["end"] / max(total, 1)
@@ -114,7 +121,7 @@ def _clip(args):
     vf += _transition_filters(sc, d)
     if Bh != H:
         vf.append(f"pad={W}:{H}:0:{(H - Bh) // 2}:black")
-    cmd = ["ffmpeg", "-y", "-v", "error", "-threads", THREADS, *src, "-frames:v", str(frames), "-vf", ",".join(vf), "-r", str(fps), "-c:v", "libx264", "-preset", "veryfast",
+    cmd = ["ffmpeg", "-y", "-v", "error", "-threads", THREADS, *src, "-t", f"{d:.3f}", "-frames:v", str(frames), "-vf", ",".join(vf), "-r", str(fps), "-c:v", "libx264", "-preset", "veryfast",
            "-threads", THREADS, "-crf", "26", "-pix_fmt", "yuv420p", "-an", str(out)]
     rc, err = run(cmd)
     if rc != 0:
@@ -138,8 +145,14 @@ def _render_extra(title, channel, burn_subs, srt_en=None, assets=None, segment_s
     asset_rows = []
     for aid, asset in sorted((assets or {}).items(), key=lambda x: str(x[0])):
         path = Path(asset.get("path", "")) if isinstance(asset, dict) else Path("")
-        digest = hashlib.sha1(path.read_bytes()).hexdigest() if path.is_file() else ""
-        meta = {k: asset.get(k) for k in ("title", "attribution", "license", "attribution_required")} if isinstance(asset, dict) else {}
+        digest = ""
+        if path.is_file():
+            h = hashlib.sha1()
+            with path.open("rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    h.update(block)
+            digest = h.hexdigest()
+        meta = {k: asset.get(k) for k in ("title", "attribution", "license", "attribution_required", "media_type")} if isinstance(asset, dict) else {}
         asset_rows.append([str(aid), digest, meta])
     return json.dumps({"title": title, "channel": channel, "burn_subs": bool(burn_subs), "srt": srt_hash, "assets": asset_rows, "segment_s": segment_s}, ensure_ascii=False, sort_keys=True)
 
@@ -152,7 +165,7 @@ def _audio_signature(audio, bgm, sfx) -> str:
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 def _signature(scenes, W, H, fps, crf, cues, end_card, extra="") -> str:
-    raw = json.dumps([[round(s["start"], 3), round(s["end"], 3), s.get("section"), s.get("asset_id"), s.get("motion"), s.get("transition_in"), s.get("transition_out"), s.get("fade"), s.get("title_anim"), s.get("label")] for s in scenes], separators=(",", ":"))
+    raw = json.dumps([[round(s["start"], 3), round(s["end"], 3), s.get("section"), s.get("asset_id"), s.get("video_start"), s.get("motion"), s.get("transition_in"), s.get("transition_out"), s.get("fade"), s.get("title_anim"), s.get("label")] for s in scenes], separators=(",", ":"))
     raw += f"|{W}x{H}@{fps}|{crf}|{extra}|{json.dumps(end_card)}|" + json.dumps([[c.get("start"), c.get("end"), c.get("my")] for c in (cues or [])], ensure_ascii=False)
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
@@ -177,7 +190,7 @@ def _segment_ok(path, expect_s) -> bool:
     return p.exists() and p.stat().st_size > 2000 and abs(_duration(p) - expect_s) < 0.25
 
 
-def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, burn_subs=True, assets=None, fps=None, bgm=True, crf=24,
+def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, burn_subs=True, assets=None, video_only=True, fps=None, bgm=True, crf=24,
            progress=lambda f, s="": None, run=default_run, cancel=lambda: None, workers=1, log=print, cues=None, end_card=None, segment_s=None, sfx=True, only=None, segments_only=False):
     """Segmented, low-memory render: scenes -> ~5 min verified video-only segments (resumable) -> one audio mix -> stream-copy mux.
 
@@ -188,6 +201,8 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
     wd = Path(workdir)
     wd.mkdir(parents=True, exist_ok=True)
     assets = assets or {}
+    if video_only and (not scenes or any(s.get("asset_id") not in assets or assets[s.get("asset_id")].get("media_type") != "video" or s.get("video_start") is None for s in scenes)):
+        raise RuntimeError("Video-only renderer requires an authorised moving-video source and a source timestamp for every scene; still-image/graphic fallback is forbidden")
     editing.annotate(scenes, vertical=H > W)
     total_frames = round(scenes[-1]["end"] * fps)
     total = total_frames / fps
@@ -226,7 +241,7 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
         cdir = wd / f"clips_{k:03d}"
         shutil.rmtree(cdir, ignore_errors=True)
         cdir.mkdir()
-        jobs = [(i, scenes[i], total, title, f"Part {scenes[i].get('section', 0) + 1}", W, H, fps, cdir, assets.get(scenes[i].get("asset_id")), channel, run, cancel) for i in range(a, b)]
+        jobs = [(i, scenes[i], total, title, f"Part {scenes[i].get('section', 0) + 1}", W, H, fps, cdir, assets.get(scenes[i].get("asset_id")), channel, run, cancel, video_only) for i in range(a, b)]
         clips = []
         with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
             for f in [ex.submit(_clip, j) for j in jobs]:
@@ -299,6 +314,28 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
                 ms = int(t * 1000)
                 parts.append(f"[w{k}]adelay={ms}|{ms},volume=0.45[x{k}]")
                 mix_in.append(f"[x{k}]")
+        # Preserve a quiet bed of original film/series audio, aligned to selected source timestamps.
+        source_video = next((a for a in assets.values() if a.get("media_type") == "video" and a.get("has_audio")), None)
+        if source_video:
+            source_idx = len([x for x in ain if x == "-i"])
+            ain += ["-i", source_video["path"]]
+            n_audio = len(scenes)
+            audio_labels = []
+            if n_audio == 1:
+                sc = scenes[0]
+                start_s = max(0.0, float(sc.get("video_start", 0.0) or 0.0))
+                duration_s = max(0.05, float(sc["end"]) - float(sc["start"]))
+                parts.append(f"[{source_idx}:a]atrim=start={start_s:.3f}:duration={duration_s:.3f},asetpts=PTS-STARTPTS,apad,atrim=duration={duration_s:.3f},volume=0.16[original_audio]")
+            else:
+                labels = "".join(f"[src{k}]" for k in range(n_audio))
+                parts.append(f"[{source_idx}:a]asplit={n_audio}{labels}")
+                for k, sc in enumerate(scenes):
+                    start_s = max(0.0, float(sc.get("video_start", 0.0) or 0.0))
+                    duration_s = max(0.05, float(sc["end"]) - float(sc["start"]))
+                    parts.append(f"[src{k}]atrim=start={start_s:.3f}:duration={duration_s:.3f},asetpts=PTS-STARTPTS,apad,atrim=duration={duration_s:.3f},volume=0.16[oa{k}]")
+                    audio_labels.append(f"[oa{k}]")
+                parts.append("".join(audio_labels) + f"concat=n={n_audio}:v=0:a=1[original_audio]")
+            mix_in.append("[original_audio]")
         parts.append("".join(mix_in) + f"amix=inputs={len(mix_in)}:duration=first:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11[a]")
         fc = ";".join(parts)
         rc, err = run(["ffmpeg", "-y", "-v", "error", "-threads", THREADS, *ain, "-filter_complex", fc, "-map", "[a]", "-t", f"{total:.3f}", "-c:a", "aac", "-b:a", "128k", "-ar", "44100", str(mix)])

@@ -6,13 +6,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from studio import kaggle_render as kr, pipeline, qcx, renderer, store
 from studio_tests.test_engine import clean_db
-from studio_tests.test_render_segments import CUES, make_audio, scenes
+from studio_tests.test_render_segments import CUES, make_audio, make_video_asset, scenes
 
 REPO = Path(__file__).resolve().parents[1]
 SECRET = "kaggle-SECRET-KEY-123456"
@@ -101,7 +102,7 @@ class KaggleCase(unittest.TestCase):
         self.audio = self.tmp / "a.mp3"
         make_audio(self.audio, 12)
         self.wd = self.tmp / "render"
-        self.spec = dict(scenes=scenes(), cues=CUES, title="Kaggle test", channel="Ze", W=360, H=640, fps=24, crf=26, burn=True, end_card=None, segment_s=4.0, assets={}, wd=str(self.wd))
+        self.spec = dict(scenes=scenes(), cues=CUES, title="Kaggle test", channel="Ze", W=360, H=640, fps=24, crf=26, burn=True, end_card=None, segment_s=4.0, assets=make_video_asset(self.tmp / "source.mp4"), wd=str(self.wd))
 
     def fake(self, outcomes):
         f = FakeKaggle(self.tmp, outcomes)
@@ -119,7 +120,7 @@ class KaggleCase(unittest.TestCase):
 
     def finish_locally(self):
         out = self.tmp / "final.mp4"
-        renderer.render(self.spec["scenes"], self.audio, None, out, title=self.spec["title"], channel=self.spec["channel"], W=self.spec["W"], H=self.spec["H"], workdir=self.wd, cues=self.spec["cues"], burn_subs=self.spec["burn"], assets=self.spec["assets"], bgm=False, fps=self.spec["fps"], crf=self.spec["crf"], end_card=self.spec["end_card"], segment_s=self.spec["segment_s"], log=lambda *_: None)
+        renderer.render(self.spec["scenes"], self.audio, None, out, title=self.spec["title"], channel=self.spec["channel"], W=self.spec["W"], H=self.spec["H"], workdir=self.wd, cues=self.spec["cues"], burn_subs=self.spec["burn"], assets=self.spec["assets"], video_only=True, bgm=False, fps=self.spec["fps"], crf=self.spec["crf"], end_card=self.spec["end_card"], segment_s=self.spec["segment_s"], log=lambda *_: None)
         return out
 
     def assert_valid_mp4(self, out):
@@ -147,7 +148,10 @@ class KaggleTests(KaggleCase):
         self.assertEqual(job["only"], [0, 1, 2])
         self.assertNotIn(SECRET, json.dumps(f.calls))  # the key never appears in any CLI argument
         names = {p.name for p in Path(f.ds[next(iter(f.ds))]).iterdir()}
-        self.assertEqual(names, {"code.zip", "job.json", "scenes.json", "cues.json", "dataset-metadata.json"})  # no audio, no secrets
+        self.assertEqual(names, {"code.zip", "assets.zip", "job.json", "scenes.json", "cues.json", "dataset-metadata.json"})  # source video only; no narration audio or secrets
+        with zipfile.ZipFile(Path(f.ds[next(iter(f.ds))]) / "assets.zip") as z:
+            self.assertEqual(z.namelist(), ["a1.mp4"])
+        self.assertEqual(job["assets"]["1"]["media_type"], "video")
         real = renderer._clip
         calls = []
         with mock.patch.object(renderer, "_clip", side_effect=lambda a: (calls.append(1), real(a))[1]):

@@ -6,11 +6,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from studio import pipeline, qcx, renderer, subtitles_ass as sa
+from studio import pipeline, qcx, renderer, subtitles_ass as sa, video_recap
 
 
 def scenes(n=6, each=2.0):
-    return [{"start": i * each, "end": (i + 1) * each, "section": i // 3, "asset_id": None} for i in range(n)]
+    return [{"start": i * each, "end": (i + 1) * each, "section": i // 3, "asset_id": 1, "video_start": i * each} for i in range(n)]
 
 
 CUES = [{"start": 0.0, "end": 5.0, "my": "ဇာတ်လမ်းအစမှာ လူငယ်တစ်ဦးက မြို့တော်သို့ ပြန်လာခဲ့ပါသည်။ သူ့ကို အားလုံးက စောင့်နေကြသည်။"},
@@ -19,6 +19,14 @@ CUES = [{"start": 0.0, "end": 5.0, "my": "ဇာတ်လမ်းအစမှ�
 
 def make_audio(path, secs):
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"sine=frequency=300:duration={secs}", "-c:a", "libmp3lame", str(path)], check=True)
+
+def make_video_asset(path, secs=12):
+    path = Path(path)
+    if not path.exists():
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24",
+                        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100", "-t", str(secs), "-shortest",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", str(path)], check=True, timeout=60)
+    return {1: {"path": str(path), "media_type": "video", "duration": float(secs), "has_audio": True}}
 
 
 class SubtitleTextTests(unittest.TestCase):
@@ -53,13 +61,69 @@ class SubtitleTextTests(unittest.TestCase):
         self.assertTrue(ev and ev[0].split(",")[1] == "0:00:00.00")
 
 
+class VideoFrameSelectionTests(unittest.TestCase):
+    def test_keyframe_seek_records_actual_chunk_start(self):
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "source.mp4"
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24",
+                            "-t", "20", "-c:v", "libx264", "-g", "48", "-keyint_min", "48", "-sc_threshold", "0",
+                            "-pix_fmt", "yuv420p", str(source)], check=True, timeout=60)
+            self.assertAlmostEqual(video_recap._previous_keyframe_time(source, 7.5), 6.0, delta=0.1)
+
+    def test_sparse_frames_are_distributed_across_many_narration_scenes(self):
+        frames = [{"time": i * 25.0, "description": f"character action scene {i}", "importance": 3} for i in range(5)]
+        chosen, video_starts, previous, last_start = [], [], -1.0, -1.0
+        for i in range(30):
+            expected = i / 29 * 100.0
+            frame = video_recap.choose_frame({"en": "the and was", "my": ""}, frames, expected_time=expected,
+                                             after_time=previous, remaining_scenes=29 - i)
+            chosen_time = float(frame["time"])
+            chosen.append(chosen_time)
+            previous = chosen_time
+            clip_len, source_duration = 2.0, 100.0
+            max_start = max(0.0, source_duration - clip_len - 0.05)
+            window = max(20.0, source_duration * 0.02)
+            matched = max(expected - window, min(chosen_time, expected + window))
+            min_step = min(clip_len, max(0.5, clip_len * 0.8))
+            start = min(max_start, max(0.0, matched - 1.0, last_start + min_step))
+            video_starts.append(start)
+            last_start = start
+        self.assertGreater(len(set(chosen)), 1, chosen)
+        self.assertEqual(chosen, sorted(chosen), chosen)
+        self.assertGreater(len(set(video_starts)), 1, video_starts)
+
+
 class SegmentedRenderTests(unittest.TestCase):
     def render(self, wd, out, **kw):
         a = Path(wd) / "a.mp3"
         if not a.exists():
             make_audio(a, 12)
+        assets = make_video_asset(Path(wd) / "source.mp4")
         return renderer.render(scenes(), a, None, out, title="Test", channel="Ze", W=kw.pop("W", 360), H=kw.pop("H", 640), workdir=Path(wd) / "r", cues=CUES, bgm=False,
-                               segment_s=4.0, fps=24, log=lambda *_: None, **kw)
+                               assets=assets, video_only=True, segment_s=4.0, fps=24, log=lambda *_: None, **kw)
+
+    def test_renderer_rejects_still_images_and_missing_video_by_default(self):
+        with tempfile.TemporaryDirectory() as d:
+            audio = Path(d) / "a.mp3"
+            make_audio(audio, 12)
+            out = Path(d) / "o.mp4"
+            with self.assertRaisesRegex(RuntimeError, "Video-only renderer"):
+                renderer.render(scenes(), audio, None, out, title="Test", channel="Ze", W=360, H=640, workdir=Path(d) / "missing", assets={})
+            with self.assertRaisesRegex(RuntimeError, "Video-only renderer"):
+                renderer.render(scenes(), audio, None, out, title="Test", channel="Ze", W=360, H=640, workdir=Path(d) / "still",
+                                assets={1: {"path": str(Path(d) / "poster.jpg"), "media_type": "image"}})
+
+    def test_video_only_renderer_rejects_missing_or_still_image_sources(self):
+        with tempfile.TemporaryDirectory() as d:
+            audio = Path(d) / "a.mp3"
+            make_audio(audio, 2)
+            with self.assertRaisesRegex(RuntimeError, "Video-only renderer requires"):
+                renderer.render(scenes(1, 2.0), audio, None, Path(d) / "no-source.mp4", title="Test", channel="Ze",
+                                W=360, H=640, workdir=Path(d) / "empty", assets={}, video_only=True, bgm=False)
+            with self.assertRaisesRegex(RuntimeError, "Video-only renderer requires"):
+                renderer.render(scenes(1, 2.0), audio, None, Path(d) / "image-source.mp4", title="Test", channel="Ze",
+                                W=360, H=640, workdir=Path(d) / "image", assets={1: {"path": "poster.jpg", "media_type": "image"}},
+                                video_only=True, bgm=False)
 
     def test_segments_join_into_a_verified_frame_exact_mp4_with_yellow_captions(self):
         with tempfile.TemporaryDirectory() as d:
@@ -76,8 +140,8 @@ class SegmentedRenderTests(unittest.TestCase):
             raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(png), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
             yellow = sum(1 for i in range(0, len(raw), 3) if raw[i] > 200 and raw[i + 1] > 200 and raw[i + 2] < 90)
             self.assertGreater(yellow, 100, "no yellow subtitle pixels found")
-            # vertical layout keeps black bars above and below the picture band
-            self.assertTrue(all(b < 30 for b in raw[: 360 * 3 * 20]))
+            # video-only vertical recaps use moving source footage edge-to-edge, not letterboxed still-image bands
+            self.assertTrue(any(b > 30 for b in raw[: 360 * 3 * 20]), "source footage should fill the top of the vertical frame")
 
     def test_resume_reuses_verified_segments_and_never_reuses_stale_ones(self):
         with tempfile.TemporaryDirectory() as d:
@@ -93,7 +157,7 @@ class SegmentedRenderTests(unittest.TestCase):
             self.assertEqual(calls, [])  # nothing re-rendered
             self.assertEqual(first, {p.name: p.stat().st_mtime_ns for p in wd.glob("seg_*.mp4")})
             with mock.patch.object(renderer, "_clip", side_effect=lambda a: (calls.append(a[0]), real(a))[1]):
-                renderer.render(scenes(), Path(d) / "a.mp3", None, out, title="Test", channel="Ze", W=360, H=640, workdir=wd, cues=CUES[:1], bgm=False, segment_s=4.0, log=lambda *_: None)
+                renderer.render(scenes(), Path(d) / "a.mp3", None, out, title="Test", channel="Ze", W=360, H=640, workdir=wd, cues=CUES[:1], bgm=False, assets=make_video_asset(Path(d) / "source.mp4", 12), video_only=True, segment_s=4.0, log=lambda *_: None)
             self.assertTrue(calls)  # inputs changed -> segments re-rendered
 
     def test_changed_narration_rebuilds_audio_mix_without_rerendering_video(self):
@@ -102,8 +166,9 @@ class SegmentedRenderTests(unittest.TestCase):
             audio = Path(d) / "a.mp3"
             make_audio(audio, 12)
             wd = Path(d) / "r"
+            assets = make_video_asset(Path(d) / "source.mp4")
             kwargs = dict(title="Test", channel="Ze", W=360, H=640, workdir=wd, cues=CUES, bgm=False, sfx=False,
-                          segment_s=4.0, fps=24, log=lambda *_: None)
+                          assets=assets, video_only=True, segment_s=4.0, fps=24, log=lambda *_: None)
             renderer.render(scenes(), audio, None, out, **kwargs)
             segments = {p.name: p.stat().st_mtime_ns for p in wd.glob("seg_*.mp4")}
             mix = wd / "mix.m4a"
@@ -202,7 +267,8 @@ class EditingPlanTests(unittest.TestCase):
             out = Path(d) / "o.mp4"
             a = Path(d) / "a.mp3"
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "12", "-c:a", "libmp3lame", str(a)], check=True)  # silent narration
-            renderer.render(scenes(), a, None, out, title="t", channel="c", W=360, H=640, workdir=Path(d) / "r", cues=CUES, bgm=False, segment_s=4.0, log=lambda *_: None)
+            assets = make_video_asset(Path(d) / "source.mp4")
+            renderer.render(scenes(), a, None, out, title="t", channel="c", W=360, H=640, workdir=Path(d) / "r", cues=CUES, assets=assets, video_only=True, bgm=False, segment_s=4.0, log=lambda *_: None)
             r = subprocess.run(["ffmpeg", "-i", str(out), "-af", "volumedetect", "-vn", "-f", "null", "-"], capture_output=True, text=True)
             import re as _re
             peak = float(_re.search(r"max_volume: (-?[\d.]+) dB", r.stderr).group(1))

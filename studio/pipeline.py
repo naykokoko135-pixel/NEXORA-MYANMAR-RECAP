@@ -7,6 +7,7 @@ backoff; non-recoverable ones (unverifiable title, invalid script) fail the job 
 Nothing here marks a video "completed"/"published" unless the file exists and passed QC / the platform API answered.
 """
 import json
+import hashlib
 import re
 import shutil
 import threading
@@ -14,7 +15,7 @@ import time
 from pathlib import Path
 
 from .base import config, render as base, research as research_mod, script as script_mod, subs
-from . import db, kaggle_render, assets as assets_mod, core, editing, notifier, publisher, qcx, renderer, settings, store, voice
+from . import db, kaggle_render, assets as assets_mod, core, editing, notifier, publisher, qcx, renderer, settings, store, voice, video_recap
 from . import providers
 
 _video_hash_lock = threading.Lock()
@@ -23,7 +24,7 @@ INDIA = {"hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "ur", "gu", "IN"}
 NEXT_STAGE = {s: core.STAGES[i + 1] for i, s in enumerate(core.STAGES[:-1])}
 # outputs produced by a stage (used to invalidate downstream work when an earlier stage is re-run)
 STAGE_OUTPUTS = {"research": ["source"], "script": ["script", "script_txt"], "voice": ["audio_mp3", "audio_wav", "cues"], "srt": ["srt_en", "srt_my"],
-                 "timeline": ["scenes"], "render": ["video"], "qc": ["qc"], "publish": ["metadata", "credits"]}
+                 "timeline": ["scenes"], "render": ["video", "render_provenance"], "qc": ["qc"], "publish": ["metadata", "credits"]}
 
 
 class StageError(RuntimeError):
@@ -81,32 +82,52 @@ class Ctx:
 # ------------------------------------------------------------------------------------------------ research
 def validate_source(src: dict, platform: str) -> list[dict]:
     """Concrete, user-visible checks. A title is accepted only when every check passes."""
-    cat, country = src.get("category") or "", str(src.get("country") or "")
+    cat, country = src.get("category") or "", str(src.get("country") or "").strip()
+    country_lower, country_upper = country.lower(), country.upper()
+    country_code = {"india": "IN", "china": "CN", "japan": "JP", "taiwan": "TW", "hong kong": "HK"}.get(country_lower, country_upper)
+    is_india = country_lower in ("india", "republic of india") or country_code in {"IN", "IND"} or country_upper in {x.upper() for x in INDIA}
     genres = [str(g).lower() for g in (src.get("genres") or [])]
-    animated = "16" in genres or "animation" in genres or src.get("hint") == "anime" or src.get("catalog") in ("AniList", "Jikan/MyAnimeList", "Blender Open Movies")
+    animated = cat in ("3D Animation", "Cartoon", "Anime", "Donghua") or "16" in genres or "animation" in genres or src.get("hint") == "anime" or src.get("catalog") in ("AniList", "Jikan/MyAnimeList", "Blender Open Movies") or src.get("visual_medium") in ("anime", "2d_cartoon", "3d_animation")
+    if src.get("visual_medium") == "live_action":
+        animated = False
     if src.get("catalog") == "TVmaze":
-        animated = "anime" in genres
+        animated = "anime" in genres or src.get("visual_medium") in ("anime", "2d_cartoon", "3d_animation")
     checks = [
-        {"name": "not an Indian title", "ok": country not in INDIA, "detail": f"origin: {country or 'unknown'}"},
+        {"name": "not an Indian title", "ok": not is_india and bool(country), "detail": f"origin: {country or 'unknown — enter country of origin'}"},
         {"name": "category is allowed", "ok": cat in core.CATEGORIES, "detail": cat or "missing"},
-        {"name": "Wikipedia source found", "ok": bool(src.get("wiki_url")), "detail": src.get("wiki_url") or "no article"},
-        {"name": "enough factual source text", "ok": len(src.get("plot", "")) >= (1200 if platform == "tiktok" else 600) and
-            len(src.get("plot", "")) + len(src.get("intro", "")) +
+        {"name": "verified factual source found", "ok": bool(src.get("wiki_url")) or (bool(src.get("video_analysis_ready")) and len(src.get("video_story_notes", "")) >= 500), "detail": src.get("wiki_url") or "full-video AI analysis"},
+        {"name": "enough factual source text", "ok": len(src.get("plot", "") + src.get("video_story_notes", "")) >= (1200 if platform == "tiktok" else 600) and
+            len(src.get("plot", "")) + len(src.get("video_story_notes", "")) + len(src.get("intro", "")) +
             (0 if platform == "tiktok" else sum(len(v) for v in (src.get("extras") or {}).values())) >= config.PLATFORMS[platform]["min_source"],
-         "detail": f"plot {len(src.get('plot', ''))} chars; TikTok requires plot + intro only"},
+         "detail": f"catalog plot {len(src.get('plot', ''))} chars + video observations {len(src.get('video_story_notes', ''))} chars"},
     ]
     if cat == "Donghua":
-        checks.append({"name": "Donghua is Chinese-origin", "ok": country in ("CN", "zh", "TW", "HK"), "detail": country})
+        checks.append({"name": "Donghua is Chinese-origin", "ok": country_code in ("CN", "ZH", "TW", "HK"), "detail": country})
     if cat == "Anime":
-        checks.append({"name": "Anime is Japanese-origin", "ok": country in ("JP", "ja"), "detail": country})
+        checks.append({"name": "Anime is Japanese-origin", "ok": country_code in ("JP", "JA"), "detail": country})
+    if src.get("video_analysis_ready") and src.get("visual_medium") not in ("live_action", "anime", "2d_cartoon", "3d_animation"):
+        checks.append({"name": "verified visual medium", "ok": False, "detail": src.get("visual_medium") or "AI could not classify the source video"})
+    if src.get("visual_medium") == "mixed":
+        checks.append({"name": "single consistent visual medium", "ok": False, "detail": "the uploaded video mixes live-action and animation; choose a matching single-medium category"})
     if cat in ("3D Animation", "Cartoon", "Anime", "Donghua"):
-        checks.append({"name": "animated work (not live-action)", "ok": animated, "detail": "genre/catalog says animation" if animated else "no animation genre"})
+        checks.append({"name": "animated work (not live-action)", "ok": animated, "detail": src.get("visual_medium") or ("genre/catalog says animation" if animated else "no animation evidence")})
+    if cat == "3D Animation":
+        medium = src.get("visual_medium")
+        pending_analysis = not src.get("video_analysis_ready") and medium in (None, "", "unknown")
+        checks.append({"name": "3D animation footage", "ok": medium == "3d_animation" or pending_analysis,
+                       "detail": medium or ("pending full-video medium check" if pending_analysis else src.get("catalog", "3D medium not verified"))})
+    if src.get("video_analysis_ready") and cat == "Anime":
+        checks.append({"name": "Anime source medium", "ok": src.get("visual_medium") == "anime", "detail": src.get("visual_medium")})
+    if src.get("video_analysis_ready") and cat == "Donghua":
+        checks.append({"name": "Donghua source medium", "ok": src.get("visual_medium") in ("anime", "2d_cartoon"), "detail": src.get("visual_medium")})
+    if src.get("video_analysis_ready") and cat == "Cartoon":
+        checks.append({"name": "Cartoon source medium", "ok": src.get("visual_medium") in ("2d_cartoon", "3d_animation"), "detail": src.get("visual_medium")})
     if cat in ("Drama", "TV Series"):
         checks.append({"name": "live-action series category excludes animation", "ok": not animated, "detail": ""})
     if cat == "Drama" and genres and src.get("catalog") == "TVmaze":
         checks.append({"name": "Drama has the Drama genre", "ok": "drama" in genres, "detail": ", ".join(genres)})
     if cat == "International Movies":
-        checks.append({"name": "live-action category excludes animation", "ok": "16" not in genres and "animation" not in genres, "detail": ""})
+        checks.append({"name": "live-action category excludes animation", "ok": not animated, "detail": src.get("visual_medium") or ", ".join(genres)})
     return checks
 
 
@@ -117,6 +138,8 @@ def source_view(src: dict, platform: str, source_id: str = "") -> dict:
     refs = [{"name": "Wikipedia", "url": src.get("wiki_url", "")}] if src.get("wiki_url") else []
     if src.get("url"):
         refs.insert(0, {"name": src.get("catalog") or "Catalog", "url": src["url"]})
+    if src.get("source_video_url"):
+        refs.insert(0, {"name": "Source video", "url": src["source_video_url"]})
     return {"verified": ok, "status": status, "title": src.get("title"), "original_title": src.get("alt") or src.get("title"), "year": src.get("year"),
             "country": src.get("country"), "category": src.get("category"), "genres": [g for g in src.get("genres", []) if isinstance(g, str)],
             "wiki_url": src.get("wiki_url"), "plot_chars": len(src.get("plot", "")), "sources": refs, "views_30d": src.get("views", 0),
@@ -124,35 +147,86 @@ def source_view(src: dict, platform: str, source_id: str = "") -> dict:
 
 
 def stage_research(ctx: Ctx):
+    if video_recap.upload_in_progress(ctx.pid):
+        raise StagePause(time.time() + 3, "Waiting for the source-video upload to finish", kind="wait")
+    # The uploaded source video is mandatory and is the primary factual source.
+    source_meta = video_recap.source_for_project(ctx.pid)
+    source_path = Path(source_meta.get("path", "")) if source_meta else None
+    if not source_path or not source_path.is_file() or not core.is_within(source_path, core.DATA_DIR):
+        raise StageError("Upload an owned/licensed source video in Recap Studio before starting this recap. Still images and generated graphics are not accepted.", recoverable=False)
+    source_hash = _sha256_file(source_path)
+    analysis = store.read_json_file(ctx.pid, "video_analysis")
+    if not analysis or analysis.get("source_sha256") != source_hash:
+        ctx.log("Analysing the complete original video with multimodal AI (visual scenes and audible dialogue)")
+        try:
+            analysis = video_recap.analyse(source_path, ctx.row["title"], core.work_dir(ctx.pid) / "video_analysis")
+        except video_recap.VideoSourceError as e:
+            raise StageError(f"Original-video analysis failed: {e}", recoverable=_is_network(e))
+        analysis["path_size"] = source_path.stat().st_size
+        analysis["source_sha256"] = source_hash
+        store.write_json_file(ctx.pid, "video_analysis", "video_analysis.json", analysis)
+    ctx.check_cancel()
+
     src = store.research_of(ctx.pid)
     if not src or not src.get("plot"):
-        ctx.log(f"Resolving '{ctx.row['title']}' against catalogs + Wikipedia")
         ckey = f"resolve|{ctx.row['title']}|{ctx.row['category'] or ''}"
         src = store.cache_get_research(ckey)
         if src:
-            ctx.log("Research served from the local cache (no network requests)")
+            ctx.log("Title/catalog context served from the local cache")
         else:
             try:
                 src = research_mod.resolve_title(ctx.row["title"], ctx.platform, ctx.log)
-            except Exception as e:
-                raise StageError(f"Research failed: {e}", recoverable=_is_network(e))
-            if src.get("plot"):
-                store.cache_put_research(ckey, src)
-        if ctx.row["category"]:
-            src["category"] = ctx.row["category"]
-    ctx.check_cancel()
+            except research_mod.TitleExcluded as exc:
+                raise StageError(str(exc), recoverable=False)
+            except Exception as exc:
+                # The complete uploaded video can stand on its own when a public plot article is unavailable.
+                ctx.log(f"Public title research unavailable; using full-video analysis as the primary source: {str(exc)[:140]}", "warn")
+                src = {}
+    src = dict(src or {})
+    src["title"] = ctx.row["title"]
+    src["alt"] = src.get("alt") or src["title"]
+    src["year"] = src.get("year") or ctx.row.get("year")
+    src["country"] = src.get("country") or ctx.row.get("country") or ""
+    src["category"] = ctx.row.get("category") or src.get("category") or ""
+    src["genres"] = src.get("genres") if isinstance(src.get("genres"), list) else []
+    src["intro"] = src.get("intro") if isinstance(src.get("intro"), str) else ""
+    src["plot"] = src.get("plot") if isinstance(src.get("plot"), str) else ""
+    # Keep the catalog plot separate so retries never append video observations repeatedly.
+    if not isinstance(src.get("catalog_plot"), str):
+        src["catalog_plot"] = re.split(r"\n\nFULL-VIDEO AI ANALYSIS", src["plot"], maxsplit=1)[0]
+    src["plot"] = src["catalog_plot"]
+    src["extras"] = src.get("extras") if isinstance(src.get("extras"), dict) else {}
+    src["sources"] = src.get("sources") if isinstance(src.get("sources"), list) else []
+
+    if analysis.get("title_match") == "no":
+        raise StageError("The uploaded video appears not to match the selected title. Check the title and source file before continuing.", recoverable=False)
+    if analysis.get("title_match") != "yes":
+        ctx.log("The video title could not be independently identified; continuing based on your title and rights confirmation", "warn")
+    src["recap_style"] = analysis.get("recap_style", "mixed")
+    src["visual_medium"] = analysis.get("visual_medium", "unknown")
+    src["video_summary"] = str(analysis.get("overall_summary", ""))[:2500]
+    src["video_audio_notes"] = str(analysis.get("audio_notes", ""))[:1200]
+    src["video_analysis_ready"] = True
+    src["video_story_notes"] = analysis.get("story_notes", "")
+    src["source_video_url"] = source_meta.get("source_url", "")
+    src["video_characters"] = analysis.get("characters", [])
+    src["video_story_sequence"] = analysis.get("story_sequence", [])
+    if not src.get("intro"):
+        src["intro"] = analysis.get("overall_summary", "")
+    existing_sources = src.get("sources") if isinstance(src.get("sources"), list) else []
+    src["sources"] = list(dict.fromkeys([*existing_sources, "User-provided source video", "Gemini full-video analysis"]))
+
     view = source_view(src, ctx.platform)
     bad = [c for c in view["checks"] if not c["ok"]]
     if bad:
-        raise StageError("Title rejected: " + "; ".join(f"{c['name']} ({c['detail']})" for c in bad), recoverable=False)
+        raise StageError("Title/video rejected: " + "; ".join(f"{c['name']} ({c['detail']})" for c in bad), recoverable=False)
     src["source_refs"] = view["sources"]
     store.set_research(ctx.pid, src)
     store.write_json_file(ctx.pid, "source", "source.json", {k: v for k, v in view.items()} | {"fetched": time.time()})
-    ctx.log(f"Verified: {src['title']} ({src.get('year')}) [{src.get('category')}] from {', '.join(src.get('sources', []))}")
-    ctx.progress(1.0, "verified")
+    ctx.log(f"Verified from full video: {src['title']} ({src.get('year')}) [{src.get('category')}] — {len(analysis.get('frames', []))} timestamped scenes; style={src['recap_style']}")
+    ctx.progress(1.0, "full-video analysis verified")
 
 
-# ------------------------------------------------------------------------------------------------ script
 def script_doc(pid: int) -> dict | None:
     return store.read_json_file(pid, "script")
 
@@ -196,13 +270,18 @@ def validate_sections(sections) -> list:
 
 
 def stage_script(ctx: Ctx):
+    analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
+    source_minutes = float((analysis.get("video") or {}).get("duration", 0) or 0) / 60.0
+    source_target = max(0.5, source_minutes * 0.65) if source_minutes else float(ctx.cfg["target_min"])
+    source_limited = bool(source_minutes and source_target < float(ctx.cfg["target_min"]))
+    target_min = min(float(ctx.cfg["target_min"]), source_target)
     doc = script_doc(ctx.pid)
     if doc and doc.get("sections"):
         existing_minutes = script_stats(doc["sections"])["est_minutes"]
         # A previous short TikTok draft should not permanently block regeneration after
         # the duration-buffer fix. Preserve human edits; regenerate only AI drafts.
-        if ctx.platform == "tiktok" and not doc.get("edited") and doc.get("provider") != "fixture" and existing_minutes < 4.5:
-            ctx.log(f"Existing TikTok script is only ~{existing_minutes:.1f} min; regenerating with a 6.5 min target buffer")
+        if ctx.platform == "tiktok" and target_min >= 4.5 and not doc.get("edited") and doc.get("provider") != "fixture" and existing_minutes < 4.5:
+            ctx.log(f"Existing TikTok script is only ~{existing_minutes:.1f} min; regenerating to the source-supported target")
         else:
             ctx.log("Script already exists" + (" (manually edited)" if doc.get("edited") else "") + "; keeping it")
             ctx.progress(1.0, "script ready")
@@ -211,9 +290,12 @@ def stage_script(ctx: Ctx):
     if not src:
         raise StageError("No verified research for this project; run the research stage first", recoverable=False)
     providers.install_script_hook()
-    ctx.log(f"Generating Burmese script (~{ctx.cfg['target_min']} min) with AI provider router")
+    if target_min < float(ctx.cfg["target_min"]):
+        ctx.log(f"Source video is {source_minutes:.1f} min; adapting narration target to {target_min:.1f} min so footage is not looped or repeated")
+    ctx.log(f"Generating Burmese script (~{target_min:.1f} min) with AI provider router")
     try:
-        sections = script_mod.generate(src, ctx.platform, script_mod.effective_target_minutes(ctx.platform, ctx.cfg["target_min"]), ctx.log, store=_SectionStore(ctx.pid))
+        sections = script_mod.generate(src, ctx.platform, target_min=target_min, log=ctx.log,
+                                       store=_SectionStore(ctx.pid), source_limited=source_limited)
     except providers.QuotaPause as e:
         n = store.script_sections_count(ctx.pid)
         raise StagePause(e.until, f"AI quota reached; {n} script section(s) saved, resuming {core.fmt_bkk(e.until)}")
@@ -251,7 +333,14 @@ def stage_voice(ctx: Ctx):
     if not doc:
         raise StageError("No script to narrate", recoverable=False)
     sections = doc["sections"]
-    P = config.PLATFORMS[ctx.platform]
+    P = dict(config.PLATFORMS[ctx.platform])
+    analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
+    source_minutes = float((analysis.get("video") or {}).get("duration", 0) or 0) / 60.0
+    if source_minutes:
+        source_cap = max(0.5, source_minutes * 0.8)
+        P["max"] = min(float(P["max"]), source_cap)
+        P["min"] = min(float(P["min"]), max(0.5, source_cap * 0.75))
+        P["output_min"] = min(float(P.get("output_min", P["min"])), P["min"])
     vs = settings.voice_settings()
     pdir, wd = store.project_path(ctx.pid), core.work_dir(ctx.pid) / "tts"
     out_mp3, out_wav = pdir / "narration.mp3", (pdir / "narration.wav") if ctx.cfg.get("export_wav") else None
@@ -294,14 +383,14 @@ def stage_voice(ctx: Ctx):
         got = f"{res['duration'] / 60:.1f} min" if res else "none"
         raise StageError(f"Narration length ({got}) is below the minimum usable {output_min:g} min or above {P['max']} min.", recoverable=False)
     if res["duration"] < P["min"] * 60:
-        ctx.log(f"TikTok target not reached; exporting the verified-source narration at its available length ({res['duration'] / 60:.1f} min).", "warn")
+        ctx.log(f"Platform duration target reduced to fit the source video; exporting the verified narration at {res['duration'] / 60:.1f} min.", "warn")
     store.save_file(ctx.pid, "audio_mp3", out_mp3, res["duration"])
     if out_wav is not None and out_wav.exists():
         store.save_file(ctx.pid, "audio_wav", out_wav, res["duration"])
     store.write_json_file(ctx.pid, "cues", "cues.json", {"cues": res["timeline"], "duration": res["duration"], "engine": res["engine"], "quality": res["quality"],
                                                            "voice": res["voice"], "notes": res["notes"]})
     shutil.rmtree(wd, ignore_errors=True)
-    a = qcx.check_audio(out_mp3, ctx.platform, res["duration"])
+    a = qcx.check_audio(out_mp3, ctx.platform, res["duration"], limits=P)
     for w in a.get("warnings", []):
         ctx.log("Audio warning: " + w, "warn")
     if not a["ok"]:
@@ -343,38 +432,51 @@ def stage_srt(ctx: Ctx):
 
 # ------------------------------------------------------------------------------------------------ assets / timeline
 def stage_assets(ctx: Ctx):
-    if not ctx.cfg.get("use_assets", True):
-        ctx.log("Visual assets disabled for this project: using self-generated graphics")
-        return
-    existing = assets_mod.list_assets(ctx.pid)
-    if existing:
-        ctx.log(f"{len(existing)} authorised asset(s) already attached")
-        return
-    try:
-        got = assets_mod.auto_collect(ctx.pid, ctx.row["title"], ctx.row["year"], limit=8, log=ctx.log)
-    except Exception as e:
-        # Visuals are optional: the renderer has a legal self-generated fallback, so this must not block the video.
-        ctx.log(f"Authorised asset search unavailable ({str(e)[:120]}); continuing with self-generated graphics", "warn")
-        return
-    ctx.log(f"{len(got)} licence-verified asset(s) attached" if got else "No relevant licence-verified assets found; using self-generated graphics")
-    ctx.progress(1.0, "assets done")
+    meta = video_recap.source_for_project(ctx.pid)
+    analysis = store.read_json_file(ctx.pid, "video_analysis")
+    path = Path(meta.get("path", "")) if meta else None
+    if not meta or not analysis or not path or not path.is_file() or not core.is_within(path, core.DATA_DIR):
+        raise StageError("No analysed source video. Upload an authorised moving-video file; still images are disabled.", recoverable=False)
+    ctx.log(f"Video-only source ready: {analysis['video']['duration']:.1f}s, {analysis['video']['width']}x{analysis['video']['height']}, {len(analysis['frames'])} AI-analysed scenes")
+    ctx.progress(1.0, "video source analysed")
 
 
 def build_scenes(pid: int) -> dict:
     cd = cues_doc(pid)
     if not cd:
         raise StageError("No narration timing for the scene timeline", recoverable=False)
+    analysis = store.read_json_file(pid, "video_analysis")
+    if not analysis or not analysis.get("frames"):
+        raise StageError("The source video has not been analysed; refusing image or graphic fallback", recoverable=False)
     timeline = [{"start": c["start"], "end": c["end"], "my": c.get("my", ""), "en": c.get("en", ""), "sec": c.get("sec", 0)} for c in cd["cues"]]
     scenes = base.make_scenes(timeline)
-    usable = [a for a in assets_mod.list_assets(pid) if a["verified"] and a["local_path"]]
     doc = script_doc(pid)
-    titles = [s["title"] for s in (doc or {}).get("sections", [])]
+    titles = [x["title"] for x in (doc or {}).get("sections", [])]
+    source_duration = float(analysis["video"]["duration"])
+    total_narration = max(0.1, scenes[-1]["end"] if scenes else 0.1)
+    if total_narration > source_duration * 1.05:
+        raise StageError("Narration is longer than the uploaded source video. Refusing to loop or repeat scenes; shorten the narration or upload the complete source.", recoverable=False)
+    last_video_start = -1.0
+    last_video_time = -1.0
     for i, sc in enumerate(scenes):
         sc["section"] = sc.pop("sec", 0)
         sc["label"] = titles[sc["section"]] if sc["section"] < len(titles) else ""
-        sc["asset_id"] = usable[i % len(usable)]["id"] if usable else None
+        expected_time = (sc["start"] / total_narration) * source_duration
+        chosen = video_recap.choose_frame(sc, analysis["frames"], expected_time=expected_time, after_time=last_video_time, remaining_scenes=len(scenes) - i - 1)
+        last_video_time = float(chosen["time"])
+        sc["asset_id"] = 1
+        clip_len = max(0.1, sc["end"] - sc["start"])
+        max_start = max(0.0, source_duration - clip_len - 0.05)
+        # Keep the semantic match close to the expected chronological position, so one late frame
+        # cannot become the source for every remaining narration cue.
+        window = max(20.0, source_duration * 0.02)
+        matched_time = max(expected_time - window, min(float(chosen["time"]), expected_time + window))
+        min_step = min(clip_len, max(0.5, clip_len * 0.8))
+        sc["video_start"] = min(max_start, max(0.0, matched_time - 1.0, last_video_start + min_step))
+        last_video_start = sc["video_start"]
+        sc["video_observation"] = chosen.get("description", "")[:240]
         sc["i"] = i
-    return {"scenes": scenes, "total": scenes[-1]["end"] if scenes else 0.0, "has_scenes": bool(scenes)}
+    return {"scenes": scenes, "total": scenes[-1]["end"] if scenes else 0.0, "has_scenes": bool(scenes), "media_mode": "video_only"}
 
 
 def stage_timeline(ctx: Ctx):
@@ -382,31 +484,60 @@ def stage_timeline(ctx: Ctx):
     editing.annotate(tl["scenes"], vertical=ctx.cfg.get("format") == "vertical_9_16")
     store.write_json_file(ctx.pid, "scenes", "scenes.json", tl)
     store.write_json_file(ctx.pid, "editing_plan", "editing_plan.json", editing.plan_doc(tl["scenes"], tl["total"], ctx.platform))
-    ctx.log(f"Scene timeline: {len(tl['scenes'])} editable scenes over {tl['total'] / 60:.1f} min" +
-            (f", {len({s['asset_id'] for s in tl['scenes'] if s['asset_id']})} authorised image(s)" if any(s["asset_id"] for s in tl["scenes"]) else ", self-generated graphics") +
-            "; motion, transitions, title animation and SFX plan saved")
-    ctx.progress(1.0, "editable timeline ready")
+    ctx.log(f"Video-only timeline: {len(tl['scenes'])} moving-footage scenes over {tl['total'] / 60:.1f} min; narration cues mapped to AI-analysed source-video moments")
+    ctx.progress(1.0, "video timeline ready")
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _asset_map(pid: int) -> dict:
+    meta = video_recap.source_for_project(pid)
+    path = Path(meta.get("path", "")) if meta else None
+    if not path or not path.is_file() or not core.is_within(path, core.DATA_DIR):
+        return {}
+    return {1: {"path": str(path), "media_type": "video", "title": meta.get("title", "Authorised source video"),
+                "attribution": meta.get("attribution", ""), "license": meta.get("license", "User-declared authorised use"),
+                "attribution_required": bool(meta.get("attribution_required", False)), "duration": float(meta.get("duration", 0)), "has_audio": bool(meta.get("has_audio", False))}}
 
 
 # ------------------------------------------------------------------------------------------------ render / qc
-def _asset_map(pid: int) -> dict:
-    out = {}
-    for r in assets_mod.db.query("SELECT * FROM source_assets WHERE project_id=? AND verified=1", (pid,)):
-        if r["local_path"] and Path(r["local_path"]).exists():
-            out[r["id"]] = {"path": r["local_path"], "title": r["title"], "attribution": r["attribution"], "license": r["license"], "attribution_required": bool(r["attribution_required"])}
-    return out
-
-
 def stage_render(ctx: Ctx):
     existing = store.file_path(ctx.pid, "video")
-    if existing:
-        ctx.log("Video already rendered; keeping it")
-        return
+    source_meta = video_recap.source_for_project(ctx.pid)
+    source_path = Path(source_meta.get("path", "")) if source_meta else None
+    if not source_path or not source_path.is_file() or not core.is_within(source_path, core.DATA_DIR):
+        raise StageError("Original source video is missing; refusing to render or retain an old MP4.", recoverable=False)
+    source_hash = _sha256_file(source_path)
+    analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
+    if analysis.get("source_sha256") != source_hash:
+        raise StageError("Source video changed after analysis; rerun the full-video research stage before rendering.", recoverable=False)
     tl = store.read_json_file(ctx.pid, "scenes")
     cd, srt = cues_doc(ctx.pid), store.file_path(ctx.pid, "srt_en")
     mp3 = store.file_path(ctx.pid, "audio_mp3")
     if not (tl and tl.get("scenes") and cd and mp3):
         raise StageError("Missing timeline/narration for rendering", recoverable=False)
+    video_assets = _asset_map(ctx.pid)
+    if not tl or tl.get("media_mode") != "video_only" or not video_assets or any(sc.get("asset_id") not in video_assets or sc.get("video_start") is None for sc in tl.get("scenes", [])):
+        raise StageError("Video-only render blocked: every scene must reference an analysed moving-video source timestamp; no image/graphic fallback is permitted.", recoverable=False)
+    if existing:
+        provenance = store.read_json_file(ctx.pid, "render_provenance") or {}
+        valid_existing = (
+            provenance.get("media_mode") == "video_only"
+            and provenance.get("source_sha256") == source_hash
+            and provenance.get("video_sha256") == _sha256_file(existing)
+        )
+        if valid_existing:
+            ctx.log("Existing MP4 retained: source-video and render-provenance hashes match")
+            return
+        ctx.log("Removing an old or unverified MP4; it will be rebuilt from moving source-video clips only", "warn")
+        store.invalidate_kinds(ctx.pid, ["video", "render_provenance"])
+        existing = None
     W, H = core.output_size(ctx.cfg["format"], ctx.cfg["resolution"])
     mode = ctx.cfg.get("burn_subs")
     burn = (mode == "my") or (mode == "en" and srt is not None)
@@ -420,10 +551,10 @@ def stage_render(ctx: Ctx):
     if mode == "en" and srt:
         shutil.copy(srt, wd / "subs.srt")
     # Kaggle worker does not receive the English SRT; keep English burn-in local.
-    use_kaggle = kaggle_render.enabled() and not (mode == "en" and srt is not None)
+    use_kaggle = False  # remote workers are disabled until they support secure source-video transfer
     if use_kaggle:
         spec = dict(scenes=tl["scenes"], cues=cues, title=ctx.row["title"], channel=config.CHANNEL_NAME, W=W, H=H, fps=renderer.FPS, crf=24, burn=burn, end_card=end_card,
-                    segment_s=renderer.SEGMENT_S, assets=_asset_map(ctx.pid), wd=str(wd))
+                    segment_s=renderer.SEGMENT_S, assets=video_assets, wd=str(wd))
         try:
             res = kaggle_render.advance(spec, ctx.pid, ctx.log)
         except kaggle_render.Wait as w:
@@ -438,7 +569,7 @@ def stage_render(ctx: Ctx):
         ctx.log("Render slot acquired")
         try:
             meta = renderer.render(tl["scenes"], mp3, (wd / "subs.srt") if mode == "en" and srt else None, out, title=ctx.row["title"], channel=config.CHANNEL_NAME, W=W, H=H,
-                                   workdir=wd, burn_subs=burn, assets=_asset_map(ctx.pid), progress=lambda f, s="": ctx.progress(f, s or "rendering"),
+                                   workdir=wd, burn_subs=burn, assets=video_assets, video_only=True, progress=lambda f, s="": ctx.progress(f, s or "rendering"),
                                    run=worker.cancellable_run(ctx), cancel=ctx.check_cancel, workers=1, log=ctx.log, cues=cues, end_card=end_card)
         except Cancelled:
             raise
@@ -448,12 +579,31 @@ def stage_render(ctx: Ctx):
     if not out.exists() or out.stat().st_size < 10000:
         raise StageError("Render finished but the MP4 file is missing or empty", recoverable=True)
     shutil.rmtree(wd, ignore_errors=True)
+    if _sha256_file(source_path) != source_hash:
+        out.unlink(missing_ok=True)
+        raise StageError("Source video changed while rendering; discard this MP4 and rerun from analysis.", recoverable=False)
     store.save_file(ctx.pid, "video", out, core.ffprobe_duration(out))
-    ctx.log(f"Rendered {out.name}: {out.stat().st_size / 1e6:.1f} MB in {meta['seconds']}s ({meta['segments']} segment(s)); QC verifies it next")
+    store.write_json_file(ctx.pid, "render_provenance", "render_provenance.json", {
+        "media_mode": "video_only", "source_sha256": source_hash, "video_sha256": _sha256_file(out),
+        "scene_count": len(tl["scenes"]), "created": time.time(),
+    })
+    ctx.log(f"Rendered {out.name}: {out.stat().st_size / 1e6:.1f} MB in {meta['seconds']}s ({meta['segments']} segment(s)); source/render hashes recorded for QC")
 
 
 def stage_qc(ctx: Ctx):
+    tl = store.read_json_file(ctx.pid, "scenes")
+    if not tl or tl.get("media_mode") != "video_only" or any(sc.get("video_start") is None for sc in tl.get("scenes", [])):
+        raise StageError("QC blocked: this project was not rendered from analysed moving-video footage.", recoverable=False)
     v = store.file_path(ctx.pid, "video")
+    provenance = store.read_json_file(ctx.pid, "render_provenance") or {}
+    source_meta = video_recap.source_for_project(ctx.pid)
+    source_path = Path(source_meta.get("path", "")) if source_meta else None
+    if (not v or not source_path or not source_path.is_file()
+            or provenance.get("media_mode") != "video_only"
+            or provenance.get("source_sha256") != _sha256_file(source_path)
+            or provenance.get("video_sha256") != _sha256_file(v)):
+        store.invalidate_kinds(ctx.pid, ["video", "render_provenance"])
+        raise StageError("QC blocked: MP4 provenance does not match the current original video. Re-render from source footage.", recoverable=False)
     cd = cues_doc(ctx.pid)
     if not v:
         raise StageError("No video to check", recoverable=False)
@@ -489,13 +639,29 @@ def _no_duplicate_upload(ctx: Ctx, path):
 
 
 def stage_publish(ctx: Ctx):
+    tl = store.read_json_file(ctx.pid, "scenes")
+    if not tl or tl.get("media_mode") != "video_only":
+        raise StageError("Publish blocked: only video-only recap exports may be published.", recoverable=False)
+    qc = store.read_json_file(ctx.pid, "qc") or {}
+    if not (qc.get("video") or {}).get("ok"):
+        raise StageError("Publish blocked: the current video has not passed MP4 quality control.", recoverable=False)
     v = store.file_path(ctx.pid, "video")
-    if not v:
-        raise StageError("No video to publish", recoverable=False)
+    provenance = store.read_json_file(ctx.pid, "render_provenance") or {}
+    source_meta = video_recap.source_for_project(ctx.pid)
+    source_path = Path(source_meta.get("path", "")) if source_meta else None
+    if (not v or not source_path or not source_path.is_file()
+            or provenance.get("media_mode") != "video_only"
+            or provenance.get("source_sha256") != _sha256_file(source_path)
+            or provenance.get("video_sha256") != _sha256_file(v)):
+        raise StageError("Publish blocked: this MP4 has no matching original-video render provenance. Re-run QC from the authorised source video.", recoverable=False)
     project = store.get_project(ctx.pid, with_files=False)
-    credits = [a for a in assets_mod.list_assets(ctx.pid) if a["verified"]]
-    used = {s["asset_id"] for s in (store.read_json_file(ctx.pid, "scenes") or {}).get("scenes", []) if s.get("asset_id")}
-    credits = [a for a in credits if a["id"] in used]
+    # Recap scenes use only the uploaded source video; legacy still-image assets are never credited as footage.
+    source_meta = video_recap.source_for_project(ctx.pid) or {}
+    credits = ([{"title": source_meta.get("title", "User-provided source video"),
+                 "attribution": source_meta.get("attribution", ""),
+                 "license": source_meta.get("license", "User-declared authorised use"),
+                 "page_url": source_meta.get("source_url", "")}]
+               if source_meta.get("attribution_required") else [])
     _no_duplicate_upload(ctx, v)
     meta = publisher.build_metadata(project, store.research_of(ctx.pid), credits, ctx.cfg)
     mode = settings.effective_publish_mode(ctx.cfg.get("publish_mode", "draft"))
@@ -514,6 +680,9 @@ def stage_publish(ctx: Ctx):
 
 
 def stage_notify(ctx: Ctx):
+    tl = store.read_json_file(ctx.pid, "scenes")
+    if not tl or tl.get("media_mode") != "video_only" or not store.file_path(ctx.pid, "video"):
+        raise StageError("Notify blocked: no verified video-only recap export is available.", recoverable=False)
     pub = store.read_json_file(ctx.pid, "metadata", {}) or {}
     status = "published" if pub.get("status") in ("uploaded", "verified") else "ready_to_publish"
     store.update_project(ctx.pid, status=status, stage="notify", progress=100, error="")
@@ -534,4 +703,4 @@ STAGE_FUNCS = {"research": stage_research, "script": stage_script, "voice": stag
 
 def _is_network(e: Exception) -> bool:
     s = f"{type(e).__name__} {e}".lower()
-    return any(k in s for k in ("timeout", "connection", "temporarily", "502", "503", "504", "429", "reset", "network", "unreachable", "max retries", "proxy"))
+    return any(k in s for k in ("timeout", "connection", "temporarily", "502", "503", "504", "429", "reset", "network", "unreachable", "max retries", "proxy", "invalid json", "incomplete or invalid", "did not cover the beginning", "gap in the video", "fewer than five valid", "not enough chronological"))

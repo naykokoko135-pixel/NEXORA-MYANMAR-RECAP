@@ -10,6 +10,10 @@ from .state import norm, used_titles
 
 WIKI = "https://en.wikipedia.org/w/api.php"
 INDIA_LANGS = {"hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "ur", "gu"}
+class TitleExcluded(RuntimeError):
+    """A title excluded by origin policy; never treat it as a missing catalog result."""
+
+
 PLOT_KEYS = ("plot", "synopsis", "premise", "story", "summary", "plot summary", "storyline", "overview")
 EXTRA_KEYS = ("cast", "characters", "production", "development", "reception", "release", "themes",
               "music", "legacy", "background", "critical reception", "voice cast", "casting", "analysis")
@@ -295,7 +299,7 @@ def resolve_title(title, platform, log=print):
     if not c:
         raise RuntimeError(f"'{title}' ကို catalog တွေမှာ တိတိကျကျ မတွေ့ပါ (ခန့်မှန်းမလုပ်ပါ)")
     if c["country"] in INDIA_LANGS or c["country"] == "IN":
-        raise RuntimeError("India titles မလုပ်ရပါ")
+        raise TitleExcluded("India titles မလုပ်ရပါ")
     v = verify(c, platform)
     if not v:
         raise RuntimeError("Wikipedia source မလုံလောက်/ရှင်းလင်းမှုမရှိပါ")

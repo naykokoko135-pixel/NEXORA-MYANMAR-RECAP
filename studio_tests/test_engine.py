@@ -1,10 +1,13 @@
 import json
+import hashlib
 import shutil
+import subprocess
 import time
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
-from studio.base import config, research as research_mod
+from studio.base import config, research as research_mod, script as script_mod
 from studio import acceptance_fixture as fx, assets, backup, core, db, pipeline, security, settings, store, voice, worker
 from studio.pipeline import StageError
 
@@ -35,6 +38,12 @@ def make_src(title, cat, country, genres=("Animation",), plot_len=7000, catalog=
 
 
 class SourceValidationTests(unittest.TestCase):
+    def test_tiktok_duration_buffer_respects_short_source_derived_targets(self):
+        self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok", 0.9, source_limited=True), 0.9)
+        self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok", 6.0, source_limited=True), 6.0)
+        self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok", 5.5), 6.5)
+        self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok"), 6.5)
+
     def names(self, src, platform="youtube"):
         return {c["name"] for c in pipeline.validate_source(src, platform) if not c["ok"]}
 
@@ -45,14 +54,30 @@ class SourceValidationTests(unittest.TestCase):
         self.assertEqual(self.names(make_src("Big Buck Bunny", "3D Animation", "NL", genres=["Animation", "Comedy"], plot_len=3000, catalog="Blender Open Movies"), "tiktok"), set())
 
     def test_india_is_excluded(self):
-        for c in ("IN", "hi", "ta"):
+        for c in ("IN", "India", "hi", "ta"):
             self.assertIn("not an Indian title", self.names(make_src("X", "International Movies", c, genres=["Drama"])))
+        unknown_origin = make_src("Unknown", "International Movies", "", genres=["Drama"])
+        unknown_origin["wiki_url"] = "https://en.wikipedia.org/wiki/Example"
+        self.assertIn("not an Indian title", self.names(unknown_origin))
 
     def test_category_integrity(self):
         self.assertIn("Donghua is Chinese-origin", self.names(make_src("A", "Donghua", "JP")))
+        self.assertNotIn("Donghua is Chinese-origin", self.names(make_src("A", "Donghua", "China")))
+        preanalysis_3d = make_src("3D Feature", "3D Animation", "US", genres=["Animation"], catalog="TMDB")
+        self.assertNotIn("3D animation footage", self.names(preanalysis_3d))
+        live_action_3d = {**preanalysis_3d, "visual_medium": "live_action", "video_analysis_ready": True}
+        self.assertIn("3D animation footage", self.names(live_action_3d))
+        unknown_after_analysis = {**preanalysis_3d, "visual_medium": "unknown", "video_analysis_ready": True}
+        self.assertIn("3D animation footage", self.names(unknown_after_analysis))
+        confirmed_3d = {**preanalysis_3d, "visual_medium": "3d_animation", "video_analysis_ready": True}
+        self.assertNotIn("3D animation footage", self.names(confirmed_3d))
         self.assertIn("Anime is Japanese-origin", self.names(make_src("A", "Anime", "CN")))
-        live = make_src("Live", "3D Animation", "US", genres=["Drama"], catalog="TMDB")
+        live = {**make_src("Live", "3D Animation", "US", genres=["Drama"], catalog="TMDB"), "visual_medium": "live_action", "video_analysis_ready": True}
         self.assertIn("animated work (not live-action)", self.names(live))  # live-action must not enter the 3D category
+        unclassified = {**make_src("Unknown", "Anime", "JP"), "video_analysis_ready": True, "visual_medium": "unknown"}
+        self.assertIn("verified visual medium", self.names(unclassified))
+        anime_with_live_action = {**make_src("Anime", "Anime", "JP"), "video_analysis_ready": True, "visual_medium": "live_action"}
+        self.assertIn("Anime source medium", self.names(anime_with_live_action))
         anim = make_src("Toy", "International Movies", "US", genres=["16"], catalog="TMDB")
         self.assertIn("live-action category excludes animation", self.names(anim))
 
@@ -62,6 +87,30 @@ class SourceValidationTests(unittest.TestCase):
         self.assertIn("enough factual source text", self.names(thin, "youtube"))
         self.assertNotIn("enough factual source text", self.names(thin, "tiktok") - {"x"}) if False else None
         self.assertEqual(self.names(make_src("OK", "Anime", "JP", plot_len=2000), "tiktok"), set())
+
+
+class VideoNarrationPlanTests(unittest.TestCase):
+    def test_full_video_notes_and_ending_drive_script_plan(self):
+        src = make_src("Test Film", "International Movies", "US", genres=["Drama"], plot_len=1200)
+        src.update({"video_story_notes": "VIDEO_OPENING " + ("observed action " * 500) + " VIDEO_ENDING",
+                    "catalog_plot": "CATALOG_CONTEXT", "video_summary": "VIDEO_SUMMARY",
+                    "video_audio_notes": "ORIGINAL_DIALOGUE", "recap_style": "horror",
+                    "video_characters": [{"label": "Lead", "role": "protagonist", "motivation": "protects their family", "evidence": "repeatedly shields a child"}],
+                    "video_story_sequence": ["The lead discovers the threat", "The lead protects the child"]})
+        ctx, sections = script_mod.plan(src, "youtube")
+        story = " ".join(facts for _, facts, kind in sections if kind == "story")
+        ending = next(facts for _, facts, kind in sections if kind == "analysis")
+        self.assertIn("VIDEO_OPENING", story)
+        self.assertIn("VIDEO_ENDING", story)
+        self.assertIn("CATALOG_CONTEXT", story)
+        self.assertIn("VIDEO_ENDING", ending)
+        self.assertIn("VIDEO_SUMMARY", sections[0][1])
+        self.assertTrue(any("ORIGINAL_DIALOGUE" in facts for _, facts, _ in sections))
+        character_section = next(facts for _, facts, kind in sections if kind == "extra" and "Lead" in facts)
+        self.assertIn("protagonist", character_section)
+        self.assertIn("protects their family", character_section)
+        self.assertTrue(any("discovers the threat" in facts for _, facts, kind in sections if kind == "story"))
+        self.assertIn("video recap style: horror", ctx)
 
 
 class LicenseAndSecurityTests(unittest.TestCase):
@@ -81,6 +130,8 @@ class LicenseAndSecurityTests(unittest.TestCase):
         self.assertEqual(security.sniff_audio(b"RIFF\0\0\0\0WAVE"), "wav")
         self.assertIsNone(security.sniff_audio(b"MZ\x90\x00 executable"))
         self.assertEqual(security.sniff_image(b"\x89PNG\r\n\x1a\n"), "png")
+        self.assertEqual(security.sniff_video(bytes.fromhex("00000018667479706d703432")), "mp4")
+        self.assertEqual(security.sniff_video(bytes.fromhex("1a45dfa393")), "webm-mkv")
         self.assertIsNone(security.sniff_image(b"<svg onload=alert(1)>"))
         self.assertEqual(security.safe_name("../../etc/passwd"), "etcpasswd")
 
@@ -256,7 +307,84 @@ class PlannerTests(EngineBase):
 
 @unittest.skipUnless(HAVE_MEDIA, "ffmpeg and espeak-ng are required")
 class RealPipelineTests(EngineBase):
-    """Runs the real stages (espeak TTS, ffmpeg render, QC) on a 2-section script with the platform minimum relaxed for speed."""
+    """Runs the real stages (espeak TTS, ffmpeg render, QC) using synthetic moving footage."""
+    def attach_video_source(self, pid):
+        from studio import video_recap
+        source = store.project_path(pid) / "source_video.mp4"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24",
+                        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100", "-t", "180", "-shortest",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", str(source)], check=True, timeout=60)
+        meta = {"path": str(source), "filename": "synthetic-testsrc.mp4", "title": "Synthetic moving test footage",
+                "license": "Test fixture", "attribution": "", "attribution_required": False, **video_recap.probe(source)}
+        store.write_json_file(pid, "source_video", "source_video.json", meta)
+        store.save_file(pid, "source_video_media", source, meta["duration"])
+        frames = [
+            {"time": 0.2, "end": 24.0, "description": "A moving test pattern with a figure entering the frame.", "characters": ["figure"], "actions": ["enters", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 3, "certainty": "high"},
+            {"time": 36.0, "end": 60.0, "description": "The figure moves across the coloured test pattern.", "characters": ["figure"], "actions": ["walks", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 4, "certainty": "high"},
+            {"time": 72.0, "end": 96.0, "description": "The coloured shapes change position and cross the screen.", "characters": [], "actions": ["crosses", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 4, "certainty": "high"},
+            {"time": 108.0, "end": 132.0, "description": "The moving test pattern changes colour and direction.", "characters": [], "actions": ["changes", "moves"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 2, "certainty": "high"},
+            {"time": 156.0, "end": 179.5, "description": "The final moving shapes cross the frame and fade.", "characters": [], "actions": ["cross", "fade"], "dialogue": "", "setting": "test pattern", "mood": "neutral", "importance": 3, "certainty": "high"},
+        ]
+        with source.open("rb") as source_file:
+            source_sha256 = hashlib.file_digest(source_file, "sha256").hexdigest()
+        analysis = {"path_size": source.stat().st_size, "source_sha256": source_sha256,
+                    "video": {k: meta[k] for k in ("duration", "width", "height", "codec", "size", "fps")},
+                    "frames": frames, "overall_summary": "Synthetic moving test footage.",
+                    "story_notes": "Synthetic moving test footage for automated renderer tests. " * 12,
+                    "recap_style": "comedy", "visual_medium": "3d_animation", "audio_notes": "A synthetic tone and no dialogue.",
+                    "analysis_segments": 1, "analysis_method": "Gemini full-video multimodal visual and audio analysis", "title_match": "yes", "title_evidence": "Synthetic source fixture matches the test title"}
+        analysis["source_sha256"] = pipeline._sha256_file(source)
+        store.write_json_file(pid, "video_analysis", "video_analysis.json", analysis)
+
+
+    def test_legacy_image_timeline_is_blocked_from_qc_and_publishing(self):
+        p = self.project()
+        self.attach_video_source(p["id"])
+        store.write_json_file(p["id"], "scenes", "scenes.json", {
+            "scenes": [{"start": 0.0, "end": 2.0, "asset_id": 99, "video_start": 0.0}],
+            "total": 2.0, "has_scenes": True,
+        })
+        ctx = SimpleNamespace(pid=p["id"], platform="youtube", cfg={})
+        store.write_json_file(p["id"], "scenes", "scenes.json", {
+            "scenes": [{"start": 0.0, "end": 2.0, "asset_id": 99, "video_start": 0.0}],
+            "total": 2.0, "has_scenes": True, "media_mode": "video_only",
+        })
+        store.write_json_file(p["id"], "cues", "cues.json", {"cues": [{"start": 0.0, "end": 2.0, "my": "က", "en": "A"}], "duration": 2.0})
+        audio = store.project_path(p["id"]) / "audio.mp3"
+        audio.write_bytes(b"synthetic audio")
+        store.save_file(p["id"], "audio_mp3", audio)
+        with self.assertRaisesRegex(pipeline.StageError, "Video-only render blocked"):
+            pipeline.stage_render(ctx)
+        store.write_json_file(p["id"], "scenes", "scenes.json", {
+            "scenes": [{"start": 0.0, "end": 2.0, "asset_id": 1, "video_start": 0.0}],
+            "total": 2.0, "has_scenes": True,
+        })
+        with self.assertRaisesRegex(pipeline.StageError, "QC blocked"):
+            pipeline.stage_qc(ctx)
+        with self.assertRaisesRegex(pipeline.StageError, "Publish blocked"):
+            pipeline.stage_publish(ctx)
+
+    def test_many_narration_scenes_map_to_distinct_chronological_source_times(self):
+        p = self.project(category="3D Animation", country="NL")
+        self.attach_video_source(p["id"])
+        analysis = store.read_json_file(p["id"], "video_analysis")
+        analysis["video"]["duration"] = 180.0
+        analysis["frames"] = [
+            {**analysis["frames"][i], "time": t, "end": t + 40.0}
+            for i, t in enumerate((0.2, 44.0, 89.0, 134.0, 178.0))
+        ]
+        store.write_json_file(p["id"], "video_analysis", "video_analysis.json", analysis)
+        sections = [{"title": f"Part {i + 1}", "kind": "story", "items": [{"my": "ဇာတ်ကောင်က လှုပ်ရှားနေသည်။", "en": f"The character moves through scene {i + 1}."}]} for i in range(30)]
+        pipeline.save_script(p["id"], sections, provider="fixture")
+        cues = [{"start": i * 2.0, "end": i * 2.0 + 1.5, "my": "ဇာတ်ကောင်က လှုပ်ရှားနေသည်။",
+                 "en": f"The character moves through scene {i + 1}.", "sec": i} for i in range(30)]
+        store.write_json_file(p["id"], "cues", "cues.json", {"cues": cues, "duration": 60.0})
+        timeline = pipeline.build_scenes(p["id"])
+        starts = [round(sc["video_start"], 2) for sc in timeline["scenes"]]
+        self.assertEqual(len(starts), 30)
+        self.assertGreater(len(set(starts)), 20, starts)
+        self.assertTrue(all(a < b for a, b in zip(starts, starts[1:])), starts)
 
     def test_full_pipeline_produces_verified_mp4_and_files(self):
         import os
@@ -265,6 +393,7 @@ class RealPipelineTests(EngineBase):
         try:
             config.PLATFORMS["tiktok"] = {**P, "min": 0.3, "max": 7}
             p = self.project(research=make_src("Big Buck Bunny", "3D Animation", "NL", genres=["Animation", "Comedy"], plot_len=3000, catalog="Blender Open Movies"))
+            self.attach_video_source(p["id"])
             pipeline.save_script(p["id"], fx.sections()[:2], provider="fixture")
             store.enqueue(p["id"], "tiktok", "research", trigger="manual")
             self.engine.start()
@@ -272,7 +401,7 @@ class RealPipelineTests(EngineBase):
             row = store.get_row(p["id"])
             self.assertEqual(row["status"], "ready_to_publish", row["error"])
             kinds = {f["kind"] for f in store.list_files(p["id"], include_internal=True)}
-            self.assertTrue({"source", "script", "script_txt", "audio_mp3", "srt_en", "srt_my", "scenes", "video", "qc", "metadata", "credits"} <= kinds, kinds)
+            self.assertTrue({"source", "script", "script_txt", "audio_mp3", "srt_en", "srt_my", "scenes", "video", "render_provenance", "qc", "metadata", "credits"} <= kinds, kinds)
             v = store.file_path(p["id"], "video")
             from studio import qcx
             W, H = core.output_size("vertical_9_16", "720p")
@@ -297,6 +426,7 @@ class RealPipelineTests(EngineBase):
         os.environ["NEXORA_TTS_ENGINES"] = "espeak"
         try:
             p = self.project(research=dict(fx.SRC))
+            self.attach_video_source(p["id"])
             pipeline.save_script(p["id"], fx.sections()[:1], provider="fixture")  # ~1 min < TikTok's 4 min minimum
             store.enqueue(p["id"], "tiktok", "voice", trigger="manual")
             with mock.patch.object(pipeline.script_mod, "extend", return_value=0):

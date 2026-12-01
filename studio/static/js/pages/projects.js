@@ -1,7 +1,6 @@
 import { api } from '../api.js';
-import { h, icon, badge, statusBadge, platformBadge, progressBar, act, loadView, emptyState, errorState, skeleton, drawer, confirmDialog, fmtRel, fmtSize, fmtDur, fmtDateTime, titleCase, PLATFORMS, PLATFORM_LABEL, STAGES } from '../ui.js';
+import { h, icon, badge, statusBadge, platformBadge, progressBar, act, loadView, emptyState, errorState, skeleton, drawer, confirmDialog, toast, fmtRel, fmtSize, fmtDur, fmtDateTime, titleCase, PLATFORMS, PLATFORM_LABEL, STAGES } from '../ui.js';
 import { pageHead, card, kv, tabs, dataTable, pipeline, logList, fileRows } from '../comp.js';
-import { assetsPanel } from './_assets.js';
 import { enc, extLink } from './_util.js';
 
 const STATUSES = ['draft', 'queued', 'running', 'paused', 'failed', 'completed', 'ready_to_publish', 'published', 'cancelled'];
@@ -45,21 +44,21 @@ export default async function page(ctx) {
   function openProject(id) {
     const root = h('div', { class: 'stack' });
     const dr = drawer({ title: `Project #${id}`, body: root, wide: true });
-    const paneIds = ['overview', 'files', 'assets', 'logs'];
+    const paneIds = ['overview', 'files', 'source', 'logs'];
     const panes = Object.fromEntries(paneIds.map((k) => [k, h('div', { class: k === 'overview' ? '' : 'hide' })]));
     let d = null, files = null;
 
     async function loadAll() {
       root.replaceChildren(skeleton('rows', 6));
       try {
-        const [det, f, pub] = await Promise.all([api.get(`/api/projects/${enc(id)}`), api.get(`/api/projects/${enc(id)}/files`), api.get(`/api/projects/${enc(id)}/publish`).catch(() => null)]);
+        const [det, f, pub, source] = await Promise.all([api.get(`/api/projects/${enc(id)}`), api.get(`/api/projects/${enc(id)}/files`), api.get(`/api/projects/${enc(id)}/publish`).catch(() => null), api.get(`/api/projects/${enc(id)}/video-source`).catch((e) => ({ error: e?.message || 'Unable to load source-video status' }))]);
         d = det; files = f;
         dr.title = det.project.title;
-        build(pub);
+        build(pub, source);
       } catch (e) { root.replaceChildren(errorState(e, loadAll)); }
     }
 
-    function build(pub) {
+    function build(pub, source) {
       const p = d.project, c = p.config || {}, active = ['queued', 'running'].includes(p.status);
       const videos = (files.files || []).filter((x) => x.kind === 'video');
       const stageSel = h('select', { id: 'ds', 'aria-label': 'Run from stage', write: true }, STAGES.map((s) => h('option', { value: s }, titleCase(s))));
@@ -96,10 +95,37 @@ export default async function page(ctx) {
           const r = await act(() => api.del(`/api/files/${enc(f.id)}`, { confirm: 1 }), { ok: 'File deleted' }); if (r) refreshAll();
         } })));
       panes.logs.replaceChildren(h('div', { class: 'stack' }, h('p', { class: 'lbl-s' }, 'Logs'), logList(d.logs, { empty: 'No log lines for this project.' })));
-      panes.assets.replaceChildren(assetsPanel(ctx, id));
+      const sourceInput = h('input', { type: 'file', accept: 'video/mp4,video/webm,video/quicktime,video/avi,video/mpeg' });
+      const rights = h('input', { type: 'checkbox' });
+      const videoCredit = h('input', { type: 'text', placeholder: 'Optional creator / attribution' });
+      const videoSourceUrl = h('input', { type: 'url', placeholder: 'Optional original source URL' });
+      const sourceUpload = async (btn) => {
+        const file = sourceInput.files?.[0];
+        if (!file) { toast('Choose a source video first.', 'warn'); sourceInput.focus(); return; }
+        if (!rights.checked) { toast('Confirm that you own or have permission to edit and publish this video.', 'warn'); return; }
+        const fd = new FormData();
+        fd.append('file', file); fd.append('declaration', 'yes'); fd.append('title', p.title);
+        if (videoCredit.value.trim()) fd.append('attribution', videoCredit.value.trim());
+        if (videoSourceUrl.value.trim()) fd.append('source_url', videoSourceUrl.value.trim());
+        const result = await act(() => api.upload(`/api/projects/${enc(id)}/video-source`, fd), { btn, ok: 'Source video uploaded and validated' });
+        if (result) refreshAll();
+      };
+      panes.source.replaceChildren(h('div', { class: 'stack' },
+        h('div', { class: 'card' }, h('div', { class: 'row between' }, h('b', {}, 'Original source video'), source?.error ? badge('Status unavailable', 'warning') : source?.ready ? badge('Ready', 'success') : badge('Required', 'warning')),
+          source?.error ? h('div', { class: 'banner error', role: 'alert' }, icon('alert'), h('span', {}, `Could not check source-video status: ${source.error}`), h('button', { class: 'btn sm', onclick: refreshAll }, 'Retry status')) :
+            source?.ready ? h('div', { class: 'stack' }, kv('File', source.filename || 'Source video'), kv('Duration', fmtDur(source.duration)), kv('Resolution', source.width + '×' + source.height), kv('AI analysis', source.analysis_ready ? 'Complete' : 'Pending'), kv('AI-selected style', source.recap_style || 'Auto-select after analysis'), kv('Analysed scenes', source.scene_count || 'Pending'), kv('Rights', source.license || 'User-declared authorised use')) :
+            h('p', { class: 'muted sm' }, 'No source video is attached. Upload an authorised moving-video file before running the recap.')),
+        source && !source.error && !source.durable_storage ? h('div', { class: 'banner warn' }, icon('alert-triangle'), h('span', {}, 'Media storage is local/ephemeral. Configure private S3-compatible storage before relying on files surviving a Render restart.')) : null,
+        h('div', { class: 'card stack' }, h('b', {}, 'Upload / replace source video'),
+          h('p', { class: 'muted sm' }, 'NEXORA analyses the full video, including audible dialogue. Still images, posters and generated graphics are not accepted. Maximum 500 MB. Replacing the source invalidates all later outputs.'),
+          h('div', { class: 'field' }, h('label', {}, 'Video file'), sourceInput),
+          h('div', { class: 'field' }, h('label', {}, 'Video credit (optional)'), videoCredit),
+          h('div', { class: 'field' }, h('label', {}, 'Source page URL (optional)'), videoSourceUrl),
+          h('label', { class: 'check-row' }, rights, 'I own this video or have permission to edit and publish it.'),
+          h('button', { class: 'btn primary', write: true, disabled: active || undefined, onclick: (e) => sourceUpload(e.currentTarget) }, icon('upload', 14), 'Upload source video'))));
 
       paneIds.forEach((k) => panes[k].classList.toggle('hide', k !== 'overview'));
-      root.replaceChildren(tabs([{ id: 'overview', label: 'Overview' }, { id: 'files', label: `Files (${(files.files || []).length})` }, { id: 'assets', label: 'Assets' }, { id: 'logs', label: 'Logs' }], 'overview', (t) => paneIds.forEach((k) => panes[k].classList.toggle('hide', k !== t))), ...paneIds.map((k) => panes[k]));
+      root.replaceChildren(tabs([{ id: 'overview', label: 'Overview' }, { id: 'files', label: `Files (${(files.files || []).length})` }, { id: 'source', label: 'Source video' }, { id: 'logs', label: 'Logs' }], 'overview', (t) => paneIds.forEach((k) => panes[k].classList.toggle('hide', k !== t))), ...paneIds.map((k) => panes[k]));
     }
 
     async function del(p) {

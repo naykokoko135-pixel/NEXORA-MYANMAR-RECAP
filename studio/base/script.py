@@ -140,11 +140,27 @@ def chunk_text(text, n):
 
 
 def plan(src, platform):
-    """Ordered list of (focus, facts, kind). kind=outro is fixed text (no AI request)."""
-    ctx = f'{src["title"]} ({src["year"]}, {src["category"]})'
-    secs = [("Hook and introduction", src["intro"][:3000], "intro")]
-    n_story = 3 if platform == "tiktok" else max(8, min(len(src["plot"]) // 600, 16))
-    for i, ch in enumerate(chunk_text(src["plot"], n_story), 1):
+    """Build narration from the full chronological video observations, with public plot as secondary context."""
+    ctx = f'{src["title"]} ({src["year"]}, {src["category"]}; video recap style: {src.get("recap_style", "mixed")})'
+    video_notes = str(src.get("video_story_notes") or "").strip()
+    public_plot = str(src.get("catalog_plot") or src.get("plot") or "").strip()[:3500]
+    video_summary = str(src.get("video_summary") or "").strip()[:2500]
+    audio_notes = str(src.get("video_audio_notes") or "").strip()[:1200]
+    intro_facts = "\n\n".join(x for x in (video_summary, str(src.get("intro") or "")[:2000]) if x)
+    secs = [("Hook and introduction", intro_facts[:4000], "intro")]
+    if audio_notes:
+        secs.append(("Original audio, dialogue and sound cues", audio_notes, "extra"))
+    character_profiles = json.dumps(src.get("video_characters", []), ensure_ascii=False)[:4500]
+    if character_profiles not in ("[]", "null", ""):
+        secs.append(("Character profiles, relationships and motivations observed in the video", character_profiles, "extra"))
+    story_arc = json.dumps(src.get("video_story_sequence", []), ensure_ascii=False)[:4500]
+    if story_arc not in ("[]", "null", ""):
+        secs.append(("Chronological story arc and key turning points", story_arc, "story"))
+    story_material = video_notes or public_plot
+    if video_notes and public_plot:
+        story_material += "\n\nSECONDARY PUBLIC TITLE CONTEXT (not a substitute for the observed video):\n" + public_plot
+    n_story = 3 if platform == "tiktok" else max(8, min(len(story_material) // 600, 16))
+    for i, ch in enumerate(chunk_text(story_material, n_story), 1):
         secs.append((f"Story part {i}/{n_story}, in chronological order", ch, "story"))
     if platform != "tiktok":
         topics = {"characters": "Characters and cast", "cast": "Characters and cast", "voice cast": "Cast",
@@ -153,7 +169,8 @@ def plan(src, platform):
                   "release": "Release", "themes": "Themes and meaning", "music": "Music", "legacy": "Legacy"}
         for k, v in src["extras"].items():
             secs.append((topics.get(k, k.title()), v[:3500], "extra"))
-        secs.append(("Ending explained and what the story means (analysis only, no new events)", src["plot"][-2500:], "analysis"))
+        ending_source = video_notes or public_plot
+        secs.append(("Ending explained and what the story means (analysis only, no new events)", ending_source[-2500:], "analysis"))
     secs.append(("Closing and call to action", "", "outro"))
     return ctx, secs
 
@@ -168,9 +185,24 @@ def cta_section(platform):
 
 
 def write_section(ctx, focus, facts, kind, chars, prev, platform):
-    sys = ("You are a Burmese recap narrator for movies, anime, cartoons, donghua, dramas and TV series. Write natural, vivid spoken Burmese (Myanmar Unicode). "
+    sys = ("You are an off-camera Burmese recap host explaining the actual video while its scenes play. Write natural, vivid spoken Burmese (Myanmar Unicode), like a skilled narrator sitting beside the viewer. Describe which visible character acts, what happens in the scene, how it changes the story, and connect each scene naturally. Explain character relationships and likely intentions only when supported by the SOURCE. "
            "STRICT: use ONLY facts in SOURCE. Never invent characters, names, places, events or dates. "
-           "Interpretation and mood are allowed only if clearly marked as opinion ('ကျွန်တော့်အမြင်အရ').")
+           "Interpretation and mood are allowed only if clearly marked as opinion ('ကျွန်တော့်အမြင်အရ'). Paraphrase short dialogue when SOURCE provides it; never invent dialogue or unseen motivations. Treat low-certainty video observations as uncertain and omit them unless corroborated. Keep the narration synced to the chronological video observations.")
+    style = ctx.lower().rsplit("video recap style:", 1)[-1]
+    if "mystery" in style or "thriller" in style:
+        style_note = "Build suspense, explain clues in the order they appear, and reveal answers only when the video does."
+    elif "action" in style or "fight" in style:
+        style_note = "Use energetic pacing for fights and chase scenes; explain the stakes and consequences without losing the scene order."
+    elif "romance" in style or "drama" in style:
+        style_note = "Focus on relationships, emotional reactions and the cause-and-effect behind character decisions."
+    elif "horror" in style:
+        style_note = "Build tension carefully, explain the threat and danger, and preserve the timing of major scares."
+    elif "comedy" in style:
+        style_note = "Keep the delivery lively and let the scene's setup and payoff remain clear."
+    elif "adventure" in style:
+        style_note = "Emphasise discoveries, obstacles, travel and how each challenge changes the characters."
+    else:
+        style_note = "Balance character explanation, important events, emotional beats and clear chronological transitions."
     tk = (" This is a short vertical video: punchy, fast pacing, strong hook, short sentences, a cliffhanger feel; no long analysis."
           if platform == "tiktok" else " This is a long-form video: build the story calmly, scene by scene, with natural transitions.")
     prompt = f"""WORK: {ctx}
@@ -179,7 +211,7 @@ SOURCE:
 {facts}
 
 Previous section ended with: "{prev}"
-Write about {chars} Burmese characters of narration for this section.{tk}
+Write about {chars} Burmese characters of narration for this section.{tk}\nDETECTED VIDEO STYLE GUIDANCE: {style_note}
 Return JSON array. Each item: {{"my": "one Burmese sentence ending with ။", "en": "natural English subtitle, max 84 chars"}}.
 Keep names exactly as in SOURCE (English spelling) inside Burmese text."""
     items = parse_json(llm(prompt, sys))
@@ -257,23 +289,25 @@ def factcheck(items, facts):
     return items
 
 
-def effective_target_minutes(platform, configured=None):
+def effective_target_minutes(platform, configured=None, source_limited=False):
     """Use a safe generation buffer for TikTok; final measured audio remains capped at 4–7 min."""
     limits = config.PLATFORMS[platform]
-    target = float(configured or limits["target"])
+    target = float(configured if configured is not None else (0.5 if source_limited else limits["target"]))
     if platform == "tiktok":
-        # Provider output and fact-check filtering routinely reduce the initial character estimate.
-        # Aim near the upper half of the allowed window; voice-stage QA still measures and trims.
-        target = max(target, 6.5)
+        # Buffer normal 4–6 minute requests, but never stretch a source-limited or sub-4-minute target.
+        if not source_limited and 4.0 <= target < 6.0:
+            target = 6.5
+        if source_limited:
+            target = max(target, 0.5)
         target = min(target, limits["max"] - 0.25)
     return target
 
 
-def generate(src, platform, target_min=None, log=print, store=None):
+def generate(src, platform, target_min=None, log=print, store=None, source_limited=False):
     """Write the script section by section. ``store`` (optional) has ``get(idx, key) -> section|None`` and ``put(idx, key, section)``:
     every finished section is saved at once and a saved section is never written (= paid for) again."""
     P = config.PLATFORMS[platform]
-    target_min = effective_target_minutes(platform, target_min or P["target"])
+    target_min = effective_target_minutes(platform, target_min if target_min is not None else P["target"], source_limited=source_limited)
     ctx, secs = plan(src, platform)
     n_llm = max(1, sum(1 for s in secs if s[2] not in FIXED_KINDS))
     per = int(target_min * 60 * config.CHARS_PER_SEC / n_llm)
