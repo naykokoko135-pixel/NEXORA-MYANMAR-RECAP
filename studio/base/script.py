@@ -294,20 +294,20 @@ def effective_target_minutes(platform, configured=None, source_limited=False):
     limits = config.PLATFORMS[platform]
     target = float(configured if configured is not None else (0.5 if source_limited else limits["target"]))
     if platform == "tiktok":
-        # Only the default target gets a generation buffer; explicit/source-derived durations are respected.
-        if configured is None and not source_limited:
-            target = max(target, 6.5)
+        # Buffer normal 4–6 minute requests, but never stretch a source-limited or sub-4-minute target.
+        if not source_limited and 4.0 <= target < 6.0:
+            target = 6.5
         if source_limited:
             target = max(target, 0.5)
         target = min(target, limits["max"] - 0.25)
     return target
 
 
-def generate(src, platform, target_min=None, log=print, store=None):
+def generate(src, platform, target_min=None, log=print, store=None, source_limited=False):
     """Write the script section by section. ``store`` (optional) has ``get(idx, key) -> section|None`` and ``put(idx, key, section)``:
     every finished section is saved at once and a saved section is never written (= paid for) again."""
     P = config.PLATFORMS[platform]
-    target_min = effective_target_minutes(platform, target_min or P["target"])
+    target_min = effective_target_minutes(platform, target_min if target_min is not None else P["target"], source_limited=source_limited)
     ctx, secs = plan(src, platform)
     n_llm = max(1, sum(1 for s in secs if s[2] not in FIXED_KINDS))
     per = int(target_min * 60 * config.CHARS_PER_SEC / n_llm)
