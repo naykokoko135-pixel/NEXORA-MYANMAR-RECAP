@@ -128,7 +128,10 @@ def build_bundle(spec, job, dest: Path) -> Path:
             z.write(f, f"studio/fonts/{f.name}")
     amap = {}
     used = {s.get("asset_id") for s in spec["scenes"] if s.get("asset_id")}
-    if used & set(spec["assets"]):
+    selected = used & set(spec["assets"])
+    if not selected or any(spec["assets"][aid].get("media_type") != "video" for aid in selected):
+        raise KaggleError("Video-only remote rendering requires authorised moving-video sources for every scene; still images and graphics are forbidden")
+    if selected:
         with zipfile.ZipFile(dest / "assets.zip", "w", zipfile.ZIP_STORED) as z:
             for aid in sorted(used & set(spec["assets"])):
                 a = spec["assets"][aid]
