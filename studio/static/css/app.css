@@ -284,3 +284,21 @@ audio { width: 100%; height: 40px; } video { width: 100%; border-radius: 12px; b
 .filters .form-grid { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); align-items: end; }
 .proj-card progress, .proj-card .progress { width: 100%; }
 @media (max-width: 760px) { .ctrl-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cue-tbl input.mono { width: 100%; } .cue-wrap { max-height: none; } .asset-grid { grid-template-columns: minmax(0, 1fr); } }
+
+
+/* ---------- source-video-first Recap Studio quick upload ---------- */
+.upload-hero { border-color: rgba(232,184,74,.38); background: linear-gradient(145deg, rgba(232,184,74,.095), rgba(76,141,255,.045) 58%, var(--panel)); box-shadow: 0 12px 34px rgba(0,0,0,.22); }
+.upload-hero .card-head h2 { font-size: 17px; letter-spacing: -.01em; }
+.upload-hero .card-head::before { content: "VIDEO FIRST"; display: inline-flex; align-items: center; width: max-content; margin-bottom: 6px; padding: 3px 8px; border-radius: 999px; background: var(--gold-soft); color: var(--gold); font-size: 10px; font-weight: 800; letter-spacing: .1em; }
+.upload-hero .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.upload-hero input[type="file"] { width: 100%; min-height: 48px; padding: 10px; border: 1px dashed rgba(232,184,74,.55); border-radius: 12px; background: rgba(0,0,0,.16); }
+.upload-hero .upload-file-field { padding: 12px; border: 1px dashed var(--line2); border-radius: 12px; background: rgba(0,0,0,.12); }
+.upload-file-info { margin-top: 5px; overflow-wrap: anywhere; }
+.upload-hero .check-row { padding: 10px 12px; border-radius: 10px; background: rgba(0,0,0,.16); }
+.upload-hero button.btn.primary { min-height: 46px; padding-inline: 18px; box-shadow: 0 6px 18px rgba(232,184,74,.14); }
+@media (max-width: 760px) {
+  .upload-hero { padding: 14px; }
+  .upload-hero .form-grid { grid-template-columns: minmax(0,1fr); }
+  .upload-hero .form-grid > .field[style*="grid-column"] { grid-column: auto !important; }
+  .upload-hero button.btn.primary { width: 100%; justify-content: center; }
+}
