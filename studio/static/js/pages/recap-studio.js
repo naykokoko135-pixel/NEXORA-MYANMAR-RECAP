@@ -66,13 +66,15 @@ export default async function page(ctx) {
     const rights = h('input', { type: 'checkbox' });
     const videoCredit = h('input', { type: 'text', placeholder: 'Optional creator / attribution' });
     const videoSourceUrl = h('input', { type: 'url', placeholder: 'Optional original source URL' });
+    const videoOrigin = h('input', { type: 'text', placeholder: 'ISO country code, e.g. JP, US, CN (required if title is not catalog-verified)' });
     let draft = null, draftKey = "";
     const create = async (autostart, btn) => {
       const errs = S.form.validate();
       if (errs.length) { errs.forEach((e) => toast(e, 'err')); return; }
       if (!videoInput.files?.[0]) { toast('Choose the original source video before creating the project.', 'warn'); videoInput.focus(); return; }
       if (videoInput.files?.[0] && !rights.checked) { toast('Confirm that you own or have permission to use this video.', 'warn'); return; }
-      const body = { title: v?.title || S.picked.title, platform: S.platform, category: v?.category || S.picked.category || undefined, source_id: v?.source_id, config: S.form.value(), autostart: false };
+      if (!v?.verified && !videoOrigin.value.trim()) { toast('Enter the title country of origin (ISO code) when catalog verification is unavailable.', 'warn'); videoOrigin.focus(); return; }
+      const body = { title: v?.title || S.picked.title, platform: S.platform, category: v?.category || S.picked.category || undefined, country: v?.country || videoOrigin.value.trim(), source_id: v?.source_id, config: S.form.value(), autostart: false };
       const nextDraftKey = `${body.title}|${body.platform}|${body.category || ''}`;
       if (draft && draftKey !== nextDraftKey) draft = null;
       const p = draft || await act(() => api.post('/api/projects', body), { btn, ok: 'Project draft created' });
@@ -102,12 +104,14 @@ export default async function page(ctx) {
         h('p', { class: 'muted sm' }, 'NEXORA analyses the actual moving video and selects matching scenes. Still images, posters and slideshow footage are disabled. Maximum upload: 500 MB.'),
         h('div', { class: 'field' }, h('label', {}, 'Choose source video'), videoInput),
         h('div', { class: 'field' }, h('label', {}, 'Video credit (optional)'), videoCredit),
+        h('div', { class: 'field' }, h('label', {}, 'Country of origin'), videoOrigin),
+        h('p', { class: 'muted sm' }, 'Required when the title cannot be verified from a public catalogue. Indian-origin titles are excluded.'),
         h('div', { class: 'field' }, h('label', {}, 'Source page URL (optional)'), videoSourceUrl),
         h('label', { class: 'check-row' }, rights, 'I own this video or have permission to edit and publish it.')),
         { sub: 'Only upload video you are authorised to use.' }),
       h('div', { class: 'sticky-bar' }, h('span', { class: 'muted sm' }, v?.verified ? 'Source video required to start.' : 'Choose an authorised source video before saving or starting.'),
         h('div', { class: 'row' }, h('button', { class: 'btn', write: true, onclick: (e) => create(false, e.currentTarget) }, icon('save', 16), 'Save draft'),
-          h('button', { class: 'btn primary', write: true, disabled: !v?.verified || undefined, title: v?.verified ? '' : 'Title must be verified first', onclick: (e) => create(true, e.currentTarget) }, icon('play', 16), 'Create & start'))))));
+          h('button', { class: 'btn primary', write: true, title: v?.verified ? '' : 'Upload an authorised video and enter its country of origin to verify from the full video', onclick: (e) => create(true, e.currentTarget) }, icon('play', 16), 'Create & start'))))));
   }
 
   function loadResume() {
