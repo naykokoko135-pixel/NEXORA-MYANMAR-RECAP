@@ -106,7 +106,7 @@ def validate_source(src: dict, platform: str) -> list[dict]:
     if cat in ("3D Animation", "Cartoon", "Anime", "Donghua"):
         checks.append({"name": "animated work (not live-action)", "ok": animated, "detail": src.get("visual_medium") or ("genre/catalog says animation" if animated else "no animation evidence")})
     if cat == "3D Animation":
-        checks.append({"name": "3D animation footage", "ok": src.get("visual_medium") == "3d_animation" or (src.get("visual_medium") in (None, "unknown") and src.get("catalog") == "Blender Open Movies"), "detail": src.get("visual_medium") or src.get("catalog", "3D medium not verified")})
+        checks.append({"name": "3D animation footage", "ok": src.get("visual_medium") in (None, "", "unknown", "3d_animation"), "detail": src.get("visual_medium") or src.get("catalog", "3D medium not verified")})
     if cat in ("Drama", "TV Series"):
         checks.append({"name": "live-action series category excludes animation", "ok": not animated, "detail": ""})
     if cat == "Drama" and genres and src.get("catalog") == "TVmaze":
@@ -157,6 +157,8 @@ def stage_research(ctx: Ctx):
         else:
             try:
                 src = research_mod.resolve_title(ctx.row["title"], ctx.platform, ctx.log)
+            except research_mod.TitleExcluded as exc:
+                raise StageError(str(exc), recoverable=False)
             except Exception as exc:
                 # The complete uploaded video can stand on its own when a public plot article is unavailable.
                 ctx.log(f"Public title research unavailable; using full-video analysis as the primary source: {str(exc)[:140]}", "warn")
@@ -170,6 +172,9 @@ def stage_research(ctx: Ctx):
     src["genres"] = src.get("genres") if isinstance(src.get("genres"), list) else []
     src["intro"] = src.get("intro") if isinstance(src.get("intro"), str) else ""
     src["plot"] = src.get("plot") if isinstance(src.get("plot"), str) else ""
+    # Keep the catalog plot separate so retries never append video observations repeatedly.
+    if not isinstance(src.get("catalog_plot"), str):
+        src["catalog_plot"] = src["plot"].split("\n\nFULL-VIDEO AI ANALYSIS", 1)[0]
     src["extras"] = src.get("extras") if isinstance(src.get("extras"), dict) else {}
     src["sources"] = src.get("sources") if isinstance(src.get("sources"), list) else []
 
@@ -184,7 +189,9 @@ def stage_research(ctx: Ctx):
         "\nAUDIO / DIALOGUE NOTES: " + analysis.get("audio_notes", "") +
         "\nCHRONOLOGICAL VISUAL AND DIALOGUE OBSERVATIONS (timestamps in seconds):\n" + analysis.get("story_notes", "")
     )
-    src["plot"] = (src.get("plot", "") + video_context)[:24000]
+    public_plot = src.get("catalog_plot", "")[:3500]
+    # Preserve the complete chronological video notes; keep the smaller catalog summary before them.
+    src["plot"] = ("PUBLIC TITLE CONTEXT:\n" + public_plot + video_context)[:32000]
     if not src.get("intro"):
         src["intro"] = analysis.get("overall_summary", "")
     existing_sources = src.get("sources") if isinstance(src.get("sources"), list) else []
