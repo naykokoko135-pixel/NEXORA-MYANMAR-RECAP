@@ -72,9 +72,12 @@ export default async function page(ctx) {
       const errs = S.form.validate();
       if (errs.length) { errs.forEach((e) => toast(e, 'err')); return; }
       if (!videoInput.files?.[0]) { toast('Choose the original source video before creating the project.', 'warn'); videoInput.focus(); return; }
-      if (videoInput.files?.[0] && !rights.checked) { toast('Confirm that you own or have permission to use this video.', 'warn'); return; }
+      if (!rights.checked) { toast('Confirm that you own or have permission to use this video.', 'warn'); return; }
+      const selectedTitle = v?.title || S.picked?.title || q.value.trim();
+      const selectedCategory = v?.category || S.picked?.category || cat.value || undefined;
+      if (!selectedTitle) { toast('Enter a movie, anime or series title.', 'warn'); q.focus(); return; }
       if (!(v?.country || videoOrigin.value.trim())) { toast('Enter the title country of origin (ISO code), even when the title is catalog-verified.', 'warn'); videoOrigin.focus(); return; }
-      const body = { title: v?.title || S.picked.title, platform: S.platform, category: v?.category || S.picked.category || undefined, country: v?.country || videoOrigin.value.trim(), source_id: v?.source_id, config: S.form.value(), autostart: false };
+      const body = { title: selectedTitle, platform: S.platform, category: selectedCategory, country: v?.country || videoOrigin.value.trim(), source_id: v?.source_id, config: S.form.value(), autostart: false };
       const nextDraftKey = `${body.title}|${body.platform}|${body.category || ''}`;
       if (draft && draftKey !== nextDraftKey) draft = null;
       const p = draft || await act(() => api.post('/api/projects', body), { btn, ok: 'Project draft created' });
@@ -85,7 +88,7 @@ export default async function page(ctx) {
         const fd = new FormData();
         fd.append('file', videoInput.files[0]);
         fd.append('declaration', 'yes');
-        fd.append('title', v?.title || S.picked.title);
+        fd.append('title', selectedTitle);
         if (videoCredit.value.trim()) fd.append('attribution', videoCredit.value.trim());
         if (videoSourceUrl.value.trim()) fd.append('source_url', videoSourceUrl.value.trim());
         const uploaded = await act(() => api.upload(`/api/projects/${p.id}/video-source`, fd), { btn, ok: 'Source video uploaded and validated' });
