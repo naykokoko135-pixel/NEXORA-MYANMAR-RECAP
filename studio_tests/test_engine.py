@@ -328,13 +328,14 @@ class RealPipelineTests(EngineBase):
 
     def test_legacy_image_timeline_is_blocked_from_qc_and_publishing(self):
         p = self.project()
+        self.attach_video_source(p["id"])
         store.write_json_file(p["id"], "scenes", "scenes.json", {
-            "scenes": [{"start": 0.0, "end": 2.0, "asset_id": 1, "video_start": 0.0}],
+            "scenes": [{"start": 0.0, "end": 2.0, "asset_id": 99, "video_start": 0.0}],
             "total": 2.0, "has_scenes": True,
         })
         ctx = SimpleNamespace(pid=p["id"], platform="youtube", cfg={})
         store.write_json_file(p["id"], "scenes", "scenes.json", {
-            "scenes": [{"start": 0.0, "end": 2.0, "asset_id": 1, "video_start": 0.0}],
+            "scenes": [{"start": 0.0, "end": 2.0, "asset_id": 99, "video_start": 0.0}],
             "total": 2.0, "has_scenes": True, "media_mode": "video_only",
         })
         store.write_json_file(p["id"], "cues", "cues.json", {"cues": [{"start": 0.0, "end": 2.0, "my": "က", "en": "A"}], "duration": 2.0})
