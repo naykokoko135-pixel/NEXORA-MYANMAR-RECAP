@@ -925,7 +925,8 @@ async def p_video_source_upload(req):
             if part is None:
                 break
             if part.name == "file":
-                original_name = Path(part.filename or "source-video").name\n                filename = security.safe_name(original_name)\n                ext_hint = Path(original_name).suffix.lower()\n                file_mime = part.headers.get("Content-Type", "").lower()
+                original_name = Path(part.filename or "source-video").name
+                filename = security.safe_name(original_name)\n                ext_hint = Path(original_name).suffix.lower()\n                file_mime = part.headers.get("Content-Type", "").lower()
                 with temp.open("wb") as out:
                     while True:
                         chunk = await part.read_chunk(256 * 1024)
