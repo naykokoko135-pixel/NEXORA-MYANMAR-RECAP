@@ -291,18 +291,19 @@ class Engine:
                                         config=cfg, research={**src, "source_refs": pipeline.source_view(src, p)["sources"]}, date=date)
             store.save_pick(date, p, src["title"], src["category"], src)
             legacy_state.mark_used(src["title"], p, date, src["category"])
-            store.enqueue(proj["id"], p, "research", trigger="auto")
+            # Daily title discovery cannot legally fetch copyrighted source footage.
+            # Keep the verified pick as a draft until the user attaches an owned/licensed video.
             taken_titles.append(src["title"])
             taken_cats.append(src["category"])
             created.append((p, src["title"], src["category"]))
-            log(f"{p}: picked '{src['title']}' [{src['category']}]")
+            log(f"{p}: picked '{src['title']}' [{src['category']}]; waiting for an authorised source video upload before recap")
         if not created and not db.query("SELECT 1 FROM projects WHERE date=? AND origin='auto'", (date,)):
             raise StageError("Daily research could not verify a title for any platform (catalogs unreachable or no verifiable titles).", recoverable=True)
         a = settings.automation()
         a["last_run_date"] = date
         settings.save_automation(a)
         if created:
-            notifier.send(f"🔎 NEXORA daily picks {date}\n" + "\n".join(f"• {p.title()}: {t} [{c}]" for p, t, c in created) + "\nPipelines are now running.")
+            notifier.send(f"🔎 NEXORA daily picks {date}\n" + "\n".join(f"• {p.title()}: {t} [{c}]" for p, t, c in created) + "\nUpload an owned/licensed source video in Recap Studio to start each recap.")
 
     # ---- scheduler + housekeeping
     def _scheduler_loop(self):
