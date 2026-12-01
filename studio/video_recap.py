@@ -312,22 +312,38 @@ def analyse(path, title, workdir):
 
 
 def choose_frame(scene, frames, expected_time=None, after_time=-1.0, remaining_scenes=1):
-    """Match narration to a nearby analysed source moment without pinning later scenes to the last frame."""
+    """Choose a scene near its expected source time, reserving later timestamps when possible."""
+    if not frames:
+        raise VideoSourceError("No analysed source-video scenes are available")
+    ordered = sorted(frames, key=lambda f: float(f.get("time", 0.0)))
+    first_t, last_t = float(ordered[0].get("time", 0.0)), float(ordered[-1].get("time", 0.0))
+    expected = (first_t + last_t) / 2 if expected_time is None else float(expected_time)
+    spacing = (last_t - first_t) / max(1, len(ordered) - 1)
+    window = max(2.0, spacing * 1.6)
+    nearby = [f for f in ordered if abs(float(f.get("time", 0.0)) - expected) <= window]
+    if not nearby:
+        nearby = [min(ordered, key=lambda f: abs(float(f.get("time", 0.0)) - expected))]
+    later = [f for f in ordered if float(f.get("time", 0.0)) > float(after_time) + 0.01]
+    # When enough later frames exist for the remaining scenes, do not consume an earlier frame again.
+    if len(later) > max(0, int(remaining_scenes)):
+        forward_nearby = [f for f in nearby if float(f.get("time", 0.0)) > float(after_time) + 0.01]
+        if forward_nearby:
+            nearby = forward_nearby
+        else:
+            nearby = [min(later, key=lambda f: abs(float(f.get("time", 0.0)) - expected))]
     text = (str(scene.get("en", "")) + " " + str(scene.get("my", ""))).lower()
     stop = {"the", "and", "for", "with", "that", "this", "from", "then", "when", "while", "after",
             "before", "they", "them", "their", "there", "here", "his", "her", "she", "him", "you",
             "are", "was", "were", "has", "have", "had", "into", "onto", "over", "under", "about",
             "what", "who", "why", "how", "but", "not", "all", "one", "two", "now", "just", "very"}
     words = {w for w in re.findall(r"[a-z0-9]{3,}", text) if w not in stop}
-    if not frames:
-        raise VideoSourceError("No analysed source-video scenes are available")
     ranked = []
-    for i, frame in enumerate(frames):
-        desc = " ".join([frame.get("description", ""), *_list(frame.get("characters")), *_list(frame.get("actions")),
-                         frame.get("dialogue", ""), frame.get("setting", "")]).lower()
+    for i, frame in enumerate(nearby):
+        desc = " ".join([frame.get("description", ""), *_list(frame.get("characters")),
+                         *_list(frame.get("actions")), frame.get("dialogue", ""), frame.get("setting", "")]).lower()
         tokens = {w for w in re.findall(r"[a-z0-9]{3,}", desc) if w not in stop}
-        lexical = len(words & tokens)
-        distance = abs(float(frame.get("time", 0)) - expected_time) if expected_time is not None else 0.0
-        score = lexical * 2.0 + float(frame.get("importance", 1)) * 0.15 - distance * 0.03
+        overlap = len(words & tokens) / max(1, len(words | tokens))
+        distance = abs(float(frame.get("time", 0.0)) - expected)
+        score = overlap * 1.5 + float(frame.get("importance", 1)) * 0.08 - distance / max(window, 1.0)
         ranked.append((score, -distance, -i, frame))
     return max(ranked, key=lambda x: (x[0], x[1], x[2]))[3]
