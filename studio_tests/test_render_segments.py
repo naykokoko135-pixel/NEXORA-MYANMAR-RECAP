@@ -62,6 +62,14 @@ class SubtitleTextTests(unittest.TestCase):
 
 
 class VideoFrameSelectionTests(unittest.TestCase):
+    def test_keyframe_seek_records_actual_chunk_start(self):
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "source.mp4"
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24",
+                            "-t", "20", "-c:v", "libx264", "-g", "48", "-keyint_min", "48", "-sc_threshold", "0",
+                            "-pix_fmt", "yuv420p", str(source)], check=True, timeout=60)
+            self.assertAlmostEqual(video_recap._previous_keyframe_time(source, 7.5), 6.0, delta=0.1)
+
     def test_sparse_frames_are_distributed_across_many_narration_scenes(self):
         frames = [{"time": i * 25.0, "description": f"character action scene {i}", "importance": 3} for i in range(5)]
         chosen, video_starts, previous, last_start = [], [], -1.0, -1.0
