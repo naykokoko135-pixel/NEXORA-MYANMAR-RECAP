@@ -420,6 +420,8 @@ def build_scenes(pid: int) -> dict:
     titles = [x["title"] for x in (doc or {}).get("sections", [])]
     source_duration = float(analysis["video"]["duration"])
     total_narration = max(0.1, scenes[-1]["end"] if scenes else 0.1)
+    if total_narration > source_duration * 1.05:
+        raise StageError("Narration is longer than the uploaded source video. Refusing to loop or repeat scenes; shorten the narration or upload the complete source.", recoverable=False)
     last_video_start = -1.0
     for i, sc in enumerate(scenes):
         sc["section"] = sc.pop("sec", 0)
