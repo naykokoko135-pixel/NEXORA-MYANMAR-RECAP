@@ -146,12 +146,12 @@ def plan(src, platform):
     public_plot = (src.get("catalog_plot") or src.get("plot") or "")[:3500]
     video_notes = src.get("video_story_notes") or ""
     video_context = (
-        "\\n\\nFULL-VIDEO AI ANALYSIS — BEST-FIT RECAP STYLE: " + str(src.get("recap_style", "mixed")) +
-        "\\nVIDEO SUMMARY: " + str(src.get("video_summary", "")) +
-        "\\nAUDIO / DIALOGUE NOTES: " + str(src.get("video_audio_notes", "")) +
-        "\\nCHRONOLOGICAL VISUAL AND DIALOGUE OBSERVATIONS (timestamps in seconds):\\n" + str(video_notes)
+        "\n\nFULL-VIDEO AI ANALYSIS — BEST-FIT RECAP STYLE: " + str(src.get("recap_style", "mixed")) +
+        "\nVIDEO SUMMARY: " + str(src.get("video_summary", "")) +
+        "\nAUDIO / DIALOGUE NOTES: " + str(src.get("video_audio_notes", "")) +
+        "\nCHRONOLOGICAL VISUAL AND DIALOGUE OBSERVATIONS (timestamps in seconds):\n" + str(video_notes)
     )
-    plot = ("PUBLIC TITLE CONTEXT:\\n" + public_plot + video_context) if video_notes else (src.get("plot") or "")
+    plot = ("PUBLIC TITLE CONTEXT:\n" + public_plot + video_context) if video_notes else (src.get("plot") or "")
     n_story = 3 if platform == "tiktok" else max(8, min(len(plot) // 600, 16))
     for i, ch in enumerate(chunk_text(plot, n_story), 1):
         secs.append((f"Story part {i}/{n_story}, in chronological order", ch, "story"))
