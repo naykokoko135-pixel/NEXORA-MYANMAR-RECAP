@@ -29,11 +29,11 @@ _stats_lock = threading.Lock()
 CATALOG = {
     "gemini": {"label": "Google Gemini", "kind": "gemini", "env": ("GEMINI_API_KEY",), "models": list(dict.fromkeys(config.GEMINI_MODELS + [config.GEMINI_DEFAULT_MODEL]))},
     "groq": {"label": "Groq", "kind": "chat", "url": "https://api.groq.com/openai/v1/chat/completions", "env": ("GROQ_API_KEY",),
-             "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]},
+             "models": ["openai/gpt-oss-120b"]},
     "cloudflare": {"label": "Cloudflare Workers AI", "kind": "cloudflare", "env": ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"),
                    "models": ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct"]},
     "openrouter": {"label": "OpenRouter", "kind": "chat", "url": "https://openrouter.ai/api/v1/chat/completions", "env": ("OPENROUTER_API_KEY",),
-                   "models": ["meta-llama/llama-3.3-70b-instruct:free", "google/gemma-2-9b-it:free"]},
+                   "models": ["openrouter/free"]},
     "deepseek": {"label": "DeepSeek", "kind": "chat", "url": "https://api.deepseek.com/chat/completions", "env": ("DEEPSEEK_API_KEY",), "models": ["deepseek-chat", "deepseek-reasoner"]},
     "cohere": {"label": "Cohere", "kind": "cohere", "url": "https://api.cohere.com/v2/chat", "env": ("COHERE_API_KEY",), "models": ["command-r-plus-08-2024", "command-r-08-2024"]},
     "openai": {"label": "OpenAI", "kind": "chat", "url": "https://api.openai.com/v1/chat/completions", "env": ("OPENAI_API_KEY",),
