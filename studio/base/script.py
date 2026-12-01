@@ -257,11 +257,23 @@ def factcheck(items, facts):
     return items
 
 
+def effective_target_minutes(platform, configured=None):
+    """Use a safe generation buffer for TikTok; final measured audio remains capped at 4–7 min."""
+    limits = config.PLATFORMS[platform]
+    target = float(configured or limits["target"])
+    if platform == "tiktok":
+        # Provider output and fact-check filtering routinely reduce the initial character estimate.
+        # Aim near the upper half of the allowed window; voice-stage QA still measures and trims.
+        target = max(target, 6.5)
+        target = min(target, limits["max"] - 0.25)
+    return target
+
+
 def generate(src, platform, target_min=None, log=print, store=None):
     """Write the script section by section. ``store`` (optional) has ``get(idx, key) -> section|None`` and ``put(idx, key, section)``:
     every finished section is saved at once and a saved section is never written (= paid for) again."""
     P = config.PLATFORMS[platform]
-    target_min = target_min or P["target"]
+    target_min = effective_target_minutes(platform, target_min or P["target"])
     ctx, secs = plan(src, platform)
     n_llm = max(1, sum(1 for s in secs if s[2] not in FIXED_KINDS))
     per = int(target_min * 60 * config.CHARS_PER_SEC / n_llm)
