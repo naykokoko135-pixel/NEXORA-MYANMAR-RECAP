@@ -293,7 +293,8 @@ def stage_script(ctx: Ctx):
         ctx.log(f"Source video is {source_minutes:.1f} min; adapting narration target to {target_min:.1f} min so footage is not looped or repeated")
     ctx.log(f"Generating Burmese script (~{target_min:.1f} min) with AI provider router")
     try:
-        sections = script_mod.generate(src, ctx.platform, script_mod.effective_target_minutes(ctx.platform, target_min), ctx.log, store=_SectionStore(ctx.pid))
+        sections = script_mod.generate(src, ctx.platform, script_mod.effective_target_minutes(
+            ctx.platform, target_min, source_limited=target_min < float(ctx.cfg["target_min"])), ctx.log, store=_SectionStore(ctx.pid))
     except providers.QuotaPause as e:
         n = store.script_sections_count(ctx.pid)
         raise StagePause(e.until, f"AI quota reached; {n} script section(s) saved, resuming {core.fmt_bkk(e.until)}")
