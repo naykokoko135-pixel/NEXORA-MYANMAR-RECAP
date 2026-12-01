@@ -115,6 +115,12 @@ def validate_source(src: dict, platform: str) -> list[dict]:
         pending_analysis = not src.get("video_analysis_ready") and medium in (None, "", "unknown")
         checks.append({"name": "3D animation footage", "ok": medium == "3d_animation" or pending_analysis,
                        "detail": medium or ("pending full-video medium check" if pending_analysis else src.get("catalog", "3D medium not verified"))})
+    if src.get("video_analysis_ready") and cat == "Anime":
+        checks.append({"name": "Anime source medium", "ok": src.get("visual_medium") == "anime", "detail": src.get("visual_medium")})
+    if src.get("video_analysis_ready") and cat == "Donghua":
+        checks.append({"name": "Donghua source medium", "ok": src.get("visual_medium") in ("anime", "2d_cartoon"), "detail": src.get("visual_medium")})
+    if src.get("video_analysis_ready") and cat == "Cartoon":
+        checks.append({"name": "Cartoon source medium", "ok": src.get("visual_medium") in ("2d_cartoon", "3d_animation"), "detail": src.get("visual_medium")})
     if cat in ("Drama", "TV Series"):
         checks.append({"name": "live-action series category excludes animation", "ok": not animated, "detail": ""})
     if cat == "Drama" and genres and src.get("catalog") == "TVmaze":
