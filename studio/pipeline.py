@@ -92,10 +92,10 @@ def validate_source(src: dict, platform: str) -> list[dict]:
         {"name": "not an Indian title", "ok": country not in INDIA and (bool(country) or bool(src.get("wiki_url"))), "detail": f"origin: {country or 'unknown — verify title origin'}"},
         {"name": "category is allowed", "ok": cat in core.CATEGORIES, "detail": cat or "missing"},
         {"name": "verified factual source found", "ok": bool(src.get("wiki_url")) or (bool(src.get("video_analysis_ready")) and len(src.get("video_story_notes", "")) >= 500), "detail": src.get("wiki_url") or "full-video AI analysis"},
-        {"name": "enough factual source text", "ok": len(src.get("plot", "")) >= (1200 if platform == "tiktok" else 600) and
-            len(src.get("plot", "")) + len(src.get("intro", "")) +
+        {"name": "enough factual source text", "ok": len(src.get("plot", "") + src.get("video_story_notes", "")) >= (1200 if platform == "tiktok" else 600) and
+            len(src.get("plot", "")) + len(src.get("video_story_notes", "")) + len(src.get("intro", "")) +
             (0 if platform == "tiktok" else sum(len(v) for v in (src.get("extras") or {}).values())) >= config.PLATFORMS[platform]["min_source"],
-         "detail": f"plot {len(src.get('plot', ''))} chars; TikTok requires plot + intro only"},
+         "detail": f"catalog plot {len(src.get('plot', ''))} chars + video observations {len(src.get('video_story_notes', ''))} chars"},
     ]
     if cat == "Donghua":
         checks.append({"name": "Donghua is Chinese-origin", "ok": country in ("CN", "zh", "TW", "HK"), "detail": country})
@@ -183,15 +183,8 @@ def stage_research(ctx: Ctx):
     src["video_analysis_ready"] = True
     src["video_story_notes"] = analysis.get("story_notes", "")
     src["source_video_url"] = source_meta.get("source_url", "")
-    video_context = (
-        "\n\nFULL-VIDEO AI ANALYSIS — BEST-FIT RECAP STYLE: " + analysis.get("recap_style", "mixed") +
-        "\nVIDEO SUMMARY: " + analysis.get("overall_summary", "") +
-        "\nAUDIO / DIALOGUE NOTES: " + analysis.get("audio_notes", "") +
-        "\nCHRONOLOGICAL VISUAL AND DIALOGUE OBSERVATIONS (timestamps in seconds):\n" + analysis.get("story_notes", "")
-    )
-    public_plot = src.get("catalog_plot", "")[:3500]
-    # Preserve the complete chronological video notes; keep the smaller catalog summary before them.
-    src["plot"] = "PUBLIC TITLE CONTEXT:\n" + public_plot + video_context
+    src["video_summary"] = analysis.get("overall_summary", "")
+    src["video_audio_notes"] = analysis.get("audio_notes", "")
     if not src.get("intro"):
         src["intro"] = analysis.get("overall_summary", "")
     existing_sources = src.get("sources") if isinstance(src.get("sources"), list) else []
