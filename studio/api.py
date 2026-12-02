@@ -361,7 +361,7 @@ def _auto_discover_project(platform: str) -> dict:
             if not country or country.upper() in pipeline.INDIA or country.casefold() == "india" or language in pipeline.INDIA or language in {"hindi", "tamil", "telugu", "malayalam", "kannada", "bengali", "marathi", "punjabi", "urdu", "gujarati"}:
                 continue
             attempted += 1
-            if attempted > 12:
+            if attempted > 30:
                 break
             try:
                 verified = research_mod.verify(candidate, platform)
@@ -408,9 +408,9 @@ def _auto_discover_project(platform: str) -> dict:
                             "source": {"provider": provider, "license": record["license"], "attribution": attribution,
                                        "source_url": source_url, "duration": probe["duration"]}}
             except Exception as exc:
-                failures.append(f"{title}: no usable licensed video ({type(exc).__name__})")
+                failures.append(f"{title}: no usable licensed video — {str(exc)[:500] or type(exc).__name__}")
                 continue
-        if attempted > 12:
+        if attempted > 30:
             break
     detail = "; ".join(failures[-5:])
     raise ApiError(404, "No matching title with a reusable licensed full video was found. Try again later." + (f" Details: {detail}" if detail else ""), "licensed_source_unavailable")
