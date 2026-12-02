@@ -341,6 +341,8 @@ def _auto_discover_project(platform: str) -> dict:
     considered. Streaming-site scraping, DRM bypass and unlicensed downloads are never used.
     """
     used = legacy_state.used_titles() | {legacy_state.norm(r["title"]) for r in db.query("SELECT title FROM projects")}
+    from licensed_source_router import discover_and_download_licensed_source
+
     failures = []
     attempted = 0
     for category in core.CATEGORIES:
