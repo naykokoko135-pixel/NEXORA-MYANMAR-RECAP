@@ -171,13 +171,13 @@ class ProjectFlowTests(ApiBase):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "licensed-feature.mp4"
             source.write_bytes(b"synthetic video bytes")
-            with patch("studio.api.research_mod.candidates", return_value=[candidate]), \\
-                 patch("studio.api.research_mod.verify", return_value=verified), \\
+            with patch("studio.api.research_mod.candidates", return_value=[candidate]), \
+                 patch("studio.api.research_mod.verify", return_value=verified), \
                  patch("licensed_source_router.discover_and_download_licensed_source", return_value=(source, {
                      "license": "CC0", "artist": "Public Domain Archive", "attribution": "", "source_page": "https://archive.org/details/example"
-                 }, "Internet Archive (CC0/Public Domain Mark)")), \\
-                 patch("studio.api.video_recap.probe", return_value=probe), \\
-                 patch("studio.api.worker.enqueue_from_stage", return_value={"id": 99, "project_id": 1}), \\
+                 }, "Internet Archive (CC0/Public Domain Mark)")), \
+                 patch("studio.api.video_recap.probe", return_value=probe), \
+                 patch("studio.api.worker.enqueue_from_stage", return_value={"id": 99, "project_id": 1}), \
                  patch("studio.api.store.job_to_api", return_value={"id": 99, "status": "queued"}):
                 result = api._auto_discover_project("youtube")
         pid = result["project"]["id"]
