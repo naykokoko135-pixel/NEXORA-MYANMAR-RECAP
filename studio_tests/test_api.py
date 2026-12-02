@@ -164,6 +164,30 @@ class ProjectFlowTests(ApiBase):
         self.assertEqual(result["project"]["id"], 73)
         self.assertEqual(result["source"]["license"], "CC BY 4.0")
 
+    async def test_auto_discovery_persists_real_video_and_queues_pipeline(self):
+        candidate = {"title": "NEXORA Auto Discovery Fixture 2036", "country": "JP", "year": "2036", "popularity": 100}
+        verified = {"title": candidate["title"], "country": "JP", "year": "2036", "plot": "verified plot"}
+        probe = {"duration": 240.0, "width": 640, "height": 360, "size": 1024, "has_audio": True}
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "licensed-feature.mp4"
+            source.write_bytes(b"synthetic video bytes")
+            with patch("studio.api.research_mod.candidates", return_value=[candidate]), \\
+                 patch("studio.api.research_mod.verify", return_value=verified), \\
+                 patch("licensed_source_router.discover_and_download_licensed_source", return_value=(source, {
+                     "license": "CC0", "artist": "Public Domain Archive", "attribution": "", "source_page": "https://archive.org/details/example"
+                 }, "Internet Archive (CC0/Public Domain Mark)")), \\
+                 patch("studio.api.video_recap.probe", return_value=probe), \\
+                 patch("studio.api.worker.enqueue_from_stage", return_value={"id": 99, "project_id": 1}), \\
+                 patch("studio.api.store.job_to_api", return_value={"id": 99, "status": "queued"}):
+                result = api._auto_discover_project("youtube")
+        pid = result["project"]["id"]
+        saved = store.read_json_file(pid, "source_video")
+        media = store.file_path(pid, "source_video_media")
+        self.assertEqual(result["source"]["license"], "CC0")
+        self.assertEqual(saved["source_provider"], "Internet Archive (CC0/Public Domain Mark)")
+        self.assertTrue(media and media.is_file())
+        self.assertEqual(saved["duration"], 240.0)
+
     async def test_dashboard_shape(self):
         d = await (await self.client.get("/api/dashboard")).json()
         for k in ("backend", "telegram", "providers", "automation", "jobs", "recent_projects", "recent_videos", "recent_errors", "running_jobs", "alerts", "resources"):
