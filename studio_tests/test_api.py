@@ -148,6 +148,22 @@ class ProjectFlowTests(ApiBase):
         self.assertEqual(r.status, 201, await r.text())
         return await r.json()
 
+    async def test_auto_discovery_endpoint_validates_platform_and_queues_licensed_project(self):
+        invalid = await self.post("/api/research/auto-discover", json={"platform": "vimeo"})
+        self.assertEqual(invalid.status, 400)
+        payload = {
+            "project": {"id": 73, "title": "Public Domain Feature", "platform": "youtube"},
+            "job": {"id": 91, "status": "queued"},
+            "source": {"provider": "Wikimedia Commons", "license": "CC BY 4.0", "duration": 1200},
+        }
+        with patch("studio.api._auto_discover_project", return_value=payload):
+            response = await self.post("/api/research/auto-discover", json={"platform": "youtube"})
+        self.assertEqual(response.status, 201, await response.text())
+        result = await response.json()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["project"]["id"], 73)
+        self.assertEqual(result["source"]["license"], "CC BY 4.0")
+
     async def test_dashboard_shape(self):
         d = await (await self.client.get("/api/dashboard")).json()
         for k in ("backend", "telegram", "providers", "automation", "jobs", "recent_projects", "recent_videos", "recent_errors", "running_jobs", "alerts", "resources"):
