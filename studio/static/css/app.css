@@ -478,3 +478,80 @@ td, th { border-bottom-color: rgba(130,158,194,.14); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+
+/* ---------- NEXORA gold + royal purple theme ---------- */
+:root {
+  --purple: #a78bfa;
+  --purple2: #805ad5;
+  --purple-soft: rgba(167,139,250,.15);
+  --blue: #a78bfa;
+  --blue-soft: rgba(167,139,250,.15);
+}
+body {
+  background-image:
+    radial-gradient(900px 480px at 82% -12%, rgba(167,139,250,.16), transparent 65%),
+    radial-gradient(760px 460px at -15% 35%, rgba(240,198,106,.10), transparent 68%);
+}
+.sidebar {
+  background: linear-gradient(180deg,#171329 0%,#110f20 58%,#0c0d18 100%);
+  border-right-color: rgba(167,139,250,.22);
+}
+.nav a:hover {
+  background: rgba(167,139,250,.10);
+  border-color: rgba(167,139,250,.18);
+}
+.nav a[aria-current="page"] {
+  color: #ffe3a0;
+  border-color: rgba(167,139,250,.28);
+  background: linear-gradient(100deg,rgba(240,198,106,.17),rgba(167,139,250,.16));
+}
+.topbar {
+  background: rgba(13,11,25,.86);
+  border-bottom-color: rgba(167,139,250,.2);
+}
+.card {
+  background: linear-gradient(155deg,rgba(31,27,54,.97),rgba(17,19,34,.99));
+  border-color: rgba(167,139,250,.19);
+}
+.card:hover { border-color: rgba(167,139,250,.34); }
+.btn {
+  background: #28213f;
+  border-color: rgba(167,139,250,.25);
+}
+.btn:hover { border-color: rgba(167,139,250,.48); }
+.btn.primary {
+  color: #211807;
+  background: linear-gradient(135deg,#ffe39a,#e0ae48);
+  border-color: transparent;
+}
+.btn.blue {
+  color: #fff;
+  background: linear-gradient(135deg,#b59aff,#805ad5);
+}
+input[type=text]:focus, input[type=password]:focus, input[type=search]:focus,
+input[type=number]:focus, input[type=time]:focus, input[type=url]:focus,
+select:focus, textarea:focus {
+  border-color: var(--purple);
+  box-shadow: 0 0 0 3px rgba(167,139,250,.18);
+}
+:focus-visible { outline-color: var(--purple); }
+.nav a[aria-current="page"]::before { background: linear-gradient(180deg,#f0c66a,#a78bfa); }
+.tab.on { color: #c4b5fd; border-color: var(--purple); }
+.chip.on, .chip:hover {
+  color: #d8ccff;
+  border-color: rgba(167,139,250,.55);
+  background: var(--purple-soft);
+}
+.steps > span.on { background: var(--purple-soft); color: #d8ccff; }
+.result-item:hover { border-color: rgba(167,139,250,.5); }
+.bottom-nav {
+  border-color: rgba(167,139,250,.28);
+  background: rgba(18,14,34,.96);
+}
+.bottom-nav a[aria-current="page"] { color: #ffe3a0; background: linear-gradient(120deg,rgba(240,198,106,.16),rgba(167,139,250,.18)); }
+.upload-hero {
+  border-color: rgba(167,139,250,.34);
+  background: linear-gradient(145deg,rgba(240,198,106,.09),rgba(167,139,250,.12) 58%,var(--panel));
+}
+.upload-hero input[type="file"] { border-color: rgba(167,139,250,.55); }
