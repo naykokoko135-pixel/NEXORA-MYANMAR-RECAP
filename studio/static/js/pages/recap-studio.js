@@ -63,12 +63,26 @@ export default async function page(ctx) {
     h('button', { class: 'btn primary', write: true, disabled: !ctx.canWrite || undefined, onclick: (e) => quickUpload(e.currentTarget) }, icon('upload', 16), 'Create draft & upload video')),
     { cls: 'upload-hero', sub: 'Video-first workflow · Create a draft, upload your footage, then review before AI analysis' });
 
+  const autoPlatformLabel = h('span', { class: 'lbl-s' }, PLATFORM_LABEL[S.platform]);
+  const autoDiscover = async (btn) => {
+    const result = await act(() => api.post('/api/research/auto-discover', { platform: S.platform }), {
+      btn, ok: 'Licensed source found · video recap queued',
+    });
+    if (result?.project?.id) ctx.navigate(`#/renderer?project=${result.project.id}`);
+  };
+  const autoDiscoverCard = card('One-click · Search Video & Auto Recap', h('div', { class: 'stack' },
+    h('p', { class: 'muted sm' }, 'NEXORA searches trending titles, verifies the story and looks for an exact-title CC0 / Creative Commons / Public Domain moving-video source. If no reusable full video is available, it skips that title and tries another. Sources under 3 minutes are skipped. No posters, still images, streaming-site scraping or DRM bypass.'),
+    h('div', { class: 'row' }, h('span', { class: 'lbl-s' }, 'Target platform:'), autoPlatformLabel),
+    h('button', { class: 'btn primary lg', write: true, disabled: !ctx.canWrite || undefined, onclick: (e) => autoDiscover(e.currentTarget) },
+      icon('search', 16), 'SEARCH VIDEO · AUTO RECAP')),
+    { cls: 'upload-hero', sub: 'Automatic title selection · licensed moving footage · Burmese recap pipeline' });
+
   const drawSteps = () => stepsBar.replaceChildren(...['Search & pick', 'Verify', 'Options & create'].map((t, i) => {
     const done = (i === 0 && S.picked) || (i === 1 && S.verify?.verified) ;
     const on = (i === 0 && !S.picked) || (i === 1 && S.picked && !S.verify?.verified) || (i === 2 && S.verify);
     return h('span', { class: done ? 'done' : on ? 'on' : '' }, h('b', {}, done ? icon('check', 12) : String(i + 1)), t);
   }));
-  const drawPlat = () => platChips.replaceChildren(...PLATFORMS.map((p) => h('button', { class: `chip ${S.platform === p ? 'on' : ''}`, 'aria-pressed': S.platform === p, onclick: () => { S.platform = p; drawPlat(); if (S.verify) drawOptions(); } }, PLATFORM_LABEL[p])));
+  const drawPlat = () => { autoPlatformLabel.textContent = PLATFORM_LABEL[S.platform]; platChips.replaceChildren(...PLATFORMS.map((p) => h('button', { class: `chip ${S.platform === p ? 'on' : ''}`, 'aria-pressed': S.platform === p, onclick: () => { S.platform = p; drawPlat(); if (S.verify) drawOptions(); } }, PLATFORM_LABEL[p]))); };
 
   async function search() {
     const term = q.value.trim();
@@ -174,7 +188,7 @@ export default async function page(ctx) {
     });
   }
 
-  ctx.root.append(pageHead('Recap Studio', 'Create a one-off recap: search a title, verify its sources, choose options and start the pipeline.'), quickUploadCard, stepsBar,
+  ctx.root.append(pageHead('Recap Studio', 'Choose a platform and let NEXORA search for a verified title and reusable source video, or upload your own authorised footage.'), autoDiscoverCard, quickUploadCard, stepsBar,
     h('div', { class: 'stack' },
       card('1 · Find a title', h('div', { class: 'stack' }, h('form', { class: 'search-row', onsubmit: (e) => { e.preventDefault(); search(); } }, q, cat, h('button', { class: 'btn primary', type: 'submit' }, icon('search', 16), 'Search')),
         h('div', { class: 'row' }, h('span', { class: 'lbl-s' }, 'Platform'), platChips), results)),

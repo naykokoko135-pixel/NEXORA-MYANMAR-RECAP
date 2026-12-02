@@ -10,6 +10,8 @@ import hmac
 import json
 import os
 import secrets
+import shutil
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -330,6 +332,105 @@ async def r_verify(req):
             v["source_id"] = _cache_source(src)
         return v
     return jr(await th(work))
+
+
+def _auto_discover_project(platform: str) -> dict:
+    """Find a verified non-Indian title and an explicitly reusable full video, then queue its recap.
+
+    Only CC0/CC BY/CC BY-SA/Public Domain metadata accepted by the licensed-source router is
+    considered. Streaming-site scraping, DRM bypass and unlicensed downloads are never used.
+    """
+    used = legacy_state.used_titles() | {legacy_state.norm(r["title"]) for r in db.query("SELECT title FROM projects")}
+    from licensed_source_router import discover_and_download_licensed_source
+
+    failures = []
+    attempted = 0
+    for category in core.CATEGORIES:
+        try:
+            candidates = research_mod.candidates(category)
+            candidates = sorted(candidates, key=lambda item: -(item.get("popularity") or 0))
+        except Exception as exc:
+            failures.append(f"{category}: catalog unavailable ({type(exc).__name__})")
+            continue
+        for candidate in candidates:
+            title = " ".join(str(candidate.get("title") or "").split())
+            if not title or legacy_state.norm(title) in used:
+                continue
+            country = str(candidate.get("country") or "").strip()
+            language = str(candidate.get("language") or "").strip().lower()
+            if not country or country.upper() in pipeline.INDIA or country.casefold() == "india" or language in pipeline.INDIA or language in {"hindi", "tamil", "telugu", "malayalam", "kannada", "bengali", "marathi", "punjabi", "urdu", "gujarati"}:
+                continue
+            attempted += 1
+            if attempted > 12:
+                break
+            try:
+                verified = research_mod.verify(candidate, platform)
+            except Exception as exc:
+                failures.append(f"{title}: title verification failed ({type(exc).__name__})")
+                continue
+            if not verified:
+                continue
+            verified["category"] = category
+            try:
+                with tempfile.TemporaryDirectory(prefix="nexora-auto-source-") as temp_dir:
+                    source_path, source_meta, provider = discover_and_download_licensed_source(title, temp_dir)
+                    source_path = Path(source_path)
+                    if not source_path.is_file() or source_path.stat().st_size > video_recap.MAX_SOURCE_BYTES:
+                        raise ValueError("licensed source exceeds the 500 MB source-video limit")
+                    if source_path.suffix.lower() not in {".mp4", ".webm", ".mov", ".avi", ".mpg"}:
+                        raise ValueError("licensed source container is not supported")
+                    probe = video_recap.probe(source_path)
+                    if probe["duration"] < 180:
+                        raise ValueError("source is a short clip, not a usable feature/story video")
+                    project = store.create_project(
+                        platform, verified["title"], category=category, year=verified.get("year"),
+                        country=str(verified.get("country") or country), origin="auto", research=verified,
+                    )
+                    pid = project["id"]
+                    project_dir = store.project_path(pid)
+                    final_path = project_dir / ("source_video" + source_path.suffix.lower())
+                    shutil.copyfile(source_path, final_path)
+                    attribution = str(source_meta.get("attribution") or source_meta.get("artist") or "").strip()
+                    attribution = re.sub(r"<[^>]*>", " ", attribution)
+                    attribution = " ".join(attribution.split())[:300]
+                    source_url = str(source_meta.get("source_page") or "").strip()[:500]
+                    record = {
+                        "path": str(final_path), "filename": source_path.name, "title": verified["title"],
+                        "license": str(source_meta.get("license") or "Unverified license")[:120],
+                        "attribution": attribution, "source_url": source_url,
+                        "attribution_required": str(source_meta.get("license") or "").upper().startswith("CC BY"),
+                        "rights_declaration": True, "source_provider": provider, **probe,
+                    }
+                    store.write_json_file(pid, "source_video", "source_video.json", record, probe["duration"])
+                    store.save_file(pid, "source_video_media", final_path, probe["duration"])
+                    job = worker.enqueue_from_stage(pid, "research", trigger="auto_discovery")
+                    return {"project": store.get_project(pid), "job": store.job_to_api(job),
+                            "source": {"provider": provider, "license": record["license"], "attribution": attribution,
+                                       "source_url": source_url, "duration": probe["duration"]}}
+            except Exception as exc:
+                failures.append(f"{title}: no usable licensed video ({type(exc).__name__})")
+                continue
+        if attempted > 12:
+            break
+    detail = "; ".join(failures[-5:])
+    raise ApiError(404, "No matching title with a reusable licensed full video was found. Try again later." + (f" Details: {detail}" if detail else ""), "licensed_source_unavailable")
+
+
+@routes.post("/research/auto-discover")
+async def r_auto_discover(req):
+    limit(req, "research", 3, 3600)
+    d = await body(req)
+    platform = str(d.get("platform") or "youtube").lower()
+    if platform not in core.PLATFORMS:
+        raise ApiError(400, "platform must be youtube, facebook or tiktok", "invalid")
+    try:
+        result = await th(_auto_discover_project, platform)
+    except ApiError:
+        raise
+    except Exception as exc:
+        raise ApiError(502, f"Automatic licensed-source discovery failed ({type(exc).__name__})", "auto_discovery_failed")
+    await th(db.audit, req["session"]["role"], "auto_discovery_start", f"{result['project']['id']} {result['project']['title']}")
+    return jr({"ok": True, **result}, 201)
 
 
 @routes.get("/research/trends")
