@@ -49,5 +49,5 @@ class GoogleSearchDiscoveryTests(unittest.TestCase):
         self.assertEqual(result["results"], [])
 
 
-if __content__ == "__main__":
+if __name__ == "__main__":
     unittest.main()
