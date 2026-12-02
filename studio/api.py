@@ -358,7 +358,7 @@ def _auto_discover_project(platform: str) -> dict:
                 continue
             country = str(candidate.get("country") or "").strip()
             language = str(candidate.get("language") or "").strip().lower()
-            if not country or country.upper() in pipeline.INDIA or country.casefold() == "india" or language in {"hindi", "tamil", "telugu", "malayalam", "kannada", "bengali", "marathi", "punjabi", "urdu", "gujarati"}:
+            if not country or country.upper() in pipeline.INDIA or country.casefold() == "india" or language in pipeline.INDIA or language in {"hindi", "tamil", "telugu", "malayalam", "kannada", "bengali", "marathi", "punjabi", "urdu", "gujarati"}:
                 continue
             attempted += 1
             if attempted > 12:
