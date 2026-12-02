@@ -418,7 +418,8 @@ def _auto_discover_project(platform: str) -> dict:
 
 @routes.post("/research/auto-discover")
 async def r_auto_discover(req):
-    limit(req, "research", 3, 3600)
+    # Discovery scans up to 30 titles; allow a few retries without an hour-long lockout.
+    limit(req, "research", 5, 600)
     d = await body(req)
     platform = str(d.get("platform") or "youtube").lower()
     if platform not in core.PLATFORMS:
