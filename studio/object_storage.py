@@ -28,6 +28,12 @@ def status() -> dict:
         "provider": "Backblaze B2 / S3-compatible" if configured() else None,
         "region": _region() if configured() else None,
         "bucket_configured": bool(os.getenv("NEXORA_MEDIA_S3_BUCKET", "").strip()),
+        # Safe diagnostics only: never expose access-key IDs or secret values.
+        "endpoint_host": (urlparse(os.getenv("NEXORA_MEDIA_S3_ENDPOINT", "").strip()).hostname or None),
+        "endpoint_https": (urlparse(os.getenv("NEXORA_MEDIA_S3_ENDPOINT", "").strip()).scheme == "https"),
+        "addressing_style": "path",
+        "access_key_configured": bool(os.getenv("NEXORA_MEDIA_S3_ACCESS_KEY_ID", "").strip()),
+        "secret_key_configured": bool(os.getenv("NEXORA_MEDIA_S3_SECRET_ACCESS_KEY", "").strip()),
         "note": "Private object storage is enabled." if configured()
                 else "Media storage is local/ephemeral. Configure NEXORA_MEDIA_S3_ENDPOINT, BUCKET, ACCESS_KEY_ID and SECRET_ACCESS_KEY.",
     }
