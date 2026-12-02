@@ -7,6 +7,7 @@ backoff; non-recoverable ones (unverifiable title, invalid script) fail the job 
 Nothing here marks a video "completed"/"published" unless the file exists and passed QC / the platform API answered.
 """
 import json
+import os
 import hashlib
 import re
 import shutil
@@ -19,6 +20,7 @@ from . import db, kaggle_render, assets as assets_mod, core, editing, notifier, 
 from . import providers
 
 _video_hash_lock = threading.Lock()
+SCENE_MAX_S = float(os.getenv("NEXORA_MAX_SCENE_S", "7"))  # reference pacing: a new source shot roughly every 5-7 seconds
 
 INDIA = {"hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "ur", "gu", "IN"}
 NEXT_STAGE = {s: core.STAGES[i + 1] for i, s in enumerate(core.STAGES[:-1])}
@@ -150,10 +152,10 @@ def stage_research(ctx: Ctx):
     if video_recap.upload_in_progress(ctx.pid):
         raise StagePause(time.time() + 3, "Waiting for the source-video upload to finish", kind="wait")
     # The uploaded source video is mandatory and is the primary factual source.
-    source_meta = video_recap.source_for_project(ctx.pid)
-    source_path = Path(source_meta.get("path", "")) if source_meta else None
-    if not source_path or not source_path.is_file() or not core.is_within(source_path, core.DATA_DIR):
-        raise StageError("Upload an owned/licensed source video in Recap Studio before starting this recap. Still images and generated graphics are not accepted.", recoverable=False)
+    try:
+        source_meta, source_path = video_recap.require_source(ctx.pid, core.DATA_DIR)
+    except video_recap.SourceMissing as e:
+        raise StageError(str(e), recoverable=False)
     source_hash = _sha256_file(source_path)
     analysis = store.read_json_file(ctx.pid, "video_analysis")
     if not analysis or analysis.get("source_sha256") != source_hash:
@@ -201,7 +203,7 @@ def stage_research(ctx: Ctx):
     if analysis.get("title_match") == "no":
         raise StageError("The uploaded video appears not to match the selected title. Check the title and source file before continuing.", recoverable=False)
     if analysis.get("title_match") != "yes":
-        ctx.log("The video title could not be independently identified; continuing based on your title and rights confirmation", "warn")
+        ctx.log("The video title could not be independently identified; continuing based on your title", "warn")
     src["recap_style"] = analysis.get("recap_style", "mixed")
     src["visual_medium"] = analysis.get("visual_medium", "unknown")
     src["video_summary"] = str(analysis.get("overall_summary", ""))[:2500]
@@ -432,11 +434,13 @@ def stage_srt(ctx: Ctx):
 
 # ------------------------------------------------------------------------------------------------ assets / timeline
 def stage_assets(ctx: Ctx):
-    meta = video_recap.source_for_project(ctx.pid)
+    try:
+        meta, path = video_recap.require_source(ctx.pid, core.DATA_DIR)
+    except video_recap.SourceMissing as e:
+        raise StageError(str(e), recoverable=False)
     analysis = store.read_json_file(ctx.pid, "video_analysis")
-    path = Path(meta.get("path", "")) if meta else None
-    if not meta or not analysis or not path or not path.is_file() or not core.is_within(path, core.DATA_DIR):
-        raise StageError("No analysed source video. Upload an authorised moving-video file; still images are disabled.", recoverable=False)
+    if not analysis:
+        raise StageError("The source video has not been analysed yet; run the research stage first.", recoverable=False)
     ctx.log(f"Video-only source ready: {analysis['video']['duration']:.1f}s, {analysis['video']['width']}x{analysis['video']['height']}, {len(analysis['frames'])} AI-analysed scenes")
     ctx.progress(1.0, "video source analysed")
 
@@ -449,7 +453,7 @@ def build_scenes(pid: int) -> dict:
     if not analysis or not analysis.get("frames"):
         raise StageError("The source video has not been analysed; refusing image or graphic fallback", recoverable=False)
     timeline = [{"start": c["start"], "end": c["end"], "my": c.get("my", ""), "en": c.get("en", ""), "sec": c.get("sec", 0)} for c in cd["cues"]]
-    scenes = base.make_scenes(timeline)
+    scenes = base.make_scenes(timeline, max_len=SCENE_MAX_S)
     doc = script_doc(pid)
     titles = [x["title"] for x in (doc or {}).get("sections", [])]
     source_duration = float(analysis["video"]["duration"])
@@ -501,18 +505,18 @@ def _asset_map(pid: int) -> dict:
     path = Path(meta.get("path", "")) if meta else None
     if not path or not path.is_file() or not core.is_within(path, core.DATA_DIR):
         return {}
-    return {1: {"path": str(path), "media_type": "video", "title": meta.get("title", "Authorised source video"),
-                "attribution": meta.get("attribution", ""), "license": meta.get("license", "User-declared authorised use"),
+    return {1: {"path": str(path), "media_type": "video", "title": meta.get("title", "Source video"),
+                "attribution": meta.get("attribution", ""), "license": meta.get("license", "User-provided source"),
                 "attribution_required": bool(meta.get("attribution_required", False)), "duration": float(meta.get("duration", 0)), "has_audio": bool(meta.get("has_audio", False))}}
 
 
 # ------------------------------------------------------------------------------------------------ render / qc
 def stage_render(ctx: Ctx):
     existing = store.file_path(ctx.pid, "video")
-    source_meta = video_recap.source_for_project(ctx.pid)
-    source_path = Path(source_meta.get("path", "")) if source_meta else None
-    if not source_path or not source_path.is_file() or not core.is_within(source_path, core.DATA_DIR):
-        raise StageError("Original source video is missing; refusing to render or retain an old MP4.", recoverable=False)
+    try:
+        source_meta, source_path = video_recap.require_source(ctx.pid, core.DATA_DIR)
+    except video_recap.SourceMissing as e:
+        raise StageError(f"Cannot render: {e}", recoverable=False)
     source_hash = _sha256_file(source_path)
     analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
     if analysis.get("source_sha256") != source_hash:
@@ -608,13 +612,16 @@ def stage_qc(ctx: Ctx):
     if not v:
         raise StageError("No video to check", recoverable=False)
     W, H = core.output_size(ctx.cfg["format"], ctx.cfg["resolution"])
-    q = qcx.check_video(v, ctx.platform, W, H, expect_duration=cd["duration"] if cd else None)
+    src_min = float(((store.read_json_file(ctx.pid, "video_analysis") or {}).get("video") or {}).get("duration", 0) or 0) / 60.0
+    source_limited = bool(src_min and src_min * 0.65 < float(ctx.cfg["target_min"]))  # same rule stage_script uses to cap narration
+    q = qcx.check_video(v, ctx.platform, W, H, expect_duration=cd["duration"] if cd else None, source_limited=source_limited)
     sc = qcx.check_script((script_doc(ctx.pid) or {}).get("sections", []), ctx.platform)
     report = {"video": q, "script": sc, "checked": time.time()}
     store.write_json_file(ctx.pid, "qc", "qc.json", report)
     if not q["ok"]:
         store.invalidate_kinds(ctx.pid, ["video"])  # a failed video must not be left looking finished
-        raise StageError("Video QC failed: " + "; ".join(q["issues"]), recoverable=True)
+        # Not retryable in place: the failed MP4 was removed, so retrying QC alone cannot succeed. Re-run from the render stage.
+        raise StageError("Video QC failed: " + "; ".join(q["issues"]) + ". Re-run the project from the render stage after fixing the cause.", recoverable=False)
     ctx.log(f"Video QC passed: {q['duration_min']} min, {q['width']}x{q['height']}, {q['codec']}, {q['size_mb']} MB, fully decoded={q['fully_decoded']}")
     ctx.progress(1.0, "qc passed")
 
@@ -659,7 +666,7 @@ def stage_publish(ctx: Ctx):
     source_meta = video_recap.source_for_project(ctx.pid) or {}
     credits = ([{"title": source_meta.get("title", "User-provided source video"),
                  "attribution": source_meta.get("attribution", ""),
-                 "license": source_meta.get("license", "User-declared authorised use"),
+                 "license": source_meta.get("license", "User-provided source"),
                  "page_url": source_meta.get("source_url", "")}]
                if source_meta.get("attribution_required") else [])
     _no_duplicate_upload(ctx, v)

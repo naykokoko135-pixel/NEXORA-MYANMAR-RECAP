@@ -288,8 +288,9 @@ class ProjectFlowTests(ApiBase):
                 fd.add_field("title", "Synthetic moving test")
                 fd.add_field("file", payload, filename="source.mp4", content_type="video/mp4")
                 return fd
-            denied = await self.post(f"/api/projects/{p['id']}/video-source", data=video_form(False))
-            self.assertEqual((denied.status, (await denied.json())["code"]), (400, "rights_declaration_required"))
+            # No rights/license checkbox must never block an upload (user is responsible; recorded as not acknowledged)
+            first = await self.post(f"/api/projects/{p['id']}/video-source", data=video_form(False))
+            self.assertEqual(first.status, 201, await first.text())
             uploaded = await self.post(f"/api/projects/{p['id']}/video-source", data=video_form(True))
             self.assertEqual(uploaded.status, 201, await uploaded.text())
             result = await uploaded.json()

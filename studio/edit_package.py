@@ -82,8 +82,7 @@ def build(project_id: int) -> Path:
     files = [
         ("source/source.json", "source"),
         ("script/script.json", "script"),
-        ("timeline/scenes.json", "scenes"),
-        ("timeline/editing_plan.json", "editing_plan"),
+        ("analysis/video_analysis.json", "video_analysis"),
         ("audio/narration.mp3", "audio_mp3"),
         ("subtitles/burmese.srt", "srt_my"),
         ("subtitles/english.srt", "srt_en"),

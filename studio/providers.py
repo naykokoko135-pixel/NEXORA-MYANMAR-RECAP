@@ -14,7 +14,7 @@ import time
 import requests
 
 from .base import config
-from . import quota, settings, store, core, db
+from . import quota, settings, store, core, db, resilience
 
 # Same endpoint/shape as the production gemini_script_provider.py: newer Flash models are served through the Interactions API.
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
@@ -62,20 +62,35 @@ def mock_enabled() -> bool:
     return os.getenv("NEXORA_AI_MOCK") == "1" and not os.getenv("RENDER")
 
 
+def _env(name: str) -> str:
+    """Environment value with whitespace/newlines/wrapping quotes removed (a pasted ' key\n' must not crash the HTTP client)."""
+    return resilience.clean_secret(os.getenv(name, ""))
+
+
 def _secrets(provider: str) -> list:
-    return [os.getenv(e, "") for e in CATALOG[provider]["env"] if os.getenv(e, "")]
+    return [_env(e) for e in CATALOG[provider]["env"] if _env(e)]
 
 
 def key_for(provider: str) -> str:
     if provider == "gemini":
-        return os.getenv("GEMINI_API_KEY", "") or config.GEMINI_KEY
-    return os.getenv(CATALOG[provider]["env"][0], "")
+        return _env("GEMINI_API_KEY") or resilience.clean_secret(config.GEMINI_KEY)
+    return _env(CATALOG[provider]["env"][0])
 
 
 def configured(provider: str) -> bool:
     if provider == "gemini":
         return bool(key_for("gemini"))
-    return all(os.getenv(e, "") for e in CATALOG[provider]["env"])
+    return all(_env(e) for e in CATALOG[provider]["env"])
+
+
+def key_fingerprint(provider: str) -> str:
+    """Opaque id of the installed credential(s); lets a breaker opened by a rejected key close once the key changes."""
+    return resilience.fingerprint("|".join(_secrets(provider)) if provider != "gemini" else key_for("gemini"))
+
+
+def key_status(provider: str) -> dict:
+    """Masked env-variable status (names + state only; never values)."""
+    return resilience.key_status(CATALOG[provider]["env"])
 
 
 def _redact(text: str, provider: str = "") -> str:
@@ -93,6 +108,10 @@ def _classify(status: int, text: str) -> str:
         return "quota"
     if status in (401, 403):
         return "auth"
+    if status == 404:
+        return "model_missing"  # unknown/retired model id or wrong endpoint
+    if status == 408:
+        return "timeout"
     if status >= 500:
         return "server"
     return "bad_request"
@@ -113,8 +132,12 @@ def _err(provider, r, shown):
 def _post(provider, url, headers, body, timeout):
     try:
         return requests.post(url, headers=headers, json=body, timeout=timeout)
-    except requests.RequestException as e:
-        raise ProviderError(provider, "network", _redact(str(e), provider)[:200])
+    except requests.exceptions.InvalidHeader as e:  # malformed key (control characters) never reaches the network
+        raise ProviderError(provider, "auth", "API key is malformed (contains characters not allowed in an HTTP header)")
+    except requests.Timeout as e:
+        raise ProviderError(provider, "timeout", f"request timed out after {timeout}s")
+    except (requests.RequestException, ValueError) as e:
+        raise ProviderError(provider, "network", _redact(f"{type(e).__name__}: {e}", provider)[:200])
 
 
 def _call_chat(provider, prompt, system, model, timeout=120):
@@ -127,9 +150,12 @@ def _call_chat(provider, prompt, system, model, timeout=120):
     if r.status_code != 200:
         raise _err(provider, r, None)
     try:
-        return r.json()["choices"][0]["message"]["content"] or ""
+        out = r.json()["choices"][0]["message"]["content"]
     except Exception:
-        raise ProviderError(provider, "bad_request", "unexpected response shape", status=200)
+        raise ProviderError(provider, "bad_request", "malformed response (not the expected JSON shape)", status=200)
+    if not isinstance(out, str) or not out.strip():
+        raise ProviderError(provider, "bad_request", "empty response from model", status=200)
+    return out
 
 
 def _call_openai(prompt, system, model, timeout=120):  # kept for callers/tests of the original two-provider router
@@ -137,9 +163,9 @@ def _call_openai(prompt, system, model, timeout=120):  # kept for callers/tests 
 
 
 def _call_cloudflare(prompt, system, model, timeout=120):
-    acct = os.getenv("CLOUDFLARE_ACCOUNT_ID", "")
+    acct = _env("CLOUDFLARE_ACCOUNT_ID")
     msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
-    r = _post("cloudflare", f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/run/{model}", {"Authorization": f"Bearer {os.getenv('CLOUDFLARE_API_TOKEN', '')}"},
+    r = _post("cloudflare", f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/run/{model}", {"Authorization": f"Bearer {_env('CLOUDFLARE_API_TOKEN')}"},
               {"messages": msgs, "max_tokens": 4096}, timeout)
     if r.status_code != 200:
         raise _err("cloudflare", r, None)
@@ -186,11 +212,7 @@ def _call_gemini(prompt, system, model, json_mode, timeout=GEMINI_TIMEOUT):
         _gem_last[0] = time.time()
     text = (f"{system}\n\n" if system else "") + prompt + ("\n\nRespond with raw JSON only, no markdown." if json_mode else "")
     body = {"model": model, "input": text, "store": False, "generation_config": {"max_output_tokens": 8192}}
-    try:
-        r = requests.post(GEMINI_URL, headers={"x-goog-api-key": key, "Content-Type": "application/json", "Accept": "application/json"},
-                          json=body, timeout=timeout)
-    except requests.RequestException as e:
-        raise ProviderError("gemini", "network", _redact(str(e), "gemini")[:200])
+    r = _post("gemini", GEMINI_URL, {"x-goog-api-key": key, "Content-Type": "application/json", "Accept": "application/json"}, body, timeout)
     if r.status_code != 200:
         raise _err("gemini", r, None)
     try:
@@ -198,7 +220,7 @@ def _call_gemini(prompt, system, model, json_mode, timeout=GEMINI_TIMEOUT):
     except (ValueError, TypeError):  # invalid JSON, or null "steps"/"content" fields
         out = ""
     if not out:
-        raise ProviderError("gemini", "bad_request", "unexpected response shape (no model_output text)", status=200)
+        raise ProviderError("gemini", "bad_request", "malformed or empty response (no model_output text)", status=200)
     return out
 
 
@@ -303,29 +325,47 @@ def complete(prompt: str, system: str = "", json_mode: bool = True, *, retries: 
     live = [p for p in usable if not quota.get_pause(p)]
     if not live:
         raise QuotaPause(min(quota.get_pause(p)["until"] for p in usable), "No request was sent.")
+    open_c = {p: resilience.state(p, key_fingerprint(p), cfg["models"][p]) for p in live}
+    if all(open_c.values()):  # every candidate is suspended: fail fast, send nothing
+        detail = "; ".join(f"{p}: {c['kind']} until {core.fmt_bkk(c['until'])}" for p, c in open_c.items())
+        k = next(iter(open_c.values()))["kind"]
+        raise ProviderError("all", k if k in ("auth", "model_missing") else "server", f"All providers are suspended by their circuit breakers; no request was sent. {detail}")
     key = hashlib.sha256(f"{system}\x00{prompt}\x00{json_mode}".encode("utf-8")).hexdigest()
     return _singleflight(key, lambda: _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose))
 
 
+def _retryable(kind: str) -> bool:
+    return kind in resilience.TRANSIENT_KINDS
+
+
 def _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose):
-    errors, tried = [], []
+    errors, kinds, tried = [], [], []
     for prov in usable:
         if quota.get_pause(prov):
             continue  # paused by an earlier 429 (possibly a moment ago in another lane): do not send anything
         model = cfg["models"][prov]
+        fp = key_fingerprint(prov)
+        if not resilience.allow(prov, fp, model):
+            c = resilience.state(prov, fp, model)
+            errors.append(f"{prov}: skipped, circuit open ({c['kind']}) until {core.fmt_bkk(c['until'])}")
+            kinds.append(c["kind"])
+            continue
         for attempt in range(retries + 1):
             try:
                 out = _call(prov, prompt, system, json_mode, model)
                 _record(prov, True)
                 quota.record(prov, True, 200, purpose)
+                resilience.record_success(prov)
                 store.clear_alert("ai_not_configured")
                 store.clear_alert("ai_quota")
+                store.clear_alert(f"ai_auth_{prov}")
                 if tried:
                     _event(tried[-1], "fallback", kind="served", to=prov, detail=f"{tried[-1]} failed; {prov} answered", purpose=purpose)
                 return out
             except ProviderError as e:
                 _record(prov, False, e)
                 errors.append(_redact(str(e), prov))
+                kinds.append(e.kind)
                 _event(prov, "error", e.status, e.kind, str(e), purpose=purpose)
                 if e.kind != "not_configured":
                     quota.record(prov, False, e.status or 0, purpose)
@@ -334,22 +374,31 @@ def _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose):
                     wait = p["until"] - time.time()
                     _event(prov, "paused", e.status, p["kind"], f"paused until {core.fmt_bkk(p['until'])}", purpose=purpose)
                     if p["kind"] == "rate" and wait <= SHORT_WAIT_MAX_S and attempt < retries:
-                        time.sleep(max(1.0, wait))
+                        resilience.sleep(max(1.0, wait))
                         later = quota.get_pause(prov)
                         if later and later["until"] > time.time():
-                            time.sleep(max(1.0, later["until"] - time.time()))
+                            resilience.sleep(max(1.0, later["until"] - time.time()))
                         continue
                     break  # daily limit / no credits: stay away until the reset, try the other provider now
-                if e.kind in ("auth", "bad_request"):
-                    break  # retrying the same provider will not help; fall back
-                time.sleep(2 * (attempt + 1))
+                opened = resilience.record_failure(prov, e.kind, status=e.status, key_fp=fp, model=model, detail=str(e))
+                if opened:
+                    _event(prov, "circuit_open", e.status, e.kind, f"requests suspended until {core.fmt_bkk(opened['until'])}", purpose=purpose)
+                    if e.kind == "auth":
+                        store.raise_alert(f"ai_auth_{prov}", "error", f"{CATALOG[prov]['label']} rejected its API key (HTTP {e.status or 'n/a'}). Requests are suspended until the key is replaced.")
+                    break
+                if not _retryable(e.kind) or attempt >= retries:
+                    break  # auth / model_missing / bad_request: retrying the same provider cannot help; fall back
+                resilience.sleep(resilience.backoff_delay(attempt, e.retry_after))
         tried.append(prov)
     paused = [quota.get_pause(p) for p in usable if quota.get_pause(p)]
     if paused and len(paused) == len(usable):
         until = min(p["until"] for p in paused)
         store.raise_alert("ai_quota", "warn", f"AI quota reached on every provider; jobs are paused until {core.fmt_bkk(until)} and keep their saved progress.")
         raise QuotaPause(until, " | ".join(errors)[:160])
-    raise ProviderError("all", "server", "All providers failed: " + " | ".join(errors)[:500])
+    kind = kinds[0] if kinds and len(set(kinds)) == 1 and kinds[0] in ("auth", "model_missing") else "server"
+    hint = {"auth": " Every provider rejected its API key (401/403): replace the keys in the server environment.",
+            "model_missing": " Every provider reported the model as not found (404): check the configured model ids in Studio > Settings."}.get(kind, "")
+    raise ProviderError("all", kind, "All providers failed: " + " | ".join(errors)[:500] + hint)
 
 
 def test(provider: str) -> dict:
@@ -361,15 +410,20 @@ def test(provider: str) -> dict:
     if p:  # do not spend (or provoke) a request while the provider is limited
         return {"ok": False, "latency_ms": 0, "error": f"paused until {core.fmt_bkk(p['until'])} ({p['kind']}); no request was sent", "configured": True}
     model = settings.ai_settings()["models"][provider]
+    c = resilience.state(provider, key_fingerprint(provider), model)
+    if c:
+        return {"ok": False, "latency_ms": 0, "error": f"circuit open ({c['kind']}) until {core.fmt_bkk(c['until'])}; no request was sent", "configured": True}
     t0 = time.time()
     try:
         _call(provider, "Reply with the single word: ok", "", False, model)
+        resilience.record_success(provider)
         _record(provider, True)
         quota.record(provider, True, 200, "test")
         return {"ok": True, "latency_ms": int((time.time() - t0) * 1000), "error": None, "configured": True}
     except ProviderError as e:
         _record(provider, False, e)
         quota.record(provider, False, e.status or 0, "test")
+        resilience.record_failure(provider, e.kind, status=e.status, key_fp=key_fingerprint(provider), model=model, detail=str(e))
         if e.kind == "quota":
             quota.on_http_429(provider, e.text or str(e), e.retry_after)
         return {"ok": False, "latency_ms": int((time.time() - t0) * 1000), "error": str(e)[:240], "configured": True}
@@ -385,7 +439,8 @@ def overview() -> dict:
         provs.append({"id": pid, "label": meta["label"], "configured": configured(pid), "needs": list(meta["env"]), "model": cfg["models"][pid], "primary": cfg["primary"] == pid,
                       "priority": cfg["order"].index(pid) + 1, "models_suggested": meta["models"], "last_ok": d.get("last_ok"), "last_error": d.get("last_error"),
                       "last_error_at": d.get("last_error_at"), "calls": d.get("calls", 0), "failures": d.get("failures", 0), "errors_24h": err24,
-                      "paused_until": p["until"] if p else None, "pause_kind": p["kind"] if p else None, "used_today": quota.used_today(pid), "remaining_est": quota.remaining(pid)})
+                      "paused_until": p["until"] if p else None, "pause_kind": p["kind"] if p else None, "key_status": key_status(pid),
+                      "circuit": (lambda c: {"kind": c["kind"], "until": c["until"], "reason": c.get("reason", "")} if c else None)(resilience.state(pid, key_fingerprint(pid), cfg["models"][pid])), "used_today": quota.used_today(pid), "remaining_est": quota.remaining(pid)})
     return {"primary": cfg["primary"], "fallback": cfg["fallback"], "order": cfg["order"], "providers": provs, "history": history(40)}
 
 

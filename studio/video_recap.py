@@ -1,6 +1,6 @@
 """Video-first recap source analysis.
 
-Only user-owned, licensed, public-domain or otherwise authorised source videos may be uploaded.
+Uploaders are responsible for having the right to use their video; no ownership/license metadata check is performed.
 The module probes the real video stream, submits the complete video (including audio) for multimodal
 analysis, and maps narration scenes to source timestamps. It never creates still-image substitutes.
 """
@@ -16,7 +16,7 @@ from pathlib import Path
 import requests
 
 from .base import config
-from . import store
+from . import resilience, store
 
 
 MAX_SOURCE_BYTES = 500 * 1024 * 1024
@@ -39,15 +39,56 @@ class VideoSourceError(RuntimeError):
     pass
 
 
+class SourceMissing(VideoSourceError):
+    """The project has no usable source video; ``code`` says why so the UI/log can give the right instruction."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+SOURCE_EXTS = ("mp4", "mov", "webm", "avi", "mpg")
+
+
 def source_for_project(project_id):
-    """Return source metadata and restore the original video from private object storage when configured."""
+    """Return source metadata and restore the original video from private object storage when configured.
+
+    The stored absolute path can be stale (data directory moved, project renamed); the canonical ``source_video.<ext>`` inside the
+    project folder is used when the recorded path no longer exists.
+    """
     meta = store.read_json_file(project_id, "source_video")
     if not meta:
         return None
     media = store.file_path(project_id, "source_video_media")
     if media and media.is_file():
         meta["path"] = str(media)
+    elif not Path(meta.get("path", "")).is_file():
+        try:
+            pdir = store.project_path(project_id)
+        except KeyError:
+            pdir = None
+        for ext in SOURCE_EXTS if pdir else ():
+            cand = pdir / f"source_video.{ext}"
+            if cand.is_file():
+                meta["path"] = str(cand)
+                break
     return meta
+
+
+def require_source(project_id, data_dir):
+    """(meta, Path) of the attached source video, or raise ``SourceMissing`` with the precise cause."""
+    meta = source_for_project(project_id)
+    if not meta:
+        raise SourceMissing("not_attached", "No source video is attached to this project. Upload one in Recap Studio (Projects > Source video), then run the recap again. "
+                                            "Still images and generated graphics are not accepted.")
+    path = Path(meta.get("path", ""))
+    if not path.is_file():
+        raise SourceMissing("file_missing", "The source video was uploaded earlier but its file is no longer on the server. Render Free uses temporary disk space that is wiped on restart, "
+                                            "redeploy or idle spin-down. Upload it again, and set the NEXORA_MEDIA_S3_* variables (private object storage) or attach a persistent disk so uploads survive restarts.")
+    from . import core
+    if not core.is_within(path, Path(data_dir)):
+        raise SourceMissing("outside_data_dir", "The recorded source video path is outside the server data directory (DATA_DIR changed?). Upload the video again.")
+    return meta, path
 
 
 def probe(path):
@@ -77,14 +118,92 @@ def probe(path):
             "size": p.stat().st_size, "fps": v.get("avg_frame_rate", ""), "has_audio": any(s.get("codec_type") == "audio" for s in data.get("streams", []))}
 
 
+GEMINI_FILES = "https://generativelanguage.googleapis.com"
+MAX_HTTP_ATTEMPTS = 3
+
+
+def vision_model() -> str:
+    """Model id from configuration (NEXORA_VISION_MODEL, else the repo's Gemini default). Retired ids are mapped, never sent."""
+    model = (os.getenv("NEXORA_VISION_MODEL") or config.GEMINI_DEFAULT_MODEL).strip()
+    return config.GEMINI_RETIRED.get(model, model)
+
+
+def _gemini_key() -> str:
+    from . import providers
+    return providers.key_for("gemini")
+
+
+def _gemini_request(method, url, key, model, *, what, **kw):
+    """One Gemini HTTP call with the same rules as the text router: breaker check, bounded jittered retries, quota pause, no secrets in errors."""
+    from . import providers, quota
+    fp = resilience.fingerprint(key)
+    c = resilience.state("gemini", fp, model)
+    if c:
+        raise VideoSourceError(f"Gemini is suspended ({c['kind']}: {c.get('reason', '')[:120]}); no request was sent. "
+                               + ("Replace the rejected GEMINI_API_KEY." if c["kind"] == "auth" else "Check NEXORA_VISION_MODEL." if c["kind"] == "model_missing" else "Retry later."))
+    p = quota.get_pause("gemini")
+    if p:
+        raise providers.QuotaPause(p["until"], "Video analysis; no request was sent.")
+    last = None
+    for attempt in range(MAX_HTTP_ATTEMPTS):
+        try:
+            r = requests.request(method, url, headers={**kw.pop("headers", {}), "x-goog-api-key": key} if False else kw.get("headers"), **{k: v for k, v in kw.items() if k != "headers"})
+        except requests.Timeout:
+            kind, status, retry_after, detail = "timeout", 0, None, f"{what}: request timed out"
+        except requests.RequestException as exc:
+            kind, status, retry_after, detail = "network", 0, None, f"{what}: request failed ({type(exc).__name__})"
+        except ValueError:
+            raise VideoSourceError(f"{what}: GEMINI_API_KEY is malformed (illegal characters)")
+        else:
+            if r.status_code in (200, 201, 204):
+                resilience.record_success("gemini")
+                return r
+            text = providers._redact(r.text, "gemini")
+            kind = providers._classify(r.status_code, r.text)
+            status, detail = r.status_code, f"{what} failed (HTTP {r.status_code}): {text[:160]}"
+            try:
+                retry_after = float(r.headers.get("Retry-After"))
+            except (TypeError, ValueError, AttributeError):
+                retry_after = None
+            if kind == "quota":
+                paused = quota.on_http_429("gemini", text, retry_after)
+                raise providers.QuotaPause(paused["until"], detail[:120])
+        last = VideoSourceError(detail)
+        opened = resilience.record_failure("gemini", kind, status=status, key_fp=fp, model=model, detail=detail)
+        if kind not in resilience.TRANSIENT_KINDS or opened or attempt == MAX_HTTP_ATTEMPTS - 1:
+            hint = {"auth": " Check GEMINI_API_KEY (invalid, expired or lacks permission).", "model_missing": " Check NEXORA_VISION_MODEL / the configured Gemini model id."}.get(kind, "")
+            raise VideoSourceError(detail + hint)
+        resilience.sleep(resilience.backoff_delay(attempt, retry_after))
+    raise last
+
+
+def _mock_analysis(meta, title):
+    """Deterministic offline stand-in for the multimodal analysis (NEXORA_AI_MOCK=1 only; never active on Render).
+
+    Scenes are evenly spaced over the REAL probed duration with plainly labelled placeholder descriptions: timestamps and coverage are
+    genuine, the story content is NOT AI-verified."""
+    dur = float(meta["duration"])
+    n = max(5, min(60, int(dur // 6)))
+    step = dur / n
+    scenes = [{"start": round(i * step, 2), "end": round((i + 1) * step, 2),
+               "description": f"[MOCK] placeholder description of source segment {i + 1} of {n} of '{title}' covering {i * step:.0f}-{(i + 1) * step:.0f}s; not AI-verified.",
+               "characters": ["Lead"], "actions": ["moves through the scene"], "dialogue": "", "setting": "unknown", "mood": "neutral", "importance": 3 if i in (0, n - 1) else 2, "certainty": "low"}
+              for i in range(n)]
+    return {"title_match": "uncertain", "title_evidence": "mock analysis", "overall_summary": f"[MOCK] {n} evenly spaced placeholder scenes over {dur:.0f}s. " * 8,
+            "characters": [{"label": "Lead", "role": "placeholder", "motivation": "unknown", "evidence": "mock"}], "scenes": scenes,
+            "story_sequence": [f"[MOCK] event {i + 1}" for i in range(n)], "recap_style": "action", "visual_medium": "live_action", "audio_notes": "mock analysis"}
+
+
 def _analyse_entire_video(path, title, meta):
     """Upload the complete source video to Gemini Files and ask a multimodal model to inspect its visuals and audio."""
-    key = os.getenv("GEMINI_API_KEY", "") or config.GEMINI_KEY
+    if os.getenv("NEXORA_AI_MOCK") == "1" and not os.getenv("RENDER"):
+        return _mock_analysis(meta, title), "mock"
+    key = _gemini_key()
     if not key:
         raise VideoSourceError("Full-video analysis needs GEMINI_API_KEY; add it in Render environment settings")
-    model = os.getenv("NEXORA_VISION_MODEL", "gemini-2.5-flash")
+    model = vision_model()
     p = Path(path)
-    file_name = None
+    file_name, deleted = None, False
     mime = {".mp4": "video/mp4", ".mov": "video/mov", ".webm": "video/webm", ".avi": "video/avi", ".mpg": "video/mpeg", ".mpeg": "video/mpeg"}.get(p.suffix.lower(), mimetypes.guess_type(p.name)[0] or "video/mp4")
     if mime == "video/x-matroska":
         raise VideoSourceError("For full-video AI analysis, upload MP4 or WebM (MKV is not supported by the video-analysis provider).")
@@ -98,38 +217,37 @@ def _analyse_entire_video(path, title, meta):
         "Content-Type": "application/json",
     }
     try:
-        start = requests.post("https://generativelanguage.googleapis.com/upload/v1beta/files",
-                              headers=headers, json={"file": {"display_name": f"NEXORA-{title[:60]}"}},
-                              timeout=60)
-        if start.status_code not in (200, 201):
-            raise VideoSourceError(f"Gemini video upload initialisation failed (HTTP {start.status_code}): {start.text[:160]}")
+        start = _gemini_request("POST", f"{GEMINI_FILES}/upload/v1beta/files", key, model, what="Gemini video upload initialisation",
+                                headers=headers, json={"file": {"display_name": f"NEXORA-{title[:60]}"}}, timeout=60)
         upload_url = start.headers.get("X-Goog-Upload-URL")
         if not upload_url:
             raise VideoSourceError("Gemini did not return a resumable upload URL")
         with p.open("rb") as stream:
-            uploaded = requests.post(upload_url, headers={"X-Goog-Upload-Offset": "0",
-                                     "X-Goog-Upload-Command": "upload, finalize"}, data=stream,
-                                     timeout=(30, 1200))
-        if uploaded.status_code not in (200, 201):
-            raise VideoSourceError(f"Gemini video upload failed (HTTP {uploaded.status_code}): {uploaded.text[:160]}")
-        file_obj = uploaded.json().get("file", uploaded.json())
+            uploaded = _gemini_request("POST", upload_url, key, model, what="Gemini video upload",
+                                       headers={"X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize"}, data=stream, timeout=(30, 1200))
+        try:
+            payload_u = uploaded.json()
+            file_obj = payload_u.get("file", payload_u)
+        except ValueError:
+            raise VideoSourceError("Gemini video upload returned malformed JSON")
         file_name, file_uri = file_obj.get("name"), file_obj.get("uri")
         if not file_name or not file_uri:
             raise VideoSourceError("Gemini video upload returned incomplete file metadata")
         # Gemini processes uploaded video asynchronously before it can be used as model input.
         active = False
         for _ in range(180):
-            status = requests.get(f"https://generativelanguage.googleapis.com/v1beta/{file_name}",
-                                  headers={"x-goog-api-key": key}, timeout=30)
-            if status.status_code != 200:
-                raise VideoSourceError(f"Gemini video processing status failed (HTTP {status.status_code})")
-            state = status.json().get("state", "")
+            status = _gemini_request("GET", f"{GEMINI_FILES}/v1beta/{file_name}", key, model, what="Gemini video processing status",
+                                     headers={"x-goog-api-key": key}, timeout=30)
+            try:
+                state = status.json().get("state", "")
+            except ValueError:
+                state = ""
             if state == "ACTIVE":
                 active = True
                 break
             if state == "FAILED":
                 raise VideoSourceError("Gemini could not process this source video")
-            time.sleep(5)
+            resilience.sleep(5)
         if not active:
             raise VideoSourceError("Gemini video processing timed out after 15 minutes")
         prompt = f"""You are the video editor and story analyst for a Burmese recap of: {title}.
@@ -149,17 +267,13 @@ Return strict JSON only with this schema:
 "visual_medium":"live_action|anime|2d_cartoon|3d_animation|mixed|unknown",
 "audio_notes":"music, effects, spoken language and notable audio cues"}}
 Use source timestamps in seconds. Include as many meaningful scenes as possible (target 20-40 for this analysis segment), merge only repetitive shots, and cover the full beginning, middle and ending. importance must be integer 1-5."""
-        response = requests.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-            headers={"x-goog-api-key": key},
-            json={"contents": [{"role": "user", "parts": [
-                {"text": prompt},
-                {"file_data": {"mime_type": mime, "file_uri": file_uri}},
-            ]}], "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json", "maxOutputTokens": 8192}},
-            timeout=600,
-        )
-        if response.status_code != 200:
-            raise VideoSourceError(f"Full-video understanding failed (HTTP {response.status_code}): {response.text[:180]}")
+        response = _gemini_request("POST", f"{GEMINI_FILES}/v1beta/models/{model}:generateContent", key, model, what="Full-video understanding",
+                                   headers={"x-goog-api-key": key},
+                                   json={"contents": [{"role": "user", "parts": [
+                                       {"text": prompt},
+                                       {"file_data": {"mime_type": mime, "file_uri": file_uri}},
+                                   ]}], "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json", "maxOutputTokens": 8192}},
+                                   timeout=600)
         try:
             payload = response.json()
             candidates = payload.get("candidates") or []
@@ -172,17 +286,18 @@ Use source timestamps in seconds. Include as many meaningful scenes as possible 
         if not isinstance(scenes, list) or len(scenes) < 5:
             raise VideoSourceError("AI did not return enough chronological scene observations from the full video")
         return data, file_name
-    except requests.RequestException as exc:
-        raise VideoSourceError(f"Full-video analysis request failed ({type(exc).__name__})") from exc
     finally:
         if file_name:
+            # Best-effort cleanup that must never mask the real failure; the outcome is reported honestly in the analysis record.
             try:
-                deleted = requests.delete(f"https://generativelanguage.googleapis.com/v1beta/{file_name}",
-                                          headers={"x-goog-api-key": key}, timeout=20)
-                if deleted.status_code not in (200, 204, 404):
-                    raise VideoSourceError(f"Gemini temporary video cleanup failed (HTTP {deleted.status_code}); refusing to claim the source was deleted")
-            except requests.RequestException as exc:
-                raise VideoSourceError(f"Gemini temporary video cleanup failed ({type(exc).__name__}); refusing to claim the source was deleted") from exc
+                d = requests.delete(f"{GEMINI_FILES}/v1beta/{file_name}", headers={"x-goog-api-key": key}, timeout=20)
+                deleted = d.status_code in (200, 204, 404)
+            except requests.RequestException:
+                deleted = False
+            _LAST_REMOTE_DELETED[0] = deleted
+
+
+_LAST_REMOTE_DELETED = [None]
 
 
 def _list(value):
