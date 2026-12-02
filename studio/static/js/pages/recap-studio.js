@@ -71,11 +71,11 @@ export default async function page(ctx) {
     if (result?.project?.id) ctx.navigate(`#/renderer?project=${result.project.id}`);
   };
   const autoDiscoverCard = card('One-click · Search Video & Auto Recap', h('div', { class: 'stack' },
-    h('p', { class: 'muted sm' }, 'NEXORA searches trending titles, verifies the story and looks for an exact-title CC0 / Creative Commons / Public Domain moving-video source. If no reusable full video is available, it skips that title and tries another. Sources under 3 minutes are skipped. No posters, still images, streaming-site scraping or DRM bypass.'),
+    h('p', { class: 'muted sm' }, 'NEXORA searches Google and public title sources for trending anime, donghua, animation, movies and series, then checks available moving-video sources and their reuse status. It automatically skips unavailable titles and reports source failures. Google results are discovery leads only; the renderer receives only a source that passes the media-source checks. No posters or still-image recaps.'),
     h('div', { class: 'row' }, h('span', { class: 'lbl-s' }, 'Target platform:'), autoPlatformLabel),
     h('button', { class: 'btn primary lg', write: true, disabled: !ctx.canWrite || undefined, onclick: (e) => autoDiscover(e.currentTarget) },
       icon('search', 16), 'SEARCH VIDEO · AUTO RECAP')),
-    { cls: 'upload-hero', sub: 'Automatic title selection · licensed moving footage · Burmese recap pipeline' });
+    { cls: 'upload-hero', sub: 'Google + multi-source discovery · moving-video recap · Burmese narration & subtitles' });
 
   const drawSteps = () => stepsBar.replaceChildren(...['Search & pick', 'Verify', 'Options & create'].map((t, i) => {
     const done = (i === 0 && S.picked) || (i === 1 && S.verify?.verified) ;

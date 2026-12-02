@@ -47,7 +47,8 @@ def discover_and_download_licensed_source(query: str, output_dir: str | Path) ->
             suffix = ".webm" if str(source.get("mime", "")).lower() == "video/webm" else ".mp4"
             target = target_dir / ("licensed_source" + suffix)
             path = download_licensed_source(source, target)
-            source["google_discovery"] = google_discovery or {"status": "unavailable", "results": []}\n            return path, source, "Wikimedia Commons"
+            source["google_discovery"] = google_discovery or {"status": "unavailable", "results": []}
+            return path, source, "Wikimedia Commons"
         failures.append("Commons: ခေါင်းစဉ်တိတိကျကျ ကိုက်ညီသော ခွင့်ပြုထားသည့် Video မတွေ့ပါ။")
     except (ClipSourceError, LicensedClipError) as exc:
         failures.append("Commons: " + str(exc))
@@ -67,7 +68,8 @@ def discover_and_download_licensed_source(query: str, output_dir: str | Path) ->
         source = next((item for item in archive_sources if item.get("download_enabled")), None)
         if source:
             path = download_internet_archive_source(source, target_dir)
-            source["google_discovery"] = google_discovery or {"status": "unavailable", "results": []}\n            return path, source, "Internet Archive (CC0/Public Domain Mark)"
+            source["google_discovery"] = google_discovery or {"status": "unavailable", "results": []}
+            return path, source, "Internet Archive (CC0/Public Domain Mark)"
         failures.append(
             "Internet Archive: CC0/Public Domain Mark အလိုအလျောက် Download လုပ်ခွင့်ရှိသော "
             "ခေါင်းစဉ်တူ Original Video မတွေ့ပါ။"
