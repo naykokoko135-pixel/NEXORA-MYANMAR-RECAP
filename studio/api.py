@@ -358,7 +358,7 @@ def _auto_discover_project(platform: str) -> dict:
                 continue
             country = str(candidate.get("country") or "").strip()
             language = str(candidate.get("language") or "").strip().lower()
-            if country.upper() in pipeline.INDIA or country.casefold() == "india" or language in {"hindi", "tamil", "telugu", "malayalam", "kannada", "bengali", "marathi", "punjabi", "urdu", "gujarati"}:
+            if not country or country.upper() in pipeline.INDIA or country.casefold() == "india" or language in {"hindi", "tamil", "telugu", "malayalam", "kannada", "bengali", "marathi", "punjabi", "urdu", "gujarati"}:
                 continue
             attempted += 1
             if attempted > 12:
@@ -380,6 +380,8 @@ def _auto_discover_project(platform: str) -> dict:
                     if source_path.suffix.lower() not in {".mp4", ".webm", ".mov", ".avi", ".mpg"}:
                         raise ValueError("licensed source container is not supported")
                     probe = video_recap.probe(source_path)
+                    if probe["duration"] < 180:
+                        raise ValueError("source is a short clip, not a usable feature/story video")
                     project = store.create_project(
                         platform, verified["title"], category=category, year=verified.get("year"),
                         country=str(verified.get("country") or country), origin="auto", research=verified,
@@ -388,7 +390,9 @@ def _auto_discover_project(platform: str) -> dict:
                     project_dir = store.project_path(pid)
                     final_path = project_dir / ("source_video" + source_path.suffix.lower())
                     shutil.copyfile(source_path, final_path)
-                    attribution = str(source_meta.get("attribution") or source_meta.get("artist") or "").strip()[:300]
+                    attribution = str(source_meta.get("attribution") or source_meta.get("artist") or "").strip()
+                    attribution = re.sub(r"<[^>]*>", " ", attribution)
+                    attribution = " ".join(attribution.split())[:300]
                     source_url = str(source_meta.get("source_page") or "").strip()[:500]
                     record = {
                         "path": str(final_path), "filename": source_path.name, "title": verified["title"],
