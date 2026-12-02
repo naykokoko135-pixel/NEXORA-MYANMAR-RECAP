@@ -28,7 +28,7 @@ export default async function page(ctx) {
     quickFileInfo.textContent = f ? `${f.name} · ${(f.size / 1024 / 1024).toFixed(1)} MB` : 'No video selected · MP4 / MOV / WebM / AVI / MPEG · max 500 MB';
     quickFileInfo.classList.toggle('txt-err', !!f && f.size > 500 * 1024 * 1024);
   });
-  const quickRights = h('input', { type: 'checkbox' });
+  const quickRights = h('input', { type: 'checkbox' }); quickRights.checked = true;
   const quickUpload = async (btn) => {
     const title = quickTitle.value.trim(), category = quickCategory.value, country = quickCountry.value.trim().toUpperCase();
     const file = quickVideo.files?.[0];
@@ -37,18 +37,17 @@ export default async function page(ctx) {
     if (!/^[A-Z]{2}$/.test(country)) { toast('Enter a 2-letter country code, e.g. CN or JP.', 'warn'); quickCountry.focus(); return; }
     if (!file) { toast('Choose the original moving video file.', 'warn'); quickVideo.focus(); return; }
     if (file.size > 500 * 1024 * 1024) { toast('Video is larger than the 500 MB upload limit.', 'warn'); quickVideo.focus(); return; }
-    if (!quickRights.checked) { toast('Confirm that you own or are authorised to use this video.', 'warn'); return; }
     const p = await act(() => api.post('/api/projects', { title, platform: quickPlatform.value, category, country, autostart: false }), { btn, ok: 'Project draft created' });
     if (!p) return;
     const fd = new FormData();
-    fd.append('file', file); fd.append('declaration', 'yes'); fd.append('title', title);
+    fd.append('file', file); fd.append('declaration', quickRights.checked ? 'yes' : 'no'); fd.append('title', title);
     const uploaded = await act(() => api.upload(`/api/projects/${p.id}/video-source`, fd), { btn, ok: 'Source video uploaded and validated' });
     if (!uploaded) {
       toast(`Project #${p.id} was saved as a draft. Open Projects → Source video to retry the upload.`, 'warn');
       return;
     }
     toast(`Video attached to project #${p.id}. Review it in Projects before starting AI analysis.`, 'ok');
-    quickTitle.value = ''; quickCountry.value = ''; quickCategory.value = ''; quickVideo.value = ''; quickRights.checked = false;
+    quickTitle.value = ''; quickCountry.value = ''; quickCategory.value = ''; quickVideo.value = ''; quickRights.checked = true;
     loadResume();
     ctx.navigate('#/projects');
   };
@@ -60,7 +59,7 @@ export default async function page(ctx) {
       h('div', { class: 'field' }, h('label', {}, 'Category'), quickCategory),
       h('div', { class: 'field' }, h('label', {}, 'Country of origin'), quickCountry),
       h('div', { class: 'field upload-file-field', style: { gridColumn: '1 / -1' } }, h('label', {}, 'Original source video'), quickVideo, quickFileInfo)),
-    h('label', { class: 'check-row' }, quickRights, 'I own this video or have permission to edit and publish it.'),
+    h('label', { class: 'check-row' }, quickRights, 'I understand I am responsible for having the right to edit and publish this video. (Acknowledgement only — uploads are never blocked.)'),
     h('button', { class: 'btn primary', write: true, disabled: !ctx.canWrite || undefined, onclick: (e) => quickUpload(e.currentTarget) }, icon('upload', 16), 'Create draft & upload video')),
     { cls: 'upload-hero', sub: 'Video-first workflow · Create a draft, upload your footage, then review before AI analysis' });
 
@@ -111,7 +110,7 @@ export default async function page(ctx) {
     S.form = configForm({ platform: S.platform, env: S.env, config: cfg });
     const v = S.verify;
     const videoInput = h('input', { type: 'file', accept: 'video/mp4,video/webm,video/quicktime,video/avi,video/mpeg' });
-    const rights = h('input', { type: 'checkbox' });
+    const rights = h('input', { type: 'checkbox' }); rights.checked = true;
     const videoCredit = h('input', { type: 'text', placeholder: 'Optional creator / attribution' });
     const videoSourceUrl = h('input', { type: 'url', placeholder: 'Optional original source URL' });
     const videoOrigin = h('input', { type: 'text', placeholder: 'ISO country code, e.g. JP, US, CN (required if title is not catalog-verified)' });
@@ -120,7 +119,6 @@ export default async function page(ctx) {
       const errs = S.form.validate();
       if (errs.length) { errs.forEach((e) => toast(e, 'err')); return; }
       if (!videoInput.files?.[0]) { toast('Choose the original source video before creating the project.', 'warn'); videoInput.focus(); return; }
-      if (!rights.checked) { toast('Confirm that you own or have permission to use this video and that it matches the selected title.', 'warn'); return; }
       const selectedTitle = v?.title || S.picked?.title || q.value.trim();
       const selectedCategory = v?.category || S.picked?.category || cat.value || undefined;
       if (!selectedTitle) { toast('Enter a movie, anime or series title.', 'warn'); q.focus(); return; }
@@ -136,7 +134,7 @@ export default async function page(ctx) {
       if (videoInput.files?.[0]) {
         const fd = new FormData();
         fd.append('file', videoInput.files[0]);
-        fd.append('declaration', 'yes');
+        fd.append('declaration', rights.checked ? 'yes' : 'no');
         fd.append('title', selectedTitle);
         if (videoCredit.value.trim()) fd.append('attribution', videoCredit.value.trim());
         if (videoSourceUrl.value.trim()) fd.append('source_url', videoSourceUrl.value.trim());
@@ -159,7 +157,7 @@ export default async function page(ctx) {
         h('div', { class: 'field' }, h('label', {}, 'Country of origin'), videoOrigin),
         h('p', { class: 'muted sm' }, 'Required when the title cannot be verified from a public catalogue. Indian-origin titles are excluded.'),
         h('div', { class: 'field' }, h('label', {}, 'Source page URL (optional)'), videoSourceUrl),
-        h('label', { class: 'check-row' }, rights, 'I own this video or have permission to edit and publish it, and it matches the selected title.')),
+        h('label', { class: 'check-row' }, rights, 'I understand I am responsible for having the right to edit and publish this video. (Acknowledgement only — uploads are never blocked.)')),
         { sub: 'Only upload video you are authorised to use.' }),
       h('div', { class: 'sticky-bar' }, h('span', { class: 'muted sm' }, v?.verified ? 'Source video required to start.' : 'Choose an authorised source video before saving or starting.'),
         h('div', { class: 'row' }, h('button', { class: 'btn', write: true, onclick: (e) => create(false, e.currentTarget) }, icon('save', 16), 'Save draft'),

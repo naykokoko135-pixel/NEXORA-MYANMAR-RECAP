@@ -292,7 +292,7 @@ class Engine:
             store.save_pick(date, p, src["title"], src["category"], src)
             legacy_state.mark_used(src["title"], p, date, src["category"])
             # Daily title discovery cannot legally fetch copyrighted source footage.
-            # Keep the verified pick as a draft until the user attaches an owned/licensed video.
+            # Keep the verified pick as a draft until the user attaches a source video.
             taken_titles.append(src["title"])
             taken_cats.append(src["category"])
             created.append((p, src["title"], src["category"]))
@@ -303,7 +303,7 @@ class Engine:
         a["last_run_date"] = date
         settings.save_automation(a)
         if created:
-            notifier.send(f"🔎 NEXORA daily picks {date}\n" + "\n".join(f"• {p.title()}: {t} [{c}]" for p, t, c in created) + "\nUpload an owned/licensed source video in Recap Studio to start each recap.")
+            notifier.send(f"🔎 NEXORA daily picks {date}\n" + "\n".join(f"• {p.title()}: {t} [{c}]" for p, t, c in created) + "\nUpload a source video in Recap Studio to start each recap.")
 
     # ---- scheduler + housekeeping
     def _scheduler_loop(self):

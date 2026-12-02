@@ -20,8 +20,9 @@ def annotate(scenes, vertical=False):
         prev_sec = sec
         sc.setdefault("first", first)
         sc.setdefault("motion", MOTIONS[i % len(MOTIONS)])
-        sc.setdefault("transition_in", "dip_black" if i == 0 else ("flash" if first else "fade"))
-        sc.setdefault("transition_out", "dip_black" if i == len(scenes) - 1 else "fade")
+        # Reference style: hard cuts; only the opening fades in and the ending fades out (no dip-to-black on every cut).
+        sc.setdefault("transition_in", "dip_black" if i == 0 else "cut")
+        sc.setdefault("transition_out", "dip_black" if i == len(scenes) - 1 else "cut")
         sc.setdefault("fade", 0.25 if vertical else 0.4)
         sc.setdefault("title_anim", "slide_up" if first else "none")
     return scenes

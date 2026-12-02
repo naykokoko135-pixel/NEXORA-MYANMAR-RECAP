@@ -923,7 +923,7 @@ async def p_video_source(req):
     from . import video_recap
     meta = await th(video_recap.source_for_project, pid)
     if not meta:
-        return jr({"ready": False, "durable_storage": object_storage.configured(), "message": "Upload an authorised source video to begin."})
+        return jr({"ready": False, "durable_storage": object_storage.configured(), "message": "Upload a source video to begin."})
     path = Path(meta.get("path", ""))
     analysis = await th(store.read_json_file, pid, "video_analysis")
     return jr({"ready": bool(path.is_file() and core.is_within(path, core.DATA_DIR)),
@@ -978,8 +978,9 @@ async def p_video_source_upload(req):
                 fields[part.name] = (await part.text())[:500]
         if not target or not size:
             raise ApiError(400, "No video file uploaded", "invalid")
-        if fields.get("declaration") != "yes":
-            raise ApiError(400, "Confirm that you own this video or have permission to edit and publish it (declaration=yes)", "rights_declaration_required")
+        # Rights are the uploader's responsibility: the acknowledgement is recorded but NEVER blocks an upload
+        # (no license/ownership metadata check). Technical validation below is what can reject a file.
+        acknowledged = str(fields.get("declaration", "")).lower() in ("yes", "true", "1", "on")
         kind = security.sniff_video(header)
         if not kind:
             raise ApiError(400, "Unsupported video container. Use MP4, MOV, WebM, AVI or MPEG.", "invalid_video")
@@ -1001,8 +1002,8 @@ async def p_video_source_upload(req):
             final_path.unlink()
         temp.replace(final_path)
         record = {"path": str(final_path), "filename": target, "title": str(fields.get("title") or target)[:160],
-                  "license": "User-declared authorised use", "attribution": str(fields.get("attribution", ""))[:300], "source_url": str(fields.get("source_url", ""))[:500],
-                  "attribution_required": bool(fields.get("attribution")), "rights_declaration": True, **meta}
+                  "license": "User-provided source (uploader is responsible for usage rights)", "attribution": str(fields.get("attribution", ""))[:300], "source_url": str(fields.get("source_url", ""))[:500],
+                  "attribution_required": bool(fields.get("attribution")), "rights_declaration": acknowledged, **meta}
         await th(store.write_json_file, pid, "source_video", "source_video.json", record)
         await th(store.save_file, pid, "source_video_media", final_path, meta["duration"])
         await th(db.audit, "admin", "source_video_upload", f"project={pid}; size={size}; filename={target}")
@@ -1016,7 +1017,7 @@ async def p_video_source_upload(req):
 # ------------------------------------------------------------------------------------------------ assets
 @routes.get("/assets/policy")
 async def as_policy(req):
-    return jr({"allowed_licenses": [], "rules": ["Recap footage is video-only. Still images, posters and generated graphics are not accepted as scene media.", "Upload a source video that you own or are authorised to edit and publish."]})
+    return jr({"allowed_licenses": [], "rules": ["Recap footage is video-only. Still images, posters and generated graphics are not accepted as scene media.", "You are responsible for having the right to edit and publish the video you upload; NEXORA does not check ownership or license metadata."]})
 
 
 @routes.get("/assets/search")

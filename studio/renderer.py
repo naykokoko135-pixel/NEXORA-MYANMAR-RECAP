@@ -64,11 +64,24 @@ def _motion_zoompan(motion, frames, W, Bh, fps):
 
 
 def _transition_filters(sc, d):
+    """Reference style: hard cuts between scenes. Fades only for the opening/closing (dip_black) or an explicitly requested "fade"."""
     f = sc.get("fade", 0.4)
-    kin, kout = sc.get("transition_in", "fade"), sc.get("transition_out", "fade")
-    col = "white" if kin == "flash" else "black"
-    din = f * 0.6 if kin == "flash" else (f * 1.5 if kin == "dip_black" else f)
-    return [f"fade=t=in:d={din:.3f}:color={col}", f"fade=t=out:st={max(d - f, 0):.3f}:d={(f * 1.5 if kout == 'dip_black' else f):.3f}"]
+    kin, kout = sc.get("transition_in", "cut"), sc.get("transition_out", "cut")
+    out = []
+    if kin in ("fade", "dip_black", "flash"):
+        col = "white" if kin == "flash" else "black"
+        din = f * 0.6 if kin == "flash" else (f * 1.5 if kin == "dip_black" else f)
+        out.append(f"fade=t=in:d={min(din, d / 2):.3f}:color={col}")
+    if kout in ("fade", "dip_black"):
+        dout = f * 1.5 if kout == "dip_black" else f
+        out.append(f"fade=t=out:st={max(d - dout, 0):.3f}:d={min(dout, d / 2):.3f}")
+    return out
+
+
+def fit_font(label: str, base_size: int, W: int, margin: float = 0.9) -> int:
+    """Largest font size <= base_size whose estimated text width stays inside the frame (drawtext never wraps)."""
+    n = max(1, len(label))
+    return max(14, min(int(base_size), int(W * margin / (0.6 * n))))
 
 
 def _clip(args):
@@ -88,7 +101,6 @@ def _clip(args):
         bw, bh = _even(W), _even(Bh)
         src = (["-stream_loop", "-1"] if d > max(0.0, float(asset.get("duration", 0) or 0) - clip_start) else []) + ["-ss", f"{clip_start:.3f}", "-i", asset["path"]]
         vf.append(f"scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},fps={fps},setpts=PTS-STARTPTS")
-        vf.append("drawbox=x=0:y=0:w=iw:h=ih*0.2:color=black@0.5:t=fill")
     elif video_only:
         raise RuntimeError(f"scene {i} has no authorised moving-video source; image and generated-graphic fallbacks are disabled")
     elif asset:
@@ -100,7 +112,7 @@ def _clip(args):
         hue = (sc.get("section", 0) * 0.137 + 0.55) % 1.0
         gtype, gspeed = editing.GRADIENT.get(motion, ("linear", 0.02))
         src = ["-f", "lavfi", "-i", f"gradients=s={W}x{Bh}:r={fps}:c0={base._hex(hue)}:c1={base._hex(hue + 0.12, 0.6, 0.2)}:d={d + 1:.3f}:speed={gspeed}:type={gtype}"]
-    if base.FONT:
+    if base.FONT and not video_only:
         # cinematic text: the small title eases in on every scene; the section card slides up and fades on the first scene of a section
         vf += [f"drawtext=fontfile={base.FONT}:text='{_esc(ascii_safe(title, max_title))}':fontsize={fs}:fontcolor=white:alpha='0.92*min(1,t/0.5)':x='w*0.05-(1-min(1,t/0.6))*w*0.05':y=h*0.05",
                f"drawtext=fontfile={base.FONT}:text='{_esc(sec_title)}':fontsize={int(fs * 0.6)}:fontcolor=white@0.7:x=w*0.05:y=h*0.05+{int(fs * 1.45)}",
@@ -108,16 +120,23 @@ def _clip(args):
         label = ascii_safe(sc.get("label", ""), 40 if H > W else 60)
         if sc.get("title_anim") == "slide_up" and label and d > 1.5:
             hold = min(3.2, d - 0.6)
-            vf.append(f"drawtext=fontfile={base.FONT}:text='{_esc(label)}':fontsize={int(fs * 1.25)}:fontcolor=white:borderw=3:bordercolor=black@0.6:"
+            vf.append(f"drawtext=fontfile={base.FONT}:text='{_esc(label)}':fontsize={fit_font(label, fs * 1.25, W)}:fontcolor=white:borderw=3:bordercolor=black@0.6:"
                       f"x=(w-tw)/2:y='h*0.30+(1-min(1,t/0.7))*h*0.06':alpha='if(lt(t,0.7),t/0.7,if(gt(t,{hold:.2f}),max(0,({hold + 0.6:.2f}-t)/0.6),1))':enable='lt(t,{hold + 0.6:.2f})'")
         if asset and asset.get("attribution_required"):
             credit_kind = "Video" if asset.get("media_type") == "video" else "Image"
             credit = ascii_safe(f"{credit_kind}: {asset.get('title', '')} - {asset.get('attribution', '')} ({asset.get('license', '')})", 110)
             vf += ["drawbox=x=0:y=ih*0.90:w=iw:h=ih*0.045:color=black@0.55:t=fill",
                    f"drawtext=fontfile={base.FONT}:text='{_esc(credit)}':fontsize={max(12, int(fs * 0.38))}:fontcolor=white@0.9:x=w*0.02:y=h*0.905"]
-    done_w = sc["end"] / max(total, 1)
-    vf.append("drawbox=x=0:y=ih-8:w=iw:h=8:color=white@0.15:t=fill")
-    vf.append(f"drawbox=x=0:y=ih-8:w=iw*{done_w:.5f}:h=8:color=white@0.85:t=fill")
+    if base.FONT and video_only:
+        label = ascii_safe(sc.get("label", ""), 40 if H > W else 60)
+        if sc.get("title_anim") == "slide_up" and label and d > 1.5 and i > 0:
+            hold = min(2.4, d - 0.6)
+            vf.append(f"drawtext=fontfile={base.FONT}:text='{_esc(label)}':fontsize={fit_font(label, fs * 1.1, W)}:fontcolor=white:borderw=3:bordercolor=black@0.6:"
+                      f"x=(w-tw)/2:y=h*0.18:alpha='if(lt(t,0.5),t/0.5,if(gt(t,{hold:.2f}),max(0,({hold + 0.5:.2f}-t)/0.5),1))':enable='lt(t,{hold + 0.5:.2f})'")
+    if not video_only:
+        done_w = sc["end"] / max(total, 1)
+        vf.append("drawbox=x=0:y=ih-8:w=iw:h=8:color=white@0.15:t=fill")
+        vf.append(f"drawbox=x=0:y=ih-8:w=iw*{done_w:.5f}:h=8:color=white@0.85:t=fill")
     vf += _transition_filters(sc, d)
     if Bh != H:
         vf.append(f"pad={W}:{H}:0:{(H - Bh) // 2}:black")
@@ -127,6 +146,35 @@ def _clip(args):
     if rc != 0:
         raise RuntimeError(f"scene {i} render failed: {err[-300:]}")
     return out
+
+
+def _original_audio_bed(scenes, source, wd, run, cancel):
+    """Original soundtrack aligned to each scene's source timestamps, built one short ffmpeg call per scene (a single N-way asplit over
+    hundreds of scenes would exhaust a 512 MB instance). Returns a mono WAV path, or None when the source has no audio."""
+    if not source or not source.get("has_audio"):
+        return None
+    bed = Path(wd) / "orig_bed"
+    shutil.rmtree(bed, ignore_errors=True)
+    bed.mkdir(parents=True)
+    names = []
+    for k, sc in enumerate(scenes):
+        cancel()
+        d = max(0.05, float(sc["end"]) - float(sc["start"]))
+        out = bed / f"o{k:05d}.wav"
+        rc, err = run(["ffmpeg", "-y", "-v", "error", "-threads", THREADS, "-ss", f"{max(0.0, float(sc.get('video_start', 0.0) or 0.0)):.3f}", "-i", source["path"],
+                       "-t", f"{d:.3f}", "-vn", "-ac", "1", "-ar", "24000", "-af", f"apad=whole_dur={d:.3f},atrim=duration={d:.3f},afade=t=in:d=0.04,afade=t=out:st={max(d - 0.04, 0):.3f}:d=0.04",
+                       "-c:a", "pcm_s16le", str(out)])
+        if rc != 0 or not out.exists():
+            raise RuntimeError(f"original-audio extraction failed for scene {k}: {err[-200:]}")
+        names.append(out)
+    lst = bed / "list.txt"
+    lst.write_text("".join(f"file '{n.resolve()}'\n" for n in names))
+    joined = Path(wd) / "orig_bed.wav"
+    rc, err = run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(joined)])
+    shutil.rmtree(bed, ignore_errors=True)
+    if rc != 0 or not joined.exists():
+        raise RuntimeError("original-audio bed concat failed: " + err[-200:])
+    return joined
 
 
 def plan_segments(scenes, fps, seg_s=None):
@@ -297,14 +345,28 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
     if not (done.get("audio") and mix.exists() and mix.stat().st_size > 1000):
         ain = ["-i", str(audio)]
         ev = editing.sfx_events(scenes) if sfx else []
+        source_video = next((a for a in assets.values() if a.get("media_type") == "video" and a.get("has_audio")), None)
+        orig = _original_audio_bed(scenes, source_video, wd, run, cancel) if source_video else None
+        n_keys = (1 if bgm else 0) + (1 if orig else 0)
         parts, mix_in = [], ["[vo]"]
+        if n_keys:  # narration is the sidechain key that ducks the music and the original soundtrack
+            parts.append("[0:a]asplit=" + str(n_keys + 1) + "[vo]" + "".join(f"[key{k}]" for k in range(n_keys)))
+        else:
+            parts.append("[0:a]anull[vo]")
+        ki = 0
         if bgm:
             b = base.ensure_bgm(wd / "bgm.mp3")
             ain += ["-stream_loop", "-1", "-i", str(b)]
-            parts += ["[1:a]volume=0.3[bg]", "[0:a]asplit[vo][sc]", "[bg][sc]sidechaincompress=threshold=0.04:ratio=10:attack=20:release=400[duck]"]
+            bi = len([x for x in ain if x == "-i"]) - 1
+            parts += [f"[{bi}:a]volume=0.3[bg]", f"[bg][key{ki}]sidechaincompress=threshold=0.04:ratio=10:attack=20:release=400[duck]"]
             mix_in.append("[duck]")
-        else:
-            parts.append("[0:a]anull[vo]")
+            ki += 1
+        if orig:
+            ain += ["-i", str(orig)]
+            oi = len([x for x in ain if x == "-i"]) - 1
+            # the film's own audio stays audible in pauses and drops under the narration
+            parts += [f"[{oi}:a]volume=0.5[oa]", f"[oa][key{ki}]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=350[origduck]"]
+            mix_in.append("[origduck]")
         if ev:
             w = editing.ensure_whoosh(wd / "whoosh.wav")
             ain += ["-i", str(w)]
@@ -314,29 +376,7 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
                 ms = int(t * 1000)
                 parts.append(f"[w{k}]adelay={ms}|{ms},volume=0.45[x{k}]")
                 mix_in.append(f"[x{k}]")
-        # Preserve a quiet bed of original film/series audio, aligned to selected source timestamps.
-        source_video = next((a for a in assets.values() if a.get("media_type") == "video" and a.get("has_audio")), None)
-        if source_video:
-            source_idx = len([x for x in ain if x == "-i"])
-            ain += ["-i", source_video["path"]]
-            n_audio = len(scenes)
-            audio_labels = []
-            if n_audio == 1:
-                sc = scenes[0]
-                start_s = max(0.0, float(sc.get("video_start", 0.0) or 0.0))
-                duration_s = max(0.05, float(sc["end"]) - float(sc["start"]))
-                parts.append(f"[{source_idx}:a]atrim=start={start_s:.3f}:duration={duration_s:.3f},asetpts=PTS-STARTPTS,apad,atrim=duration={duration_s:.3f},volume=0.16[original_audio]")
-            else:
-                labels = "".join(f"[src{k}]" for k in range(n_audio))
-                parts.append(f"[{source_idx}:a]asplit={n_audio}{labels}")
-                for k, sc in enumerate(scenes):
-                    start_s = max(0.0, float(sc.get("video_start", 0.0) or 0.0))
-                    duration_s = max(0.05, float(sc["end"]) - float(sc["start"]))
-                    parts.append(f"[src{k}]atrim=start={start_s:.3f}:duration={duration_s:.3f},asetpts=PTS-STARTPTS,apad,atrim=duration={duration_s:.3f},volume=0.16[oa{k}]")
-                    audio_labels.append(f"[oa{k}]")
-                parts.append("".join(audio_labels) + f"concat=n={n_audio}:v=0:a=1[original_audio]")
-            mix_in.append("[original_audio]")
-        parts.append("".join(mix_in) + f"amix=inputs={len(mix_in)}:duration=first:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11[a]")
+        parts.append("".join(mix_in) + f"amix=inputs={len(mix_in)}:duration=first:normalize=0,alimiter=limit=0.95,loudnorm=I=-16:TP=-1.5:LRA=11[a]")
         fc = ";".join(parts)
         rc, err = run(["ffmpeg", "-y", "-v", "error", "-threads", THREADS, *ain, "-filter_complex", fc, "-map", "[a]", "-t", f"{total:.3f}", "-c:a", "aac", "-b:a", "128k", "-ar", "44100", str(mix)])
         if rc != 0:

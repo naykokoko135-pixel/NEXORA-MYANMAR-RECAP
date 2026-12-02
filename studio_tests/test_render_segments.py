@@ -255,7 +255,7 @@ class EditingPlanTests(unittest.TestCase):
         self.assertEqual(sc, again)
         self.assertEqual(sc[1]["motion"], "pan_up")
         self.assertGreaterEqual(len({s["motion"] for s in sc}), 4)
-        self.assertEqual([s["transition_in"] for s in sc[:4]], ["dip_black", "fade", "fade", "flash"])
+        self.assertEqual([s["transition_in"] for s in sc[:4]], ["dip_black", "cut", "cut", "cut"])
         self.assertTrue(all(s["fade"] == 0.25 for s in sc))
         self.assertEqual(editing.sfx_events(sc), [0.0, 11.88, 23.88])
 

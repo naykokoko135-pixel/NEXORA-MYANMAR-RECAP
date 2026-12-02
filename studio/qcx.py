@@ -86,7 +86,7 @@ def probe(path) -> dict:
     return json.loads(r.stdout or "{}")
 
 
-def check_video(path, platform, width, height, expect_duration=None) -> dict:
+def check_video(path, platform, width, height, expect_duration=None, source_limited=False) -> dict:
     """Resolution-aware version of qc.check_mp4 (H.264 + audio, duration, A/V sync, decodability)."""
     p = Path(path)
     P = config.PLATFORMS[platform]
@@ -101,9 +101,14 @@ def check_video(path, platform, width, height, expect_duration=None) -> dict:
     if not a or a["codec_name"] != "aac":
         issues.append("audio stream is not AAC")
     dur = float(info["format"]["duration"])
-    output_min = P.get("output_min", P["min"])
-    if not (output_min * 60 <= dur <= P["max"] * 60):
-        issues.append(f"duration {dur / 60:.2f} min is outside {platform}'s usable {output_min:g}-{P['max']} min range")
+    # Targets are approximate (e.g. "about 25 min"): platforms without an explicit output_min get +-20%. When the uploaded source is too short to
+    # support the target, the honest available duration is accepted (floor 0.5 min) - a recap is never padded or looped to reach a number.
+    output_min = P["output_min"] if "output_min" in P else P["min"] * 0.8
+    output_max = P["max"] if "output_min" in P else P["max"] * 1.2
+    if source_limited:
+        output_min = min(output_min, 0.5)
+    if not (output_min * 60 <= dur <= output_max * 60):
+        issues.append(f"duration {dur / 60:.2f} min is outside {platform}'s usable {output_min:g}-{output_max:g} min range" + (" (source-limited)" if source_limited else ""))
     if expect_duration and abs(dur - expect_duration) > 3:
         issues.append(f"video length {dur:.1f}s differs from narration {expect_duration:.1f}s")
     if v and (v["width"], v["height"]) != (width, height):

@@ -20,8 +20,8 @@ from pathlib import Path
 from .base import config, tts, voices
 from . import core, settings
 
-QUALITY = {"clone": "reference_conditioned", "edge": "standard", "gtts": "basic", "espeak": "low"}
-ENGINE_LABEL = {"clone": "gpu-reference-conditioned", "edge": "edge-tts", "gtts": "gtts", "espeak": "offline-espeak"}
+QUALITY = {"clone": "reference_conditioned", "edge": "standard", "gtts": "basic", "espeak": "low", "mock": "placeholder"}
+ENGINE_LABEL = {"clone": "gpu-reference-conditioned", "edge": "edge-tts", "gtts": "gtts", "espeak": "offline-espeak", "mock": "mock-tone"}
 PAD = 0.25  # seconds of silence after every sentence (matches the existing pipeline)
 _TEST_SENTENCE = "မင်္ဂလာပါ။"
 
@@ -53,7 +53,25 @@ def voice_params(voice_key: str, user_rate="+0%", user_pitch="+0Hz") -> tuple[st
     return name, _combine(rate, user_rate, "%"), _combine(pitch, user_pitch, "Hz")
 
 
+def mock_enabled() -> bool:
+    """Offline placeholder narration (NEXORA_AI_MOCK=1, never on Render): speech-shaped tone bursts whose length follows the text."""
+    return os.getenv("NEXORA_AI_MOCK") == "1" and not os.getenv("RENDER")
+
+
+def _mock_one(text, out_wav):
+    words = max(1, len(str(text).split()) + len(str(text)) // 12)
+    dur = max(1.2, min(12.0, len(str(text)) / max(1.0, config.CHARS_PER_SEC)))
+    # amplitude-modulated 140 Hz voice-like tone with a syllable-rate envelope; clearly artificial, never publishable
+    expr = f"0.35*sin(2*PI*140*t)*(0.55+0.45*sin(2*PI*{2.0 + words % 3}*t))"
+    r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"aevalsrc='{expr}':s=24000:d={dur:.2f}", "-ac", "1", str(out_wav)],
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode != 0 or not Path(out_wav).exists():
+        raise VoiceError("mock tts failed: " + r.stderr[-200:])
+
+
 def ladder(voice_key: str, profile: dict | None) -> list[str]:
+    if mock_enabled():
+        return ["mock"]
     if voice_key == settings.OFFLINE_PRESET:
         return ["espeak"]
     env = [e.strip() for e in os.getenv("NEXORA_TTS_ENGINES", "").split(",") if e.strip()]
@@ -94,10 +112,12 @@ def _espeak_one(text, voice_key, user_rate, out_wav):
 def synth_sentence(engine, text, voice_key, profile, user_rate, user_pitch, out_wav, tmpdir: Path):
     """Synthesize one sentence to a 24 kHz mono WAV (with trailing pad). Raises on failure."""
     base = Path(tmpdir) / f"{Path(out_wav).stem}_raw"
-    src = base.with_suffix(".wav" if engine == "espeak" else ".mp3")
+    src = base.with_suffix(".wav" if engine in ("espeak", "mock") else ".mp3")
     try:
         if engine == "espeak":
             _espeak_one(text, voice_key, user_rate, src)
+        elif engine == "mock":
+            _mock_one(text, src)
         elif engine == "edge":
             _edge_one(text, voice_key, user_rate, user_pitch, src)
         elif engine == "gtts":
