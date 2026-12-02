@@ -70,6 +70,16 @@ class ObjectStorageTests(unittest.TestCase):
         with patch.dict(os.environ, {"NEXORA_MEDIA_S3_ENDPOINT": "https://s3.us-east-005.backblazeb2.com",
                                      "NEXORA_MEDIA_S3_REGION": "us-west-004"}):
             self.assertEqual(object_storage._region(), "us-west-004")
+    def test_status_exposes_safe_endpoint_diagnostics_without_secrets(self):
+        status = object_storage.status()
+        self.assertEqual(status["endpoint_host"], "account.r2.cloudflarestorage.com")
+        self.assertTrue(status["endpoint_https"])
+        self.assertEqual(status["addressing_style"], "path")
+        self.assertTrue(status["access_key_configured"])
+        self.assertTrue(status["secret_key_configured"])
+        self.assertNotIn("test-secret", repr(status))
+        self.assertNotIn("test-access", repr(status))
+
     def test_storage_is_opt_in(self):
         with patch.dict(os.environ, {
             "NEXORA_MEDIA_S3_ENDPOINT": "",
