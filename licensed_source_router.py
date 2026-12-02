@@ -25,6 +25,20 @@ def discover_and_download_licensed_source(query: str, output_dir: str | Path) ->
     target_dir = Path(output_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
     failures: list[str] = []
+    google_discovery = None
+    try:
+        from google_search_discovery import search_google
+        google_discovery = search_google(query, 8)
+        if google_discovery.get("status") == "unavailable":
+            failures.append("Google Search: " + str(google_discovery.get("reason", "unavailable")))
+        elif not google_discovery.get("results"):
+            failures.append("Google Search: ရှာဖွေမှုရလဒ် မတွေ့ပါ။")
+        else:
+            failures.append(
+                f"Google Search: {len(google_discovery['results'])} ခုတွေ့ရှိ (ရှာဖွေမှုအချက်အလက်သာ၊ Download ခွင့်အတည်မပြု)"
+            )
+    except Exception as exc:
+        failures.append("Google Search: " + type(exc).__name__)
 
     try:
         sources = search_licensed_video(query, 8)
@@ -33,7 +47,7 @@ def discover_and_download_licensed_source(query: str, output_dir: str | Path) ->
             suffix = ".webm" if str(source.get("mime", "")).lower() == "video/webm" else ".mp4"
             target = target_dir / ("licensed_source" + suffix)
             path = download_licensed_source(source, target)
-            return path, source, "Wikimedia Commons"
+            source["google_discovery"] = google_discovery or {"status": "unavailable", "results": []}\n            return path, source, "Wikimedia Commons"
         failures.append("Commons: ခေါင်းစဉ်တိတိကျကျ ကိုက်ညီသော ခွင့်ပြုထားသည့် Video မတွေ့ပါ။")
     except (ClipSourceError, LicensedClipError) as exc:
         failures.append("Commons: " + str(exc))
@@ -53,7 +67,7 @@ def discover_and_download_licensed_source(query: str, output_dir: str | Path) ->
         source = next((item for item in archive_sources if item.get("download_enabled")), None)
         if source:
             path = download_internet_archive_source(source, target_dir)
-            return path, source, "Internet Archive (CC0/Public Domain Mark)"
+            source["google_discovery"] = google_discovery or {"status": "unavailable", "results": []}\n            return path, source, "Internet Archive (CC0/Public Domain Mark)"
         failures.append(
             "Internet Archive: CC0/Public Domain Mark အလိုအလျောက် Download လုပ်ခွင့်ရှိသော "
             "ခေါင်းစဉ်တူ Original Video မတွေ့ပါ။"
