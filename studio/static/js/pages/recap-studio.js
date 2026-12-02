@@ -71,7 +71,7 @@ export default async function page(ctx) {
     if (result?.project?.id) ctx.navigate(`#/renderer?project=${result.project.id}`);
   };
   const autoDiscoverCard = card('One-click · Search Video & Auto Recap', h('div', { class: 'stack' },
-    h('p', { class: 'muted sm' }, 'NEXORA searches trending titles, verifies the story and looks for an exact-title CC0 / Creative Commons / Public Domain moving-video source. If no reusable full video is available, it skips that title and tries another. No posters, still images, streaming-site scraping or DRM bypass.'),
+    h('p', { class: 'muted sm' }, 'NEXORA searches trending titles, verifies the story and looks for an exact-title CC0 / Creative Commons / Public Domain moving-video source. If no reusable full video is available, it skips that title and tries another. Sources under 3 minutes are skipped. No posters, still images, streaming-site scraping or DRM bypass.'),
     h('div', { class: 'row' }, h('span', { class: 'lbl-s' }, 'Target platform:'), autoPlatformLabel),
     h('button', { class: 'btn primary lg', write: true, disabled: !ctx.canWrite || undefined, onclick: (e) => autoDiscover(e.currentTarget) },
       icon('search', 16), 'SEARCH VIDEO · AUTO RECAP')),
