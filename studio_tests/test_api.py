@@ -164,6 +164,22 @@ class ProjectFlowTests(ApiBase):
         self.assertEqual(result["project"]["id"], 73)
         self.assertEqual(result["source"]["license"], "CC BY 4.0")
 
+    async def test_auto_discovery_uses_independent_rate_limit_bucket(self):
+        payload = {
+            "project": {"id": 73, "title": "Public Domain Feature", "platform": "youtube"},
+            "job": {"id": 91, "status": "queued"},
+            "source": {"provider": "Wikimedia Commons", "license": "CC BY 4.0", "duration": 1200},
+        }
+        seen = []
+        def record_limit(req, key, count, window=60):
+            seen.append((key, count, window))
+        with patch("studio.api.limit", side_effect=record_limit), \\
+             patch("studio.api._auto_discover_project", return_value=payload):
+            response = await self.post("/api/research/auto-discover", json={"platform": "youtube"})
+        self.assertEqual(response.status, 201, await response.text())
+        self.assertIn(("auto_discover", 5, 600), seen)
+        self.assertIn(("api", 600, 60), seen)
+
     async def test_auto_discovery_persists_real_video_and_queues_pipeline(self):
         candidate = {"title": "NEXORA Auto Discovery Fixture 2036", "country": "JP", "year": "2036", "popularity": 100}
         verified = {"title": candidate["title"], "country": "JP", "year": "2036", "plot": "verified plot"}
