@@ -83,20 +83,26 @@ def _request_json(url: str, limit: int = 4_000_000) -> dict:
     return payload
 
 
-def search_internet_archive_licensed_video(query: str, limit: int = 6) -> list[dict]:
-    """Find exact-title IA movie records with explicit reusable license metadata."""
+def search_internet_archive_licensed_video(query: str, limit: int = 6, alternate_titles: list[str] | None = None) -> list[dict]:
+    """Find title/verified-alias IA movie records with explicit reusable license metadata."""
     clean = " ".join(str(query or "").split()).strip()
     if not clean or len(clean) > 160:
         raise InternetArchiveSearchError("Internet Archive ရှာဖွေရန် ခေါင်းစဉ် မမှန်ပါ။")
     limit = max(1, min(int(limit), 10))
-    escaped = clean.replace("\\", "\\\\").replace('"', '\\"')
+    title_terms = [clean]
+    for raw in alternate_titles or []:
+        alias = " ".join(str(raw or "").split()).strip()
+        if len(alias) >= 4 and len(alias) <= 160 and _norm(alias) not in {_norm(x) for x in title_terms}:
+            title_terms.append(alias)
+    title_terms = title_terms[:4]
     # Search the general Moving Image Archive and Prelinger collection
     # separately. Prelinger contains downloadable archival films, but each
     # item's own rights record still controls whether NEXORA may reuse it.
-    queries = [
-        f'title:"{escaped}" AND mediatype:movies',
-        f'title:"{escaped}" AND mediatype:movies AND collection:prelinger',
-    ]
+    queries = []
+    for term in title_terms:
+        escaped = term.replace("\\", "\\\\").replace('"', '\\"')
+        queries.extend((f'title:"{escaped}" AND mediatype:movies',
+                        f'title:"{escaped}" AND mediatype:movies AND collection:prelinger'))
     docs_by_id = {}
     failures = 0
     for search_query in queries:
@@ -132,7 +138,7 @@ def search_internet_archive_licensed_video(query: str, limit: int = 6) -> list[d
             continue
         metadata = item.get("metadata") or {}
         title = str(metadata.get("title") or doc.get("title") or "").strip()
-        if _norm(title) != _norm(clean):
+        if _norm(title) not in {_norm(term) for term in title_terms}:
             continue
         requested_year_match = re.search(r"\((\d{4})\)\s*$", clean)
         if requested_year_match:
