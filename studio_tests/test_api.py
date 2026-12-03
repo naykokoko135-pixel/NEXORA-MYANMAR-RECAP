@@ -173,8 +173,7 @@ class ProjectFlowTests(ApiBase):
         seen = []
         def record_limit(req, key, count, window=60):
             seen.append((key, count, window))
-        with patch("studio.api.limit", side_effect=record_limit), \\
-             patch("studio.api._auto_discover_project", return_value=payload):
+        with patch("studio.api.limit", side_effect=record_limit), patch("studio.api._auto_discover_project", return_value=payload):
             response = await self.post("/api/research/auto-discover", json={"platform": "youtube"})
         self.assertEqual(response.status, 201, await response.text())
         self.assertIn(("auto_discover", 5, 600), seen)
