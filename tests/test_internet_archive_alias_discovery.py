@@ -1,4 +1,5 @@
 import unittest
+import urllib.parse
 from unittest.mock import patch
 
 import internet_archive_video_finder as finder
@@ -26,7 +27,8 @@ class InternetArchiveAliasDiscoveryTests(unittest.TestCase):
 
         def fake_request(url, limit=4_000_000):
             if url.startswith(finder.SEARCH_URL):
-                if 'title:"Alias Title"' in url:
+                query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("q", [""])[0]
+                if 'title:"Alias Title"' in query:
                     return {"response": {"docs": [{"identifier": "alias-feature", "title": "Alias Title"}]}}
                 return {"response": {"docs": []}}
             if url == finder.METADATA_URL + "alias-feature":
