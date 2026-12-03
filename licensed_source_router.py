@@ -13,8 +13,8 @@ class LicensedSourceRouterError(ValueError):
     """Raised when no safe, exact-title source can be downloaded."""
 
 
-def discover_and_download_licensed_source(query: str, output_dir: str | Path) -> tuple[Path, dict, str]:
-    """Try exact-match Commons first, then CC0/Public Domain Mark Internet Archive."""
+def discover_and_download_licensed_source(query: str, output_dir: str | Path, alternate_titles: list[str] | None = None) -> tuple[Path, dict, str]:
+    """Try title and verified catalog aliases on Commons and Internet Archive."""
     from clip_source_finder import ClipSourceError, search_licensed_video
     from licensed_video_pipeline import (
         LicensedClipError,
@@ -22,13 +22,27 @@ def discover_and_download_licensed_source(query: str, output_dir: str | Path) ->
         download_licensed_source,
     )
 
+    aliases = []
+    for raw in alternate_titles or []:
+        value = " ".join(str(raw or "").split())
+        if len(value) >= 4 and value.casefold() != query.casefold() and value.casefold() not in {x.casefold() for x in aliases}:
+            aliases.append(value[:180])
+    aliases = aliases[:3]
     target_dir = Path(output_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
     failures: list[str] = []
     google_discovery = None
     try:
         from google_search_discovery import search_google
-        google_discovery = search_google(query, 8)
+        google_results = []
+        google_providers = []
+        for search_term in [query, *aliases[:2]]:
+            found = search_google(search_term + " video", 5)
+            google_providers.append(found.get("provider", "Google"))
+            google_results.extend(found.get("results", []))
+        deduped = {item.get("url"): item for item in google_results if item.get("url")}
+        google_discovery = {"status": "ok" if deduped else "empty", "provider": " + ".join(dict.fromkeys(google_providers)),
+                            "results": list(deduped.values())[:12], "download_authorized": False}
         if google_discovery.get("status") == "unavailable":
             failures.append("Google Search: " + str(google_discovery.get("reason", "unavailable")))
         elif not google_discovery.get("results"):
@@ -41,8 +55,8 @@ def discover_and_download_licensed_source(query: str, output_dir: str | Path) ->
         failures.append("Google Search: " + type(exc).__name__)
 
     try:
-        sources = search_licensed_video(query, 8)
-        source = choose_matching_source(query, sources)
+        sources = search_licensed_video(query, 8, alternate_queries=aliases)
+        source = choose_matching_source(query, sources, alternate_titles=aliases)
         if source:
             suffix = ".webm" if str(source.get("mime", "")).lower() == "video/webm" else ".mp4"
             target = target_dir / ("licensed_source" + suffix)
@@ -62,7 +76,7 @@ def discover_and_download_licensed_source(query: str, output_dir: str | Path) ->
             download_internet_archive_source,
         )
 
-        archive_sources = search_internet_archive_licensed_video(query, 8)
+        archive_sources = search_internet_archive_licensed_video(query, 8, alternate_titles=aliases)
         # The finder may discover CC BY/CC BY-SA records, but auto-download is
         # intentionally limited to CC0 and Public Domain Mark only.
         source = next((item for item in archive_sources if item.get("download_enabled")), None)
