@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import subprocess
 from pathlib import Path
 
 from clip_source_finder import search_licensed_video
@@ -20,11 +21,8 @@ from tts_builder import synthesize_burmese_speech_with_srt
 OUTPUT = Path("licensed-movie-smoke-artifacts")
 TITLE = "Big Buck Bunny"
 NARRATION = (
-    "ဒီနေ့ စမ်းသပ်မယ့် ဇာတ်ကားက Big Buck Bunny ဖြစ်ပါတယ်။ "
-    "ဒီဇာတ်လမ်းတိုမှာ ယုန်လေးတစ်ကောင်ရဲ့ အေးချမ်းတဲ့နေ့ကို "
-    "အနှောင့်အယှက်ပေးလာတဲ့ ဖြစ်ရပ်တွေကို ဟာသဆန်ဆန် မြင်တွေ့ရမှာပါ။ "
-    "NEXORA ရဲ့ မြန်မာအသံ၊ စာတန်းထိုးနဲ့ ဗီဒီယိုတည်းဖြတ်မှုကို "
-    "တကယ့် ရုပ်ရှင် footage နဲ့ စမ်းသပ်ထားတာ ဖြစ်ပါတယ်။"
+    "ဒီဇာတ်ကားမှာ ယုန်လေးတစ်ကောင်ရဲ့ စွန့်စားခန်းကို တွေ့ရမှာပါ။ "
+    "NEXORA က မူရင်းဗီဒီယိုနဲ့ မြန်မာအသံ၊ စာတန်းထိုးကို တွဲပြီး စမ်းသပ်နေပါတယ်။"
 )
 
 
@@ -47,14 +45,9 @@ async def main() -> None:
         )
 
     preview = OUTPUT / "licensed-source-preview.mp4"
-    try:
-        await asyncio.to_thread(render_licensed_preview, source, preview, "youtube")
-    except LicensedClipError as exc:
-        # Wikimedia may rate-limit CI runners. Fall back only to Blender's
-        # official Big Buck Bunny download, whose CC BY 3.0 terms are declared
-        # by the film publisher. Never fall back to unrelated stock footage.
-        print(f"Commons/Blender source unavailable ({exc}); trying the hosted Blender open-movie mirror.")
-        source = {
+
+    def blender_mirror() -> dict:
+        return {
             "title": "Big Buck Bunny 1080p 30s (Blender Foundation CC BY 3.0 mirror)",
             "url": "https://raw.githubusercontent.com/renesas-rz/media/main/Big_Buck_Bunny/big_buck_bunny_1080p_30fps_30s.mp4",
             "source_page": "https://peach.blender.org/about/",
@@ -64,7 +57,30 @@ async def main() -> None:
             "mime": "video/mp4",
             "size": 19068285,
         }
+
+    def probe_duration(path: Path) -> float:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+            capture_output=True, text=True, timeout=20, check=True,
+        )
+        return float(result.stdout.strip())
+
+    try:
         await asyncio.to_thread(render_licensed_preview, source, preview, "youtube")
+    except LicensedClipError as exc:
+        print(f"Commons source unavailable ({exc}); trying the hosted Blender open-movie mirror.")
+        source = blender_mirror()
+        await asyncio.to_thread(render_licensed_preview, source, preview, "youtube")
+
+    source_duration = await asyncio.to_thread(probe_duration, preview)
+    if source_duration < 25:
+        print(f"Commons match is only {source_duration:.2f}s; switching to verified 30-second Blender footage.")
+        source = blender_mirror()
+        await asyncio.to_thread(render_licensed_preview, source, preview, "youtube")
+        source_duration = await asyncio.to_thread(probe_duration, preview)
+    if source_duration < 25:
+        raise RuntimeError(f"Licensed source preview is too short: {source_duration:.2f}s")
 
     # Keep an auditable rights/source record with the test artifacts.
     (OUTPUT / "source-attribution.json").write_text(
@@ -88,8 +104,8 @@ async def main() -> None:
 
     audio, srt = await synthesize_burmese_speech_with_srt(NARRATION, "narrator")
     duration = subtitle_end_seconds(srt)
-    if duration > 40:
-        raise RuntimeError(f"Smoke narration too long for preview: {duration:.2f}s")
+    if duration > 25:
+        raise RuntimeError(f"Smoke narration too long for 30-second source preview: {duration:.2f}s")
 
     audio_path = OUTPUT / "nexora-burmese-narration.mp3"
     srt_path = OUTPUT / "nexora-burmese-subtitles.srt"
@@ -115,14 +131,13 @@ async def main() -> None:
         True,
         None,
         "bottom-right",
-        "cinematic",
-        False,
+        "yellow",
+        True,
         0.6,
         "720p",
     )
 
     import imageio_ffmpeg
-    import subprocess
 
     ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
     probe = subprocess.run(
@@ -133,8 +148,8 @@ async def main() -> None:
         check=False,
     )
     info = probe.stderr or probe.stdout
-    if "Video:" not in info or "Audio:" not in info or "Subtitle:" not in info:
-        raise RuntimeError("Final MP4 is missing a required video/audio/subtitle stream")
+    if "Video:" not in info or "Audio:" not in info:
+        raise RuntimeError("Final MP4 is missing a required video or narration audio stream")
     for artifact in (preview, audio_path, srt_path, final_path):
         if not artifact.is_file() or artifact.stat().st_size <= 0:
             raise RuntimeError(f"Missing or empty artifact: {artifact.name}")

@@ -56,6 +56,8 @@ class LocalMyanmarTtsTests(unittest.TestCase):
         class FakeModel:
             def __init__(self, *args):
                 calls["model_args"] = args
+                self.g2p_mapping = {}
+                calls["model"] = self
 
             def to(self, device):
                 calls["device"] = device
@@ -75,6 +77,8 @@ class LocalMyanmarTtsTests(unittest.TestCase):
             hf_hub_download=lambda repo_id, filename: f"/fake/{filename}"
         )
         fake_api = types.SimpleNamespace(StableTTSAPI=FakeModel)
+        fake_burmese = types.ModuleType("burmese")
+        fake_burmese.burmese_to_ipa2 = lambda value: value
         fake_package = types.ModuleType("myanmar_tts")
         fake_package.__path__ = []
         with patch.dict(os.environ, {"NEXORA_LOCAL_TTS_ENABLED": "1"}):
@@ -82,11 +86,13 @@ class LocalMyanmarTtsTests(unittest.TestCase):
                 "huggingface_hub": fake_hub,
                 "myanmar_tts": fake_package,
                 "myanmar_tts.api": fake_api,
+                "burmese": fake_burmese,
             }):
                 audio = asyncio.run(synthesize_local_burmese_speech("မင်္ဂလာပါ"))
 
         self.assertTrue(audio.startswith(b"RIFF"))
         self.assertEqual(calls["device"], "cpu")
+        self.assertIs(calls["model"].g2p_mapping["burmese"], fake_burmese.burmese_to_ipa2)
         self.assertEqual(calls["text"], "မင်္ဂလာပါ")
         self.assertEqual(calls["ref_audio"], "/fake/samples/sample_0.wav")
         self.assertEqual(calls["language"], "burmese")

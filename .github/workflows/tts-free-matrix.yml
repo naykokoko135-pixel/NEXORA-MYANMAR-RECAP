@@ -1,0 +1,119 @@
+name: Free Burmese TTS matrix
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "local_myanmar_tts.py"
+      - "requirements-local-tts.txt"
+      - "scripts/tts_free_smoke.py"
+      - ".github/workflows/tts-free-matrix.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: free-burmese-tts-matrix
+  cancel-in-progress: true
+
+jobs:
+  edge-and-gtts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install FFmpeg and Burmese TTS clients
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          python -m pip install edge-tts==7.3.1 gTTS soundfile numpy
+      - name: Test Edge Nilar and Thiha
+        run: python scripts/tts_free_smoke.py edge
+      - name: Test gTTS Burmese fallback
+        run: python scripts/tts_free_smoke.py gtts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: edge-gtts-wav-mp3-srt
+          path: tts-smoke-output/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  nara-mini:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        voice: [shoon, thazin, ko-banyar, htet-myat]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install FFmpeg and Nara CPU runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg espeak-ng
+          python -m pip install --upgrade pip huggingface_hub
+          python - <<'PY'
+          from huggingface_hub import snapshot_download
+          voice = "${{ matrix.voice }}"
+          snapshot_download(
+              repo_id="YeeNyunn/nara-mini-v1",
+              local_dir="nara-mini-v1",
+              allow_patterns=[
+                  f"onnx/{voice}/**",
+                  "frontend/**",
+                  "synthesize.py",
+                  "config.json",
+                  "requirements.txt",
+              ],
+          )
+          PY
+          test -s "nara-mini-v1/onnx/${{ matrix.voice }}/voice.json"
+          python -m pip install -r nara-mini-v1/requirements.txt
+      - name: Generate Burmese sample and verify WAV, MP3, SRT
+        run: |
+          python scripts/tts_free_smoke.py nara --voice "${{ matrix.voice }}" --model-dir nara-mini-v1/onnx
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nara-${{ matrix.voice }}-wav-mp3-srt
+          path: tts-smoke-output/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  myanmar-tts-cpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install FFmpeg and optional MyanmarTTS CPU dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-local-tts.txt soundfile
+      - name: Generate Burmese speech locally and verify audio
+        env:
+          NEXORA_LOCAL_TTS_ENABLED: "1"
+          NEXORA_LOCAL_TTS_DEVICE: "cpu"
+        run: python scripts/tts_free_smoke.py myanmar
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: myanmartts-local-cpu-wav-mp3-srt
+          path: tts-smoke-output/
+          if-no-files-found: ignore
+          retention-days: 7

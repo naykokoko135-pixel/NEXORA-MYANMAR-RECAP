@@ -9,6 +9,7 @@ import asyncio
 import os
 import re
 import struct
+import sys
 import threading
 import wave
 from io import BytesIO
@@ -56,13 +57,16 @@ def _get_model_and_reference():
         try:
             from huggingface_hub import hf_hub_download
             from myanmar_tts.api import StableTTSAPI
+            repo_id = "freococo/MyanmarTTS"
+            burmese_path = hf_hub_download(repo_id=repo_id, filename="burmese.py")
+            sys.path.insert(0, str(__import__("pathlib").Path(burmese_path).parent))
+            from burmese import burmese_to_ipa2
         except ImportError as exc:
             raise RuntimeError(
                 "Local MyanmarTTS dependencies မပြည့်စုံပါ။ "
                 "requirements-local-tts.txt ကို install လုပ်ပါ။"
             ) from exc
 
-        repo_id = "freococo/MyanmarTTS"
         try:
             model_path = hf_hub_download(repo_id=repo_id, filename="model_fp16.pt")
             vocoder_path = hf_hub_download(repo_id=repo_id, filename="vocos.pt")
@@ -70,6 +74,8 @@ def _get_model_and_reference():
                 repo_id=repo_id, filename="samples/sample_0.wav"
             )
             model = StableTTSAPI(model_path, vocoder_path, "vocos")
+            # MyanmarTTS requires its Burmese G2P mapping to be registered explicitly.
+            model.g2p_mapping["burmese"] = burmese_to_ipa2
             model.to(os.getenv("NEXORA_LOCAL_TTS_DEVICE", "cpu"))
             model.eval()
         except Exception as exc:
@@ -141,7 +147,7 @@ def _join_wav_bytes(parts: list[bytes]) -> bytes:
         raise RuntimeError("Local MyanmarTTS မှ အသံဒေတာ မရရှိပါ။")
     frames = []
     params = None
-    silence = b"\\x00\\x00" * int(SAMPLE_RATE * CHUNK_PAUSE_SECONDS)
+    silence = b"\x00\x00" * int(SAMPLE_RATE * CHUNK_PAUSE_SECONDS)
     for part in parts:
         with wave.open(BytesIO(part), "rb") as wav:
             current_params = (wav.getnchannels(), wav.getsampwidth(), wav.getframerate())
