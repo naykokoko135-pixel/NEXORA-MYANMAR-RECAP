@@ -12,6 +12,10 @@ from pathlib import Path
 class LicensedSourceRouterError(ValueError):
     """Raised when no safe, exact-title source can be downloaded."""
 
+    def __init__(self, message: str, discovery_results: list[dict] | None = None):
+        super().__init__(message)
+        self.discovery_results = discovery_results or []
+
 
 def discover_and_download_licensed_source(query: str, output_dir: str | Path, alternate_titles: list[str] | None = None) -> tuple[Path, dict, str]:
     """Try title and verified catalog aliases on Commons and Internet Archive."""
@@ -91,4 +95,4 @@ def discover_and_download_licensed_source(query: str, output_dir: str | Path, al
     except Exception as exc:
         failures.append("Internet Archive: " + str(exc))
 
-    raise LicensedSourceRouterError("\n".join(failures) or "ခွင့်ပြုထားသော ရင်းမြစ် မတွေ့ပါ။")
+    raise LicensedSourceRouterError("\n".join(failures) or "ခွင့်ပြုထားသော ရင်းမြစ် မတွေ့ပါ။", (google_discovery or {}).get("results", []))
