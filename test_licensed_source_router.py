@@ -89,3 +89,25 @@ def test_no_provider_match_returns_diagnostics(tmp_path):
             assert "Internet Archive" in str(exc)
         else:
             raise AssertionError("Expected no-match error")
+
+
+
+def test_no_licensed_match_preserves_google_discovery_leads(tmp_path):
+    lead = {
+        "title": "Official trailer",
+        "url": "https://example.org/watch",
+        "snippet": "Metadata only",
+        "source": "Google News RSS",
+        "download_authorized": False,
+    }
+    with (
+        patch("google_search_discovery.search_google", return_value={"status": "ok", "provider": "Google News RSS", "results": [lead]}),
+        patch("clip_source_finder.search_licensed_video", return_value=[]),
+        patch("internet_archive_video_finder.search_internet_archive_licensed_video", return_value=[]),
+    ):
+        try:
+            discover_and_download_licensed_source("Missing Film", tmp_path)
+        except LicensedSourceRouterError as exc:
+            assert exc.discovery_results == [lead]
+        else:
+            raise AssertionError("Expected no-match error")
