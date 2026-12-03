@@ -373,7 +373,9 @@ def _auto_discover_project(platform: str) -> dict:
             verified["category"] = category
             try:
                 with tempfile.TemporaryDirectory(prefix="nexora-auto-source-") as temp_dir:
-                    source_path, source_meta, provider = discover_and_download_licensed_source(title, temp_dir)
+                    source_path, source_meta, provider = discover_and_download_licensed_source(
+                        title, temp_dir, alternate_titles=[verified.get("alt"), verified.get("wiki_title")]
+                    )
                     source_path = Path(source_path)
                     if not source_path.is_file() or source_path.stat().st_size > video_recap.MAX_SOURCE_BYTES:
                         raise ValueError("licensed source exceeds the 500 MB source-video limit")
