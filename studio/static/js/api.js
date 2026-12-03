@@ -49,8 +49,8 @@ async function request(method, path, { params, body, form, noAuthRedirect } = {}
     if (data && Array.isArray(data.discovery_results)) {
       extra.discovery_results = data.discovery_results;
       if (data.discovery_results.length) {
-        const leads = data.discovery_results.slice(0, 3).map((item) => `${item.matched_title || item.title || "Video source"}: ${item.url}`).join("\\n");
-        msg += `\\n\\nSearch found metadata leads (not download permission):\\n${leads}`;
+        const leads = data.discovery_results.slice(0, 3).map((item) => `${item.matched_title || item.title || "Video source"}: ${item.url}`).join("\n");
+        msg += `\n\nSearch found metadata leads (not download permission):\n${leads}`;
       }
     }
     if (data && Number.isFinite(data.attempted_titles)) extra.attempted_titles = data.attempted_titles;
