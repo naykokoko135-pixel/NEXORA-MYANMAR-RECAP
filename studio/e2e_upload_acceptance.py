@@ -68,7 +68,6 @@ async def run(a):
         pid = (await r.json())["id"]
         fd = FormData()
         fd.add_field("title", "E2E Upload Test")
-        fd.add_field("declaration", "yes")  # CI fixture is an authorized public-domain source or synthetic test asset.
         fd.add_field("file", src.read_bytes(), filename=src.name, content_type="video/mp4")
         r = await client.post(f"/api/projects/{pid}/video-source", headers=h, data=fd)
         report["upload"] = {"status": r.status, "body": await r.json()}
