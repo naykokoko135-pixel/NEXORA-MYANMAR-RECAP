@@ -1091,11 +1091,8 @@ async def p_video_source_upload(req):
                 fields[part.name] = (await part.text())[:500]
         if not target or not size:
             raise ApiError(400, "No video file uploaded", "invalid")
-        # A source-video upload must include an explicit rights attestation. This is
-        # an uploader declaration, NOT independent proof of ownership or a license check.
-        acknowledged = str(fields.get("declaration", "")).strip().lower() in ("yes", "true", "1", "on")
-        if not acknowledged:
-            raise ApiError(400, "Confirm that you have permission to edit and publish this video (or that it is public-domain / openly licensed) before uploading.", "rights_attestation_required")
+        # Manual uploads are accepted without a per-upload checkbox. Their rights
+        # status remains unverified; this does not relax automatic-download policy.
         kind = security.sniff_video(header)
         if not kind:
             raise ApiError(400, "Unsupported video container. Use MP4, MOV, WebM, AVI or MPEG.", "invalid_video")
@@ -1117,10 +1114,10 @@ async def p_video_source_upload(req):
             final_path.unlink()
         temp.replace(final_path)
         record = {"path": str(final_path), "filename": target, "title": str(fields.get("title") or target)[:160],
-                  "license": "User-provided source (uploader rights attested; not independently verified)",
+                  "license": "User-provided source (not independently verified)",
                   "attribution": str(fields.get("attribution", ""))[:300], "source_url": str(fields.get("source_url", ""))[:500],
-                  "attribution_required": bool(fields.get("attribution")), "rights_declaration": True,
-                  "rights_basis": "uploader_attestation", "rights_verified": False,
+                  "attribution_required": bool(fields.get("attribution")), "rights_declaration": False,
+                  "rights_basis": "user_provided", "rights_verified": False,
                   "license_metadata_verified": False, **meta}
         await th(store.write_json_file, pid, "source_video", "source_video.json", record)
         await th(store.save_file, pid, "source_video_media", final_path, meta["duration"])
@@ -1137,7 +1134,7 @@ async def p_video_source_upload(req):
 async def as_policy(req):
     return jr({"allowed_licenses": ["CC0", "Public domain", "CC BY", "CC BY-SA"],
                "rules": ["Recap footage is video-only. Still images, posters and generated graphics are not accepted as scene media.",
-                         "Manual source-video uploads require an explicit uploader rights attestation; the declaration is not independent proof of ownership or license.",
+                         "Manual source-video uploads are accepted without a checkbox and are recorded as user-provided, not independently verified.",
                          "Automatic discovery accepts only sources whose reusable license metadata is verified server-side. Unknown, NonCommercial, NoDerivatives, GFDL-only and fair-use-only sources are rejected.",
                          "CC BY and CC BY-SA sources require attribution in the rendered video and publication credits.",
                          "No streaming-service scraping, DRM bypass or unlicensed downloads."]})
