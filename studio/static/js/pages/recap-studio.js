@@ -64,10 +64,37 @@ export default async function page(ctx) {
     { cls: 'upload-hero', sub: 'Video-first workflow · Create a draft, upload your footage, then review before AI analysis' });
 
   const autoPlatformLabel = h('span', { class: 'lbl-s' }, PLATFORM_LABEL[S.platform]);
+  const discoveryResultsBox = h('div', { 'aria-live': 'polite' });
   const autoDiscover = async (btn) => {
-    const result = await act(() => api.post('/api/research/auto-discover', { platform: S.platform }), {
-      btn, ok: 'Licensed source found · video recap queued',
-    });
+    discoveryResultsBox.replaceChildren();
+    const result = await act(async () => {
+      try {
+        return await api.post('/api/research/auto-discover', { platform: S.platform });
+      } catch (err) {
+        const leads = Array.isArray(err?.discovery_results) ? err.discovery_results.slice(0, 20) : [];
+        const leadItems = leads.map((item) => {
+          const url = String(item.url || '');
+          const safeUrl = /^https?:\\/\\//i.test(url) ? url : '';
+          const title = item.matched_title || item.title || 'Video source';
+          return h('li', { class: 'list-item' },
+            h('div', { class: 'grow' },
+              h('b', {}, title),
+              item.title && item.title !== title ? h('p', { class: 'muted sm' }, item.title) : null,
+              item.snippet ? h('p', { class: 'muted sm' }, item.snippet) : null,
+              h('p', { class: 'muted xs' }, 'Search metadata only · reuse permission not verified')),
+            safeUrl ? h('a', { href: safeUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Open source ', icon('external', 12)) : null);
+        });
+        if (leadItems.length) {
+          discoveryResultsBox.replaceChildren(card('Search results · source links', h('div', { class: 'stack sm' },
+            h('p', { class: 'muted sm' }, 'These are discovery leads, not downloadable media. Check the source licence or use footage you are authorised to edit and publish.'),
+            h('ol', { class: 'stack sm' }, leadItems),
+            err.failure_summary ? h('p', { class: 'muted xs' }, err.failure_summary) : null)));
+        } else {
+          discoveryResultsBox.replaceChildren(emptyState({ icon: 'search', title: 'No reusable source video found', text: err.message || 'No public source links were returned. Try again later or upload authorised footage.' }));
+        }
+        throw err;
+      }
+    }, { btn, ok: 'Licensed source found · video recap queued' });
     if (result?.project?.id) ctx.navigate(`#/renderer?project=${result.project.id}`);
   };
   const autoDiscoverCard = card('One-click · Search Video & Auto Recap', h('div', { class: 'stack' },
@@ -188,7 +215,7 @@ export default async function page(ctx) {
     });
   }
 
-  ctx.root.append(pageHead('Recap Studio', 'Choose a platform and let NEXORA search for a verified title and reusable source video, or upload your own authorised footage.'), autoDiscoverCard, quickUploadCard, stepsBar,
+  ctx.root.append(pageHead('Recap Studio', 'Choose a platform and let NEXORA search for a verified title and reusable source video, or upload your own authorised footage.'), autoDiscoverCard, discoveryResultsBox, quickUploadCard, stepsBar,
     h('div', { class: 'stack' },
       card('1 · Find a title', h('div', { class: 'stack' }, h('form', { class: 'search-row', onsubmit: (e) => { e.preventDefault(); search(); } }, q, cat, h('button', { class: 'btn primary', type: 'submit' }, icon('search', 16), 'Search')),
         h('div', { class: 'row' }, h('span', { class: 'lbl-s' }, 'Platform'), platChips), results)),
