@@ -8,13 +8,14 @@ on:
 jobs:
   studio:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install ffmpeg and espeak-ng
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng
+        run: timeout 12m bash -euo pipefail -c 'sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng'
       - run: python -m pip install -r requirements.txt pytest
       - name: Studio tests
         env:  # CI never holds or uses real AI keys; providers are mocked
