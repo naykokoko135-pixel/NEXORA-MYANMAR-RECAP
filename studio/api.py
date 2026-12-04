@@ -1120,7 +1120,8 @@ async def p_video_source_upload(req):
                   "license": "User-provided source (uploader rights attested; not independently verified)",
                   "attribution": str(fields.get("attribution", ""))[:300], "source_url": str(fields.get("source_url", ""))[:500],
                   "attribution_required": bool(fields.get("attribution")), "rights_declaration": True,
-                  "rights_basis": "uploader_attestation", "rights_verified": False, **meta}
+                  "rights_basis": "uploader_attestation", "rights_verified": False,
+                  "license_metadata_verified": False, **meta}
         await th(store.write_json_file, pid, "source_video", "source_video.json", record)
         await th(store.save_file, pid, "source_video_media", final_path, meta["duration"])
         await th(db.audit, "admin", "source_video_upload", f"project={pid}; size={size}; filename={target}")
