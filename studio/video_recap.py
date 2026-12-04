@@ -358,6 +358,35 @@ def _valid_audio_time_range(row, duration):
     )
 
 
+def _verified_audio_utterances(meta, transcript, audio_notes, speech_status, mock=False):
+    """Require timestamped source dialogue or an explicit no-speech finding before recap."""
+    rows = transcript if isinstance(transcript, list) else []
+    valid = [
+        row for row in rows
+        if isinstance(row, dict)
+        and str(row.get("text", "") or "").strip()
+        and _valid_audio_time_range(row, meta["duration"])
+    ]
+    notes = str(audio_notes or "").lower()
+    no_speech_markers = (
+        "no intelligible speech", "no spoken dialogue", "no dialogue is present",
+        "no speech detected", "no audible speech", "no spoken words",
+        "speech is absent", "only instrumental music", "only music and sound effects",
+        "music and sound effects only",
+    )
+    explicitly_no_speech = (
+        str(speech_status or "").strip().lower() == "no_intelligible_speech"
+        or any(marker in notes for marker in no_speech_markers)
+    )
+    if meta.get("has_audio") and not valid and not explicitly_no_speech and not mock:
+        raise VideoSourceError(
+            "Original audio verification incomplete: the AI returned no timestamped spoken-dialogue transcript "
+            "and did not explicitly confirm that the source contains no intelligible speech. "
+            "Recap generation was stopped to avoid inventing dialogue. Retry source-audio analysis."
+        )
+    return valid
+
+
 def analyse(path, title, workdir):
     meta = probe(path)
     workdir = Path(workdir)
@@ -464,32 +493,10 @@ def analyse(path, title, workdir):
             "visual_medium": merged_media,
             "title_match": "no" if "no" in all_title_matches else ("yes" if all_title_matches and all(x == "yes" for x in all_title_matches) else "uncertain"),
             "title_evidence": " | ".join(all_title_evidence)[:2000]}
-    # A source video with an audio stream must not silently proceed to recap if
-    # Gemini failed to transcribe speech and also failed to explicitly verify
-    # that the soundtrack contains no intelligible speech.
-    transcript = data.get("audio_transcript", [])
-    valid_utterances = [
-        row for row in transcript
-        if isinstance(row, dict)
-        and str(row.get("text", "") or "").strip()
-        and _valid_audio_time_range(row, meta["duration"])
-    ] if isinstance(transcript, list) else []
-    audio_notes_lower = str(data.get("audio_notes", "") or "").lower()
-    no_speech_markers = (
-        "no intelligible speech", "no spoken dialogue", "no dialogue is present",
-        "no speech detected", "no audible speech", "no spoken words",
-        "speech is absent", "only instrumental music", "only music and sound effects",
-        "music and sound effects only",
+    data["audio_transcript"] = _verified_audio_utterances(
+        meta, data.get("audio_transcript", []), data.get("audio_notes", ""),
+        data.get("audio_speech_status", ""), mock=used_mock_analysis,
     )
-    explicitly_no_speech = any(marker in audio_notes_lower for marker in no_speech_markers)
-    if meta.get("has_audio") and not valid_utterances and not explicitly_no_speech:
-        raise VideoSourceError(
-            "Original audio verification incomplete: the AI returned no timestamped spoken-dialogue transcript "
-            "and did not explicitly confirm that the source contains no intelligible speech. "
-            "Recap generation was stopped to avoid inventing dialogue. Retry source-audio analysis."
-        )
-    data["audio_transcript"] = valid_utterances
-
     clean = []
     for row in data.get("scenes", []):
         try:
