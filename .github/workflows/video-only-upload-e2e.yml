@@ -1,0 +1,77 @@
+name: Video-only upload E2E
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "studio/**"
+      - "video_recap.py"
+      - "requirements.txt"
+      - ".github/workflows/video-only-upload-e2e.yml"
+  pull_request:
+    paths:
+      - "studio/**"
+      - "video_recap.py"
+      - "requirements.txt"
+      - ".github/workflows/video-only-upload-e2e.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  upload-render-export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ffmpeg and Burmese font
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg espeak-ng fonts-noto-core fonts-noto-extra
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Find and download a real public-domain animated source from Commons
+        run: |
+          mkdir -p "$RUNNER_TEMP/nexora-e2e"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from clip_source_finder import search_licensed_video
+          from licensed_video_pipeline import choose_matching_source, download_licensed_source
+
+          title = "Felix the Cat Trifles with Time"
+          candidates = search_licensed_video(title, limit=10)
+          source = choose_matching_source(title, candidates)
+          if not source:
+              raise SystemExit("No exact-title reusable Commons video was found")
+          if str(source.get("license", "")).casefold() != "public domain":
+              raise SystemExit("Commons source did not report Public domain")
+          out = Path("$RUNNER_TEMP/nexora-e2e/licensed_source.webm")
+          path = download_licensed_source(source, out)
+          if not path.is_file() or path.stat().st_size < 100_000:
+              raise SystemExit("Downloaded Commons source is missing or unexpectedly small")
+          (path.parent / "source_attribution.json").write_text(
+              json.dumps({k: source.get(k) for k in ("title", "source_page", "license", "artist", "attribution", "usage_terms")}, ensure_ascii=False, indent=2),
+              encoding="utf-8",
+          )
+          print(json.dumps({"title": source["title"], "license": source["license"], "bytes": path.stat().st_size, "source_page": source.get("source_page")}, ensure_ascii=False))
+          PY
+          ffmpeg -y -v error -i "$RUNNER_TEMP/nexora-e2e/licensed_source.webm" -map 0:v:0 -map 0:a? -c:v libx264 -preset veryfast -crf 24 -pix_fmt yuv420p -c:a aac -b:a 96k -movflags +faststart "$RUNNER_TEMP/nexora-e2e/licensed_source.mp4"
+          ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$RUNNER_TEMP/nexora-e2e/licensed_source.mp4"
+      - name: Run real HTTP upload-to-MP4 pipeline with the licensed moving footage
+        run: |
+          python -m studio.e2e_upload_acceptance --platform tiktok --source "$RUNNER_TEMP/nexora-e2e/licensed_source.mp4" --out "$RUNNER_TEMP/nexora-e2e" --timeout 1800
+      - name: Verify exported MP4 with ffprobe
+        run: |
+          test -s "$RUNNER_TEMP/nexora-e2e/tiktok_recap_e2e.mp4"
+          ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -of json "$RUNNER_TEMP/nexora-e2e/tiktok_recap_e2e.mp4"
+          ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of json "$RUNNER_TEMP/nexora-e2e/tiktok_recap_e2e.mp4"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nexora-video-only-e2e
+          path: |
+            ${{ runner.temp }}/nexora-e2e/
