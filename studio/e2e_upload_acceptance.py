@@ -6,6 +6,7 @@ login -> create project -> multipart upload of the source video -> run pipeline 
 publish draft) -> poll -> download the MP4 through the API. AI and TTS are the deterministic MOCKS (NEXORA_AI_MOCK=1: no quota, placeholder
 text/tones), so this proves the pipeline, upload attachment, renderer and export; it does NOT prove real AI story matching or real Burmese speech.
 Without --source a synthetic 12-scene clip (distinct visuals + tones per scene) is generated with ffmpeg.
+    CI can pass a separately verified public-domain source to exercise licensed-video upload and rendering.
 """
 import argparse
 import asyncio
