@@ -343,13 +343,15 @@ class ProjectFlowTests(ApiBase):
                 fd.add_field("title", "Synthetic moving test")
                 fd.add_field("file", payload, filename="source.mp4", content_type="video/mp4")
                 return fd
-            # Missing attestation is rejected before the file is accepted.
-            first = await self.post(f"/api/projects/{p['id']}/video-source", data=video_form(False))
-            self.assertEqual((first.status, (await first.json())["code"]), (400, "rights_attestation_required"))
-            uploaded = await self.post(f"/api/projects/{p['id']}/video-source", data=video_form(True))
+            # Upload succeeds without a rights checkbox; metadata remains unverified.
+            uploaded = await self.post(f"/api/projects/{p['id']}/video-source", data=video_form(False))
             self.assertEqual(uploaded.status, 201, await uploaded.text())
             result = await uploaded.json()
             self.assertTrue(result["video"]["duration"] >= 7.5)
+            source_meta = store.read_json_file(p["id"], "source_video")
+            self.assertFalse(source_meta["rights_declaration"])
+            self.assertEqual(source_meta["rights_basis"], "user_provided")
+            self.assertFalse(source_meta["rights_verified"])
             status = await (await self.client.get(f"/api/projects/{p['id']}/video-source")).json()
             self.assertTrue(status["ready"])
             self.assertFalse(status["analysis_ready"])
