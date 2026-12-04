@@ -339,6 +339,8 @@ def _previous_keyframe_time(path, offset):
 
 def _valid_audio_time_range(row, duration):
     """Return whether an utterance has finite, ordered timestamps inside the source video."""
+    if not isinstance(row, dict):
+        return False
     try:
         start = float(row.get("start"))
         end = float(row.get("end"))
