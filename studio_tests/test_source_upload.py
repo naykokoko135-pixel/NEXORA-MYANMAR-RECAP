@@ -45,21 +45,30 @@ class SourceUploadTests(ApiBase):
         await super().asyncTearDown()
 
     async def up(self, data, **kw):
+        kw.setdefault("declaration", "yes")
         return await self.post(f"/api/projects/{self.pid}/video-source", data=form(data, **kw))
 
-    async def test_valid_upload_without_any_rights_or_license_fields_is_accepted_and_attached(self):
+    async def test_upload_without_rights_attestation_is_blocked(self):
+        r = await self.post(f"/api/projects/{self.pid}/video-source", data=form(self.good))
+        body = await r.json()
+        self.assertEqual((r.status, body["code"]), (400, "rights_attestation_required"))
+        self.assertIsNone(video_recap.source_for_project(self.pid))
+
+    async def test_valid_upload_records_attestation_without_claiming_independent_verification(self):
         r = await self.up(self.good)
         self.assertEqual(r.status, 201, await r.text())
         meta = video_recap.source_for_project(self.pid)
         self.assertTrue(Path(meta["path"]).is_file())
-        self.assertFalse(meta["rights_declaration"])  # recorded, not enforced
-        self.assertIn("responsible", meta["license"])
-        meta, path = video_recap.require_source(self.pid, core.DATA_DIR)  # attached to THIS project and inside DATA_DIR
+        self.assertTrue(meta["rights_declaration"])
+        self.assertEqual(meta["rights_basis"], "uploader_attestation")
+        self.assertFalse(meta["rights_verified"])
+        self.assertIn("not independently verified", meta["license"])
+        meta, path = video_recap.require_source(self.pid, core.DATA_DIR)
         self.assertIn(f"{self.pid}", str(path))
         st = await (await self.client.get(f"/api/projects/{self.pid}/video-source")).json()
         self.assertTrue(st["ready"])
 
-    async def test_acknowledgement_is_recorded_when_given_and_webm_mov_accepted(self):
+    async def test_acknowledgement_is_recorded_and_webm_mov_accepted(self):
         r = await self.up(self.good, declaration="yes")
         self.assertEqual(r.status, 201)
         self.assertTrue(video_recap.source_for_project(self.pid)["rights_declaration"])
@@ -126,7 +135,7 @@ class SourceResolutionTests(ApiBase):
         self.assertFalse(cm.exception.recoverable)
 
     async def test_file_gone_after_restart_explains_ephemeral_disk(self):
-        self.assertEqual((await self.post(f"/api/projects/{self.pid}/video-source", data=form(self.data))).status, 201)
+        self.assertEqual((await self.post(f"/api/projects/{self.pid}/video-source", data=form(self.data, declaration="yes"))).status, 201)
         meta = video_recap.source_for_project(self.pid)
         Path(meta["path"]).unlink()
         with self.assertRaises(pipeline.StageError) as cm:
