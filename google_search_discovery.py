@@ -23,7 +23,7 @@ def _plain_text(value, limit=500):
     """Strip HTML markup and decode entities before exposing search snippets."""
     text = html.unescape(str(value or ""))
     text = re.sub(r"<[^>]*>", " ", text)
-    text = re.sub(r"\\s+", " ", text).strip()
+    text = re.sub(r"\s+", " ", text).strip()
     return text[:limit]
 
 
