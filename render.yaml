@@ -35,8 +35,6 @@ services:
         sync: false
       - key: NEXORA_CRON_TOKEN
         sync: false
-      - key: TELEGRAM_CHAT_ID
-        sync: false
       # Optional web search providers (Tavily -> Exa -> Google CSE -> Google News RSS)
       - key: TAVILY_API_KEY
         sync: false
