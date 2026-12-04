@@ -48,10 +48,6 @@ async function request(method, path, { params, body, form, noAuthRedirect } = {}
     if (res.status === 403 && data?.code === 'read_only') msg = 'Read-only account: this action needs the admin role.';
     if (data && Array.isArray(data.discovery_results)) {
       extra.discovery_results = data.discovery_results;
-      if (data.discovery_results.length) {
-        const leads = data.discovery_results.slice(0, 3).map((item) => `${item.matched_title || item.title || "Video source"}: ${item.url}`).join("\n");
-        msg += `\n\nSearch found metadata leads (not download permission):\n${leads}`;
-      }
     }
     if (data && Number.isFinite(data.attempted_titles)) extra.attempted_titles = data.attempted_titles;
     if (data && data.failure_summary) extra.failure_summary = data.failure_summary;

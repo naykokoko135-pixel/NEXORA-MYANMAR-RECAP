@@ -7,6 +7,7 @@ import mimetypes
 import os
 import re
 import secrets
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -79,6 +80,22 @@ def _key(key: str) -> str:
     return "nexora/" + value
 
 
+
+def _retry_network_transfer(operation):
+    """Retry transient dropped S3 connections with a fresh client and serial transfers."""
+    from botocore.exceptions import ConnectionClosedError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError
+    transient = (ConnectionClosedError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError, TimeoutError, OSError)
+    global _client_instance
+    for attempt in range(3):
+        try:
+            return operation()
+        except transient:
+            _client_instance = None
+            if attempt >= 2:
+                raise
+            time.sleep(0.5 * (attempt + 1))
+
+
 def upload_file(key: str, path) -> bool:
     """Upload a completed local file to the private bucket; raise on failure."""
     if not configured():
@@ -89,9 +106,10 @@ def upload_file(key: str, path) -> bool:
     content_type = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
     from boto3.s3.transfer import TransferConfig
     transfer = TransferConfig(multipart_threshold=64 * 1024 * 1024, multipart_chunksize=16 * 1024 * 1024,
-                              max_concurrency=2, use_threads=True)
-    _client().upload_file(str(p), os.environ["NEXORA_MEDIA_S3_BUCKET"].strip(), _key(key),
-                          ExtraArgs={"ContentType": content_type}, Config=transfer)
+                              max_concurrency=1, use_threads=False)
+    _retry_network_transfer(lambda: _client().upload_file(
+        str(p), os.environ["NEXORA_MEDIA_S3_BUCKET"].strip(), _key(key),
+        ExtraArgs={"ContentType": content_type}, Config=transfer))
     return True
 
 
@@ -104,7 +122,8 @@ def download_file(key: str, path) -> bool:
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + ".r2tmp")
     try:
-        _client().download_file(os.environ["NEXORA_MEDIA_S3_BUCKET"].strip(), _key(key), str(tmp))
+        _retry_network_transfer(lambda: _client().download_file(
+            os.environ["NEXORA_MEDIA_S3_BUCKET"].strip(), _key(key), str(tmp)))
         os.replace(tmp, p)
         return True
     except ClientError as exc:
@@ -132,23 +151,22 @@ def test_connection() -> dict:
     """Verify private bucket write/read/delete using a short-lived probe object."""
     if not configured():
         raise RuntimeError("Media object storage is not configured")
-    bucket = os.environ["NEXORA_MEDIA_S3_BUCKET"].strip()
-    key = _key(f"healthcheck/{secrets.token_hex(12)}.txt")
+    import tempfile
+    key = f"healthcheck/{secrets.token_hex(12)}.txt"
     payload = b"NEXORA Studio private storage connection test"
-    client = _client()
-    try:
-        client.put_object(Bucket=bucket, Key=key, Body=payload, ContentType="text/plain")
-        response = client.get_object(Bucket=bucket, Key=key)
-        body = response["Body"]
+    with tempfile.TemporaryDirectory(prefix="nexora-b2-check-") as temp_dir:
+        source = Path(temp_dir) / "probe.txt"
+        restored = Path(temp_dir) / "restored.txt"
+        source.write_bytes(payload)
         try:
-            actual = body.read()
+            # Exercise the same managed upload/download path used for real media,
+            # rather than only testing put_object/get_object.
+            upload_file(key, source)
+            if not download_file(key, restored):
+                raise RuntimeError("Storage read-back object was not found")
+            if restored.read_bytes() != payload:
+                raise RuntimeError("Storage read-back verification did not match")
         finally:
-            close = getattr(body, "close", None)
-            if callable(close):
-                close()
-        if actual != payload:
-            raise RuntimeError("Storage read-back verification did not match")
-    finally:
-        # Remove the private probe even when read-back fails.
-        client.delete_object(Bucket=bucket, Key=key)
+            # Remove the private probe even when read-back fails.
+            delete_object(key)
     return {"ok": True, "provider": status()["provider"], "region": _region()}

@@ -115,6 +115,21 @@ class ObjectStorageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             object_storage._key("projects/../secrets.txt")
 
+    def test_upload_retries_transient_connection_closed(self):
+        from botocore.exceptions import ConnectionClosedError
+        src = self.root / "retry.mp4"
+        src.write_bytes(b"video-bytes")
+        original = self.fake.upload_file
+        attempts = {"count": 0}
+        def flaky_upload(*args, **kwargs):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise ConnectionClosedError(endpoint_url="https://s3.us-east-005.backblazeb2.com")
+            return original(*args, **kwargs)
+        self.fake.upload_file = flaky_upload
+        self.assertTrue(object_storage.upload_file("projects/7/video/retry.mp4", src))
+        self.assertEqual(attempts["count"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()
