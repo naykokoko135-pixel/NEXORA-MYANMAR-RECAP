@@ -32,9 +32,10 @@ _source_cache: dict[str, tuple[float, dict]] = {}
 
 
 class ApiError(Exception):
-    def __init__(self, status, msg, code="error", headers=None):
+    def __init__(self, status, msg, code="error", headers=None, details=None):
         super().__init__(msg)
         self.status, self.msg, self.code, self.headers = status, msg, code, headers or {}
+        self.details = details or {}
 
 
 def jr(data, status=200, **kw):
@@ -100,7 +101,7 @@ async def guard(req: web.Request, handler):
                     raise ApiError(403, "Read-only account", "read_only")
         return await handler(req)
     except ApiError as e:
-        return jr({"error": e.msg, "code": e.code}, e.status, headers=e.headers)
+        return jr({"error": e.msg, "code": e.code, **(e.details if isinstance(e.details, dict) else {})}, e.status, headers=e.headers)
     except web.HTTPException as e:
         if e.status >= 400:
             return jr({"error": e.reason, "code": "http_" + str(e.status)}, e.status)
@@ -344,6 +345,7 @@ def _auto_discover_project(platform: str) -> dict:
     from licensed_source_router import discover_and_download_licensed_source
 
     failures = []
+    discovery_leads = []
     attempted = 0
     for category in core.CATEGORIES:
         try:
@@ -410,12 +412,17 @@ def _auto_discover_project(platform: str) -> dict:
                             "source": {"provider": provider, "license": record["license"], "attribution": attribution,
                                        "source_url": source_url, "duration": probe["duration"]}}
             except Exception as exc:
-                failures.append(f"{title}: no usable licensed video — {str(exc)[:500] or type(exc).__name__}")
+                leads = getattr(exc, "discovery_results", []) or []
+                for lead in leads:
+                    item = {**lead, "matched_title": title}
+                    if item.get("url") and item["url"] not in {x.get("url") for x in discovery_leads}:
+                        discovery_leads.append(item)
+                failures.append(f"{title}: no reusable licensed video")
                 continue
         if attempted > 30:
             break
     detail = "; ".join(failures[-5:])
-    raise ApiError(404, "No matching title with a reusable licensed full video was found. Try again later." + (f" Details: {detail}" if detail else ""), "licensed_source_unavailable")
+    raise ApiError(404, "No reusable licensed full video was found. Search leads are shown below; open an official source or upload footage you have permission to use.", "licensed_source_unavailable", details={"attempted_titles": attempted, "discovery_results": discovery_leads[:20], "failure_summary": detail})
 
 
 @routes.post("/research/auto-discover")
