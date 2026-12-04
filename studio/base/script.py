@@ -162,7 +162,7 @@ def plan(src, platform):
                 f"{utterance.get('text', '')} [confidence: {utterance.get('confidence', 'low')}]"
             )
         if transcript_lines:
-            secs.append(("Original spoken dialogue transcript (timestamped; primary evidence)", "\\n".join(transcript_lines)[:12000], "extra"))
+            secs.append(("Original spoken dialogue transcript (timestamped; primary evidence)", "\n".join(transcript_lines)[:12000], "extra"))
     character_profiles = json.dumps(src.get("video_characters", []), ensure_ascii=False)[:4500]
     if character_profiles not in ("[]", "null", ""):
         secs.append(("Character profiles, relationships and motivations observed in the video", character_profiles, "extra"))
