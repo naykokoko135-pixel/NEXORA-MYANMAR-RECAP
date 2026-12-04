@@ -33,7 +33,7 @@ class VerifiedSourceAudioTests(unittest.TestCase):
         with self.assertRaises(VideoSourceError):
             _verified_audio_utterances(meta, [], "music and effects", "uncertain")
         self.assertEqual(
-            _verified_audio_utterances(meta, [], "No intelligible speech; music only.", "uncertain"),
+            _verified_audio_utterances(meta, [], "No intelligible speech; music only.", ""),
             [],
         )
         self.assertEqual(
