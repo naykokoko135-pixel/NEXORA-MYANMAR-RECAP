@@ -1089,9 +1089,11 @@ async def p_video_source_upload(req):
                 fields[part.name] = (await part.text())[:500]
         if not target or not size:
             raise ApiError(400, "No video file uploaded", "invalid")
-        # Rights are the uploader's responsibility: the acknowledgement is recorded but NEVER blocks an upload
-        # (no license/ownership metadata check). Technical validation below is what can reject a file.
-        acknowledged = str(fields.get("declaration", "")).lower() in ("yes", "true", "1", "on")
+        # A source-video upload must include an explicit rights attestation. This is
+        # an uploader declaration, NOT independent proof of ownership or a license check.
+        acknowledged = str(fields.get("declaration", "")).strip().lower() in ("yes", "true", "1", "on")
+        if not acknowledged:
+            raise ApiError(400, "Confirm that you have permission to edit and publish this video (or that it is public-domain / openly licensed) before uploading.", "rights_attestation_required")
         kind = security.sniff_video(header)
         if not kind:
             raise ApiError(400, "Unsupported video container. Use MP4, MOV, WebM, AVI or MPEG.", "invalid_video")
@@ -1113,8 +1115,10 @@ async def p_video_source_upload(req):
             final_path.unlink()
         temp.replace(final_path)
         record = {"path": str(final_path), "filename": target, "title": str(fields.get("title") or target)[:160],
-                  "license": "User-provided source (uploader is responsible for usage rights)", "attribution": str(fields.get("attribution", ""))[:300], "source_url": str(fields.get("source_url", ""))[:500],
-                  "attribution_required": bool(fields.get("attribution")), "rights_declaration": acknowledged, **meta}
+                  "license": "User-provided source (uploader rights attested; not independently verified)",
+                  "attribution": str(fields.get("attribution", ""))[:300], "source_url": str(fields.get("source_url", ""))[:500],
+                  "attribution_required": bool(fields.get("attribution")), "rights_declaration": True,
+                  "rights_basis": "uploader_attestation", "rights_verified": False, **meta}
         await th(store.write_json_file, pid, "source_video", "source_video.json", record)
         await th(store.save_file, pid, "source_video_media", final_path, meta["duration"])
         await th(db.audit, "admin", "source_video_upload", f"project={pid}; size={size}; filename={target}")
@@ -1128,7 +1132,12 @@ async def p_video_source_upload(req):
 # ------------------------------------------------------------------------------------------------ assets
 @routes.get("/assets/policy")
 async def as_policy(req):
-    return jr({"allowed_licenses": [], "rules": ["Recap footage is video-only. Still images, posters and generated graphics are not accepted as scene media.", "You are responsible for having the right to edit and publish the video you upload; NEXORA does not check ownership or license metadata."]})
+    return jr({"allowed_licenses": ["CC0", "Public domain", "CC BY", "CC BY-SA"],
+               "rules": ["Recap footage is video-only. Still images, posters and generated graphics are not accepted as scene media.",
+                         "Manual source-video uploads require an explicit uploader rights attestation; the declaration is not independent proof of ownership or license.",
+                         "Automatic discovery accepts only sources whose reusable license metadata is verified server-side. Unknown, NonCommercial, NoDerivatives, GFDL-only and fair-use-only sources are rejected.",
+                         "CC BY and CC BY-SA sources require attribution in the rendered video and publication credits.",
+                         "No streaming-service scraping, DRM bypass or unlicensed downloads."]})
 
 
 @routes.get("/assets/search")
