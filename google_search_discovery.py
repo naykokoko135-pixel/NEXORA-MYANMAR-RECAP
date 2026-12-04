@@ -49,7 +49,7 @@ def _normalize_results(items, provider, limit):
             "title": _plain_text(item.get("title") or item.get("name"), 240),
             "url": url[:1000],
             "snippet": _plain_text(
-                item.get("content") or item.get("snippet") or item.get("description"), 500
+                item.get("content") or item.get("text") or item.get("snippet") or item.get("description"), 500
             ),
             "source": provider,
             "download_authorized": False,
