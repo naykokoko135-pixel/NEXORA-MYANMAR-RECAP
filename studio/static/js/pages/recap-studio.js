@@ -75,14 +75,15 @@ export default async function page(ctx) {
         const leadItems = leads.map((item) => {
           const url = String(item.url || '');
           const safeUrl = /^https?:\/\//i.test(url) ? url : '';
-          const title = item.matched_title || item.title || 'Video source';
-          return h('li', { class: 'list-item' },
+          const title = String(item.matched_title || item.title || 'Video source').replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ').replace(/\\s+/g, ' ').trim();
+          const snippet = String(item.snippet || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ').replace(/&amp;/gi, '&').replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/\\s+/g, ' ').trim();
+          return h('li', { class: 'list-item discovery-result' },
             h('div', { class: 'grow' },
               h('b', {}, title),
-              item.title && item.title !== title ? h('p', { class: 'muted sm' }, item.title) : null,
-              item.snippet ? h('p', { class: 'muted sm' }, item.snippet) : null,
+              item.title && item.title !== title ? h('p', { class: 'muted sm' }, String(item.title).replace(/<[^>]*>/g, ' ').trim()) : null,
+              snippet ? h('p', { class: 'muted sm discovery-snippet' }, snippet) : null,
               h('p', { class: 'muted xs' }, 'Search metadata only · reuse permission not verified')),
-            safeUrl ? h('a', { href: safeUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Open source ', icon('external', 12)) : null);
+            safeUrl ? h('a', { class: 'btn sm secondary discovery-link', href: safeUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Open source ', icon('external', 12)) : null);
         });
         if (leadItems.length) {
           discoveryResultsBox.replaceChildren(card('Search results · source links', h('div', { class: 'stack sm' },
