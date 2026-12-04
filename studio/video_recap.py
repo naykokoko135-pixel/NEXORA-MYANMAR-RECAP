@@ -404,7 +404,7 @@ def analyse(path, title, workdir):
             chunks.append((chunk, offset, actual_start, offset + length, chunk_meta))
             offset += length
             part += 1
-    all_scenes, all_summaries, all_characters, all_story, all_audio, all_transcripts, all_styles, all_media, all_title_matches, all_title_evidence = [], [], [], [], [], [], [], [], [], []\n    used_mock_analysis = False
+    all_scenes, all_summaries, all_characters, all_story, all_audio, all_transcripts, all_styles, all_media, all_title_matches, all_title_evidence, all_audio_speech_status = [], [], [], [], [], [], [], [], [], [], []\n    used_mock_analysis = False
     for index, (chunk_path, nominal_start, actual_start, nominal_end, chunk_meta) in enumerate(chunks):
         try:
             data, _remote_name = _analyse_entire_video(chunk_path, f"{title} (video segment {index + 1}/{len(chunks)})", chunk_meta)\n            used_mock_analysis = used_mock_analysis or _remote_name == "mock"
@@ -459,7 +459,7 @@ def analyse(path, title, workdir):
     known_media = {x for x in all_media if x != "unknown"}
     merged_media = "unknown" if not known_media else (next(iter(known_media)) if len(known_media) == 1 else "mixed")
     data = {"scenes": all_scenes, "overall_summary": " ".join(all_summaries),
-            "characters": all_characters, "story_sequence": all_story, "audio_notes": " ".join(all_audio), "audio_transcript": sorted(all_transcripts, key=lambda x: x["start"]),
+            "characters": all_characters, "story_sequence": all_story, "audio_notes": " ".join(all_audio), "audio_transcript": sorted(all_transcripts, key=lambda x: x["start"]),\n            "audio_speech_status": ("speech_present" if "speech_present" in all_audio_speech_status else "no_intelligible_speech" if all_audio_speech_status and all(x == "no_intelligible_speech" for x in all_audio_speech_status) else "uncertain"),
             "recap_style": all_styles[0] if all_styles and len(set(all_styles)) == 1 else "mixed",
             "visual_medium": merged_media,
             "title_match": "no" if "no" in all_title_matches else ("yes" if all_title_matches and all(x == "yes" for x in all_title_matches) else "uncertain"),
