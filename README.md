@@ -25,6 +25,13 @@ Indian titles excluded, idempotent jobs, state persisted in SQLite under `DATA_D
 - **Visuals:** only authorised sources (Wikimedia Commons, Internet Archive, Europeana public domain, user uploads) with license checks. No DRM bypass, no streaming-service footage.
 - **Publishing:** YouTube/Facebook only through official APIs (`AUTO_UPLOAD=1` + credentials), and "published" is reported only after the platform confirms; TikTok is always a draft.
 
+## Web discovery providers (optional, server-side only)
+- Search fallback order: Tavily -> Exa -> Google Programmable Search (if configured) -> Google News RSS.
+- Recommended no-card setup: add `TAVILY_API_KEY` in Render Environment. Tavily currently advertises 1,000 free credits/month without a card.
+- Optional backup: add `EXA_API_KEY`; Exa currently advertises $10 monthly free credits without a payment method.
+- Legacy `GOOGLE_CSE_API_KEY` + `GOOGLE_CSE_ID` remain supported, but new Google engines are limited to selected domains (up to 50); do not rely on Google for unrestricted web search.
+- Search results are metadata leads only. They never grant video download/reuse permission; only the existing license-verifying source pipeline can provide footage.
+
 ## Tests
 ```bash
 python -m unittest discover          # production suite (520 tests)

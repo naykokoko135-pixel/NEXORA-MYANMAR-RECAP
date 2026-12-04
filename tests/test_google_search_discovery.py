@@ -65,6 +65,42 @@ class GoogleSearchDiscoveryTests(unittest.TestCase):
         self.assertEqual(snippet, "Watch official trailer")
         self.assertNotIn("<a", snippet)
 
+    @patch.dict(os.environ, {"TAVILY_API_KEY": "tv-key", "EXA_API_KEY": "",
+                              "GOOGLE_CSE_API_KEY": "", "GOOGLE_CSE_ID": ""}, clear=False)
+    @patch("google_search_discovery._json_request")
+    def test_tavily_is_primary_when_configured(self, request):
+        request.return_value = {"results": [{
+            "title": "Official trailer", "url": "https://example.com/trailer",
+            "content": "Official source page",
+        }]}
+        result = google_search_discovery.search_google("sample anime", 5)
+        self.assertEqual(result["provider"], "Tavily Search")
+        self.assertEqual(result["results"][0]["url"], "https://example.com/trailer")
+        self.assertFalse(result["results"][0]["download_authorized"])
+        self.assertEqual(request.call_args.args[0], "https://api.tavily.com/search")
+
+    @patch.dict(os.environ, {"TAVILY_API_KEY": "tv-key", "EXA_API_KEY": "exa-key",
+                              "GOOGLE_CSE_API_KEY": "", "GOOGLE_CSE_ID": ""}, clear=False)
+    @patch("google_search_discovery._json_request")
+    def test_exa_fallback_when_tavily_fails(self, request):
+        request.side_effect = [
+            TimeoutError(),
+            {"results": [{"title": "Licensed archive record",
+                          "url": "https://archive.example/item", "text": "Metadata only"}]},
+        ]
+        result = google_search_discovery.search_google("sample animation", 5)
+        self.assertEqual(result["provider"], "Exa Search")
+        self.assertEqual(result["results"][0]["url"], "https://archive.example/item")
+        self.assertIn("Tavily Search: TimeoutError", result["fallback_errors"])
+        self.assertFalse(result["results"][0]["download_authorized"])
+
+    @patch.dict(os.environ, {"TAVILY_API_KEY": "", "EXA_API_KEY": "",
+                              "GOOGLE_CSE_API_KEY": "", "GOOGLE_CSE_ID": ""}, clear=False)
+    def test_empty_query_skips_all_providers(self):
+        result = google_search_discovery.search_google("   ")
+        self.assertEqual(result["status"], "skipped")
+        self.assertEqual(result["results"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
