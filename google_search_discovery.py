@@ -7,10 +7,21 @@ Uses Programmable Search when configured, otherwise Google's public News RSS.
 from __future__ import annotations
 
 import json
+import html
+import re
 import os
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+
+
+
+def _plain_text(value, limit=500):
+    """Strip RSS/HTML markup and decode entities before exposing search snippets."""
+    text = html.unescape(str(value or ""))
+    text = re.sub(r"<[^>]*>", " ", text)
+    text = re.sub(r"\\s+", " ", text).strip()
+    return text[:limit]
 
 
 def search_google(query: str, limit: int = 8) -> dict:
@@ -31,9 +42,9 @@ def search_google(query: str, limit: int = 8) -> dict:
             with urllib.request.urlopen(req, timeout=12) as response:
                 payload = json.loads(response.read().decode("utf-8"))
             results = [{
-                "title": str(item.get("title", ""))[:240],
+                "title": _plain_text(item.get("title", ""), 240),
                 "url": str(item.get("link", ""))[:1000],
-                "snippet": str(item.get("snippet", ""))[:500],
+                "snippet": _plain_text(item.get("snippet", ""), 500),
                 "source": "Google Programmable Search",
                 "download_authorized": False,
             } for item in payload.get("items", [])[:limit]]
@@ -55,9 +66,9 @@ def search_google(query: str, limit: int = 8) -> dict:
         results = []
         for item in root.findall("./channel/item")[:limit]:
             results.append({
-                "title": (item.findtext("title") or "")[:240],
+                "title": _plain_text(item.findtext("title"), 240),
                 "url": (item.findtext("link") or "")[:1000],
-                "snippet": (item.findtext("description") or "")[:500],
+                "snippet": _plain_text(item.findtext("description"), 500),
                 "source": "Google News RSS",
                 "download_authorized": False,
             })
