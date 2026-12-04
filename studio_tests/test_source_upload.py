@@ -147,7 +147,7 @@ class SourceResolutionTests(ApiBase):
         self.assertEqual(sm.exception.code, "file_missing")
 
     async def test_stale_recorded_path_is_recovered_from_project_folder(self):
-        self.assertEqual((await self.post(f"/api/projects/{self.pid}/video-source", data=form(self.data))).status, 201)
+        self.assertEqual((await self.post(f"/api/projects/{self.pid}/video-source", data=form(self.data, declaration="yes"))).status, 201)
         rec = store.read_json_file(self.pid, "source_video")
         real = rec["path"]
         rec["path"] = "/old/data/dir/projects/x/source_video.mp4"
