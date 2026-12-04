@@ -1,0 +1,49 @@
+name: Video-only upload E2E
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "studio/**"
+      - "video_recap.py"
+      - "requirements.txt"
+      - ".github/workflows/video-only-upload-e2e.yml"
+  pull_request:
+    paths:
+      - "studio/**"
+      - "video_recap.py"
+      - "requirements.txt"
+      - ".github/workflows/video-only-upload-e2e.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  upload-render-export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ffmpeg and Burmese font
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg espeak-ng fonts-noto-core fonts-noto-extra
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run real HTTP upload-to-MP4 pipeline with synthetic moving footage
+        run: |
+          python -m studio.e2e_upload_acceptance --platform tiktok --out "$RUNNER_TEMP/nexora-e2e" --timeout 1800
+      - name: Verify exported MP4 with ffprobe
+        run: |
+          test -s "$RUNNER_TEMP/nexora-e2e/tiktok_recap_e2e.mp4"
+          ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -of json "$RUNNER_TEMP/nexora-e2e/tiktok_recap_e2e.mp4"
+          ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of json "$RUNNER_TEMP/nexora-e2e/tiktok_recap_e2e.mp4"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nexora-video-only-e2e
+          path: |
+            ${{ runner.temp }}/nexora-e2e/
