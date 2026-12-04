@@ -108,6 +108,10 @@ def test_no_licensed_match_preserves_google_discovery_leads(tmp_path):
         try:
             discover_and_download_licensed_source("Missing Film", tmp_path)
         except LicensedSourceRouterError as exc:
-            assert exc.discovery_results == [lead]
+            assert len(exc.discovery_results) == 1
+            assert exc.discovery_results[0]["title"] == "Official trailer"
+            assert exc.discovery_results[0]["url"] == "https://example.org/watch"
+            assert exc.discovery_results[0]["download_authorized"] is False
+            assert exc.discovery_results[0]["download_enabled"] is False
         else:
             raise AssertionError("Expected no-match error")
