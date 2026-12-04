@@ -7,6 +7,14 @@ on:
       - "studio/**"
       - "video_recap.py"
       - "requirements.txt"
+      - "licensed_source_router.py"
+      - "clip_source_finder.py"
+      - "licensed_video_pipeline.py"
+      - "internet_archive_video_finder.py"
+      - "internet_archive_pipeline.py"
+      - "europeana_video_finder.py"
+      - "youtube_cc_finder.py"
+      - "test_licensed_source_router.py"
       - ".github/workflows/video-only-upload-e2e.yml"
   pull_request:
     paths:
