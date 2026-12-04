@@ -664,3 +664,13 @@ td,th { border-bottom-color:var(--line); }
   .card { padding:17px; border-radius:17px; }
   .kpi { min-height:110px; }
 }
+
+/* Compact, mobile-safe source links for automatic discovery results. */
+.discovery-result { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; min-width:0; }
+.discovery-result .grow { min-width:0; overflow-wrap:anywhere; }
+.discovery-snippet { overflow-wrap:anywhere; line-height:1.5; }
+.discovery-link { flex:0 0 auto; white-space:nowrap; text-decoration:none; }
+@media(max-width:760px) {
+  .discovery-result { flex-direction:column; align-items:stretch; }
+  .discovery-link { align-self:flex-start; }
+}
