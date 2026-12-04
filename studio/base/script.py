@@ -8,6 +8,7 @@ Free-tier design (Gemini Free ~20 requests/day):
 """
 import hashlib
 import json
+import math
 import os
 import re
 import time
@@ -139,6 +140,34 @@ def chunk_text(text, n):
     return ["\n".join(paras[i:i + size]) for i in range(0, len(paras), size)]
 
 
+def _format_audio_transcript(transcript, limit=300, max_chars=12000):
+    """Format model-produced dialogue defensively; malformed rows must not abort recap generation."""
+    if not isinstance(transcript, list):
+        return ""
+    lines = []
+    for utterance in transcript[:limit]:
+        if not isinstance(utterance, dict):
+            continue
+        text = str(utterance.get("text", "") or "").strip()
+        if not text:
+            continue
+        try:
+            start = float(utterance.get("start", 0))
+            end = float(utterance.get("end", 0))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(start) or not math.isfinite(end) or start < 0 or end <= start:
+            continue
+        speaker = str(utterance.get("speaker", "unknown") or "unknown").strip()[:100]
+        language = str(utterance.get("language", "unknown") or "unknown").strip()[:40]
+        confidence = str(utterance.get("confidence", "low") or "low").strip()[:12]
+        lines.append(
+            f"[{start:.1f}-{end:.1f}s] {speaker} ({language}): "
+            f"{text[:500]} [confidence: {confidence}]"
+        )
+    return "\n".join(lines)[:max_chars]
+
+
 def plan(src, platform):
     """Build narration from the full chronological video observations, with public plot as secondary context."""
     ctx = f'{src["title"]} ({src["year"]}, {src["category"]}; video recap style: {src.get("recap_style", "mixed")})'
@@ -150,19 +179,9 @@ def plan(src, platform):
     secs = [("Hook and introduction", intro_facts[:4000], "intro")]
     if audio_notes:
         secs.append(("Original audio, dialogue and sound cues", audio_notes, "extra"))
-    transcript = src.get("video_audio_transcript", [])
-    if isinstance(transcript, list) and transcript:
-        transcript_lines = []
-        for utterance in transcript[:300]:
-            if not isinstance(utterance, dict) or not str(utterance.get("text", "")).strip():
-                continue
-            transcript_lines.append(
-                f"[{float(utterance.get('start', 0)):.1f}-{float(utterance.get('end', 0)):.1f}s] "
-                f"{utterance.get('speaker', 'unknown')} ({utterance.get('language', 'unknown')}): "
-                f"{utterance.get('text', '')} [confidence: {utterance.get('confidence', 'low')}]"
-            )
-        if transcript_lines:
-            secs.append(("Original spoken dialogue transcript (timestamped; primary evidence)", "\n".join(transcript_lines)[:12000], "extra"))
+    transcript_context = _format_audio_transcript(src.get("video_audio_transcript", []))
+    if transcript_context:
+        secs.append(("Original spoken dialogue transcript (timestamped; primary evidence)", transcript_context, "extra"))
     character_profiles = json.dumps(src.get("video_characters", []), ensure_ascii=False)[:4500]
     if character_profiles not in ("[]", "null", ""):
         secs.append(("Character profiles, relationships and motivations observed in the video", character_profiles, "extra"))
