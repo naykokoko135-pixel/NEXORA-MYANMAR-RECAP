@@ -36,8 +36,16 @@ def _normalise_lead(item: dict, provider: str) -> dict | None:
     return lead
 
 
-def _add_leads(target: list[dict], seen: set[str], items, provider: str, limit: int = 20):
+def _add_leads(target: list[dict], seen: set[str], items, provider: str, limit: int = 6):
+    """Append up to limit new leads from this provider call.
+
+    The limit is per provider call, not an absolute target-list length; using
+    the global list length here starved later providers after Google filled it.
+    """
+    added = 0
     for item in items or []:
+        if added >= limit:
+            break
         lead = _normalise_lead(item, provider)
         if not lead:
             continue
@@ -46,8 +54,7 @@ def _add_leads(target: list[dict], seen: set[str], items, provider: str, limit: 
             continue
         seen.add(key)
         target.append(lead)
-        if len(target) >= limit:
-            break
+        added += 1
 
 
 def discover_and_download_licensed_source(query: str, output_dir: str | Path, alternate_titles: list[str] | None = None) -> tuple[Path, dict, str]:
@@ -77,7 +84,7 @@ def discover_and_download_licensed_source(query: str, output_dir: str | Path, al
         for search_term in [clean_query, *aliases[:2]]:
             found = search_google(search_term + " video", 5)
             google_providers.append(found.get("provider", "Google"))
-            _add_leads(discovery_results, seen_urls, found.get("results", []), "Google Search")
+            _add_leads(discovery_results, seen_urls, found.get("results", []), "Google Search", limit=2)
         failures.append(f"Google Search: {sum(1 for x in discovery_results if 'Google' in x.get('source', ''))} ခုတွေ့ရှိ (Link သာ၊ Download ခွင့်မရှိ)")
     except Exception as exc:
         failures.append("Google Search: " + type(exc).__name__)
