@@ -68,7 +68,7 @@ async def run(a):
         pid = (await r.json())["id"]
         fd = FormData()
         fd.add_field("title", "E2E Upload Test")
-        fd.add_field("file", src.read_bytes(), filename=src.name, content_type="video/mp4")  # NOTE: no rights checkbox sent on purpose
+        fd.add_field("file", src.read_bytes(), filename=src.name, content_type="video/mp4")
         r = await client.post(f"/api/projects/{pid}/video-source", headers=h, data=fd)
         report["upload"] = {"status": r.status, "body": await r.json()}
         assert r.status == 201, report["upload"]
