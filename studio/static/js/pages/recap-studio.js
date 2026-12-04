@@ -74,7 +74,7 @@ export default async function page(ctx) {
         const leads = Array.isArray(err?.discovery_results) ? err.discovery_results.slice(0, 20) : [];
         const leadItems = leads.map((item) => {
           const url = String(item.url || '');
-          const safeUrl = /^https?:\\/\\//i.test(url) ? url : '';
+          const safeUrl = /^https?:\/\//i.test(url) ? url : '';
           const title = item.matched_title || item.title || 'Video source';
           return h('li', { class: 'list-item' },
             h('div', { class: 'grow' },
