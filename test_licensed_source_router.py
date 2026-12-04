@@ -115,3 +115,32 @@ def test_no_licensed_match_preserves_google_discovery_leads(tmp_path):
             assert exc.discovery_results[0]["download_enabled"] is False
         else:
             raise AssertionError("Expected no-match error")
+
+
+def test_google_results_do_not_starve_later_video_providers(tmp_path):
+    def leads(prefix, count):
+        return [
+            {"title": f"{prefix} candidate {i}", "url": f"https://{prefix.lower().replace(' ', '-')}.example/{i}", "source": prefix}
+            for i in range(count)
+        ]
+
+    with (
+        patch("google_search_discovery.search_google", return_value={"status": "ok", "provider": "Google CSE", "results": leads("Google", 10)}),
+        patch("clip_source_finder.search_licensed_video", return_value=leads("Commons", 10)),
+        patch("licensed_video_pipeline.choose_matching_source", return_value=None),
+        patch("internet_archive_video_finder.search_internet_archive_licensed_video", return_value=leads("Archive", 10)),
+        patch("europeana_video_finder.search_europeana_licensed_video", return_value=leads("Europeana", 10)),
+        patch("youtube_cc_finder.search_youtube_cc_videos", return_value=leads("YouTube", 10)),
+    ):
+        try:
+            discover_and_download_licensed_source("Missing Film", tmp_path)
+        except LicensedSourceRouterError as exc:
+            sources = {item["source"] for item in exc.discovery_results}
+            assert "Google" in sources
+            assert "Commons" in sources
+            assert "Archive" in sources
+            assert "Europeana" in sources
+            assert "YouTube" in sources
+            assert len(exc.discovery_results) == 26
+        else:
+            raise AssertionError("Expected no licensed full-video match")
