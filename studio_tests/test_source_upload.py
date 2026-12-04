@@ -45,16 +45,24 @@ class SourceUploadTests(ApiBase):
         await super().asyncTearDown()
 
     async def up(self, data, **kw):
-        kw.setdefault("declaration", "yes")
         return await self.post(f"/api/projects/{self.pid}/video-source", data=form(data, **kw))
 
-    async def test_upload_without_rights_attestation_is_blocked(self):
-        r = await self.post(f"/api/projects/{self.pid}/video-source", data=form(self.good))
-        body = await r.json()
-        self.assertEqual((r.status, body["code"]), (400, "rights_attestation_required"))
-        self.assertIsNone(video_recap.source_for_project(self.pid))
+    async def test_upload_without_checkbox_is_accepted_and_unverified(self):
+        r = await self.up(self.good)
+        self.assertEqual(r.status, 201, await r.text())
+        meta = video_recap.source_for_project(self.pid)
+        self.assertTrue(Path(meta["path"]).is_file())
+        self.assertFalse(meta["rights_declaration"])
+        self.assertEqual(meta["rights_basis"], "user_provided")
+        self.assertFalse(meta["rights_verified"])
+        self.assertFalse(meta["license_metadata_verified"])
+        self.assertIn("not independently verified", meta["license"])
+        meta, path = video_recap.require_source(self.pid, core.DATA_DIR)
+        self.assertIn(f"{self.pid}", str(path))
+        st = await (await self.client.get(f"/api/projects/{self.pid}/video-source")).json()
+        self.assertTrue(st["ready"])
 
-    async def test_valid_upload_records_attestation_without_claiming_independent_verification(self):
+    async def test_valid_upload_records_unverified_status(self):
         r = await self.up(self.good)
         self.assertEqual(r.status, 201, await r.text())
         meta = video_recap.source_for_project(self.pid)
@@ -69,10 +77,10 @@ class SourceUploadTests(ApiBase):
         st = await (await self.client.get(f"/api/projects/{self.pid}/video-source")).json()
         self.assertTrue(st["ready"])
 
-    async def test_acknowledgement_is_recorded_and_webm_mov_accepted(self):
-        r = await self.up(self.good, declaration="yes")
+    async def test_webm_mov_accepted_without_declaration(self):
+        r = await self.up(self.good)
         self.assertEqual(r.status, 201)
-        self.assertTrue(video_recap.source_for_project(self.pid)["rights_declaration"])
+        self.assertFalse(video_recap.source_for_project(self.pid)["rights_declaration"])
         webm = make_video(Path(self.tmp.name) / "t.webm")
         r = await self.up(webm, filename="t.webm", ctype="video/webm")
         self.assertEqual(r.status, 201, await r.text())
