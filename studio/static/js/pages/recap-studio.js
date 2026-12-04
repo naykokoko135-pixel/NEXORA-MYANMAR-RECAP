@@ -75,8 +75,8 @@ export default async function page(ctx) {
         const leadItems = leads.map((item) => {
           const url = String(item.url || '');
           const safeUrl = /^https?:\/\//i.test(url) ? url : '';
-          const title = String(item.matched_title || item.title || 'Video source').replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ').replace(/\\s+/g, ' ').trim();
-          const snippet = String(item.snippet || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ').replace(/&amp;/gi, '&').replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/\\s+/g, ' ').trim();
+          const title = String(item.matched_title || item.title || 'Video source').replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ').replace(/\s+/g, ' ').trim();
+          const snippet = String(item.snippet || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ').replace(/&amp;/gi, '&').replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/\s+/g, ' ').trim();
           return h('li', { class: 'list-item discovery-result' },
             h('div', { class: 'grow' },
               h('b', {}, title),
