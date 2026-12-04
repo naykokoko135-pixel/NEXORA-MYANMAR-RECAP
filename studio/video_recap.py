@@ -461,6 +461,9 @@ def analyse(path, title, workdir):
         all_story.extend(_list(data.get("story_sequence")))
         if data.get("audio_notes"):
             all_audio.append(str(data["audio_notes"]))
+        status_value = str(data.get("audio_speech_status", "") or "").strip().lower()
+        if status_value in ("speech_present", "no_intelligible_speech", "uncertain"):
+            all_audio_speech_status.append(status_value)
         for utterance in _list(data.get("audio_transcript")):
             if not isinstance(utterance, dict):
                 continue
