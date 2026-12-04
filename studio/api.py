@@ -403,7 +403,9 @@ def _auto_discover_project(platform: str) -> dict:
                         "license": str(source_meta.get("license") or "Unverified license")[:120],
                         "attribution": attribution, "source_url": source_url,
                         "attribution_required": str(source_meta.get("license") or "").upper().startswith("CC BY"),
-                        "rights_declaration": True, "source_provider": provider, **probe,
+                        "rights_declaration": False, "rights_basis": "server_license_metadata",
+                        "license_metadata_verified": True, "rights_verified": False,
+                        "source_provider": provider, **probe,
                     }
                     store.write_json_file(pid, "source_video", "source_video.json", record, probe["duration"])
                     store.save_file(pid, "source_video_media", final_path, probe["duration"])
