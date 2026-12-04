@@ -62,6 +62,7 @@ class SourceUploadTests(ApiBase):
         self.assertTrue(meta["rights_declaration"])
         self.assertEqual(meta["rights_basis"], "uploader_attestation")
         self.assertFalse(meta["rights_verified"])
+        self.assertFalse(meta["license_metadata_verified"])
         self.assertIn("not independently verified", meta["license"])
         meta, path = video_recap.require_source(self.pid, core.DATA_DIR)
         self.assertIn(f"{self.pid}", str(path))
