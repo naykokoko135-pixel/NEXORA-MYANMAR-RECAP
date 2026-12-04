@@ -38,7 +38,7 @@ jobs:
           python -m studio.e2e_upload_acceptance --platform tiktok --out "$RUNNER_TEMP/nexora-e2e" --timeout 1800
       - name: Verify exported MP4 with ffprobe
         run: |
-          test -s "$RUNNER_TEMP/nexora-e2e/tiktok_rec ap_e2e.mp4" 2>/dev/null || test -s "$RUNNER_TEMP/nexora-e2e/tiktok_recap_e2e.mp4"
+          test -s "$RUNNER_TEMP/nexora-e2e/tiktok_recap_e2e.mp4"
           ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -of json "$RUNNER_TEMP/nexora-e2e/tiktok_recap_e2e.mp4"
           ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of json "$RUNNER_TEMP/nexora-e2e/tiktok_recap_e2e.mp4"
       - uses: actions/upload-artifact@v4
