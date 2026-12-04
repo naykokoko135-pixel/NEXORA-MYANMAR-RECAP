@@ -266,7 +266,8 @@ Return strict JSON only with this schema:
 "story_sequence":["ordered event 1","ordered event 2"],
 "recap_style":"action|mystery|romance|drama|horror|comedy|adventure|mixed",
 "visual_medium":"live_action|anime|2d_cartoon|3d_animation|mixed|unknown",
-"audio_notes":"music, effects, spoken language, dialogue audibility and notable audio cues",\n"audio_speech_status":"speech_present|no_intelligible_speech|uncertain"}}
+"audio_notes":"music, effects, spoken language, dialogue audibility and notable audio cues",
+"audio_speech_status":"speech_present|no_intelligible_speech|uncertain"}}
 Use source timestamps in seconds. Include as many meaningful scenes as possible (target 20-40 for this analysis segment), merge only repetitive shots, and cover the full beginning, middle and ending. importance must be integer 1-5."""
         response = _gemini_request("POST", f"{GEMINI_FILES}/v1beta/models/{model}:generateContent", key, model, what="Full-video understanding",
                                    headers={"x-goog-api-key": key},
@@ -433,10 +434,12 @@ def analyse(path, title, workdir):
             chunks.append((chunk, offset, actual_start, offset + length, chunk_meta))
             offset += length
             part += 1
-    all_scenes, all_summaries, all_characters, all_story, all_audio, all_transcripts, all_styles, all_media, all_title_matches, all_title_evidence, all_audio_speech_status = [], [], [], [], [], [], [], [], [], [], []\n    used_mock_analysis = False
+    all_scenes, all_summaries, all_characters, all_story, all_audio, all_transcripts, all_styles, all_media, all_title_matches, all_title_evidence, all_audio_speech_status = [], [], [], [], [], [], [], [], [], [], []
+    used_mock_analysis = False
     for index, (chunk_path, nominal_start, actual_start, nominal_end, chunk_meta) in enumerate(chunks):
         try:
-            data, _remote_name = _analyse_entire_video(chunk_path, f"{title} (video segment {index + 1}/{len(chunks)})", chunk_meta)\n            used_mock_analysis = used_mock_analysis or _remote_name == "mock"
+            data, _remote_name = _analyse_entire_video(chunk_path, f"{title} (video segment {index + 1}/{len(chunks)})", chunk_meta)
+            used_mock_analysis = used_mock_analysis or _remote_name == "mock"
         finally:
             if chunk_path != Path(path):
                 chunk_path.unlink(missing_ok=True)
