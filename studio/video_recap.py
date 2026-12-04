@@ -337,6 +337,25 @@ def _previous_keyframe_time(path, offset):
     raise VideoSourceError(f"No seek keyframe was found near source timestamp {offset:.1f}s")
 
 
+def _valid_audio_time_range(row, duration):
+    """Return whether an utterance has finite, ordered timestamps inside the source video."""
+    try:
+        start = float(row.get("start"))
+        end = float(row.get("end"))
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return (
+        start >= 0
+        and end > start
+        and start < float(duration)
+        and end <= float(duration) + 1.0
+        and start == start
+        and end == end
+        and abs(start) != float("inf")
+        and abs(end) != float("inf")
+    )
+
+
 def analyse(path, title, workdir):
     meta = probe(path)
     workdir = Path(workdir)
@@ -443,6 +462,32 @@ def analyse(path, title, workdir):
             "visual_medium": merged_media,
             "title_match": "no" if "no" in all_title_matches else ("yes" if all_title_matches and all(x == "yes" for x in all_title_matches) else "uncertain"),
             "title_evidence": " | ".join(all_title_evidence)[:2000]}
+    # A source video with an audio stream must not silently proceed to recap if
+    # Gemini failed to transcribe speech and also failed to explicitly verify
+    # that the soundtrack contains no intelligible speech.
+    transcript = data.get("audio_transcript", [])
+    valid_utterances = [
+        row for row in transcript
+        if isinstance(row, dict)
+        and str(row.get("text", "") or "").strip()
+        and _valid_audio_time_range(row, meta["duration"])
+    ] if isinstance(transcript, list) else []
+    audio_notes_lower = str(data.get("audio_notes", "") or "").lower()
+    no_speech_markers = (
+        "no intelligible speech", "no spoken dialogue", "no dialogue is present",
+        "no speech detected", "no audible speech", "no spoken words",
+        "speech is absent", "only instrumental music", "only music and sound effects",
+        "music and sound effects only",
+    )
+    explicitly_no_speech = any(marker in audio_notes_lower for marker in no_speech_markers)
+    if meta.get("has_audio") and not valid_utterances and not explicitly_no_speech:
+        raise VideoSourceError(
+            "Original audio verification incomplete: the AI returned no timestamped spoken-dialogue transcript "
+            "and did not explicitly confirm that the source contains no intelligible speech. "
+            "Recap generation was stopped to avoid inventing dialogue. Retry source-audio analysis."
+        )
+    data["audio_transcript"] = valid_utterances
+
     clean = []
     for row in data.get("scenes", []):
         try:
