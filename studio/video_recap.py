@@ -256,16 +256,17 @@ Do not rely on posters, external plot summaries, assumptions or invented events.
 when names are not spoken or verifiable, use consistent visual descriptions instead of guessing names.
 Describe what each important character does, why the visible action matters, the emotional tone, setting, key dialogue (brief paraphrase, not long quotes),
 story turning points, and transitions between scenes. Distinguish clearly between directly visible/audible facts and uncertain interpretation.
+AUDIO IS A REQUIRED FIRST-CLASS SOURCE: actively listen to the original soundtrack, identify spoken language(s), transcribe every intelligible spoken line in chronological order with source timestamps, and distinguish character dialogue from narration, background music and sound effects. Identify speakers by name only when actually spoken or verified; otherwise use a stable voice/character description. Do not invent unclear words: mark [inaudible] and lower confidence. Preserve short dialogue meaning faithfully.
+For each scene, record audible dialogue and whether speech is present. If there is genuinely no intelligible speech, say so explicitly in audio_notes and return an empty transcript.
 Return strict JSON only with this schema:
-{{"title_match":"yes|no|uncertain","title_evidence":"brief evidence for whether the video matches the requested title",
-"overall_summary":"chronological summary of the actual video","characters":[{{"label":"stable visible identity","role":"role supported by footage","motivation":"explicitly supported or cautious inference; otherwise unknown","evidence":"how identified"}}],
-"scenes":[{{"start":0.0,"end":20.0,"description":"what happens in this exact interval","characters":["..."],
-"actions":["..."],"dialogue":"brief paraphrase of audible dialogue or empty","setting":"...","mood":"...",
-"importance":1,"certainty":"high|medium|low"}}],
+{{"title_match":"yes|no|uncertain","title_evidence":"brief evidence",
+"overall_summary":"chronological summary","characters":[{{"label":"stable visible identity","role":"supported role","motivation":"supported or unknown","evidence":"how identified"}}],
+"scenes":[{{"start":0.0,"end":20.0,"description":"what happens","characters":["..."],"actions":["..."],"dialogue":"brief paraphrase of audible dialogue or empty","setting":"...","mood":"...","importance":1,"certainty":"high|medium|low"}}],
+"audio_transcript":[{{"start":1.2,"end":3.8,"speaker":"stable voice/character label or unknown","language":"language name or unknown","text":"exact intelligible short utterance; [inaudible] if unclear","kind":"character_dialogue|narration|background_voice","confidence":"high|medium|low"}}],
 "story_sequence":["ordered event 1","ordered event 2"],
-"recap_style":"best-fit style such as action, mystery, romance, drama, horror, comedy, adventure, mixed",
+"recap_style":"action|mystery|romance|drama|horror|comedy|adventure|mixed",
 "visual_medium":"live_action|anime|2d_cartoon|3d_animation|mixed|unknown",
-"audio_notes":"music, effects, spoken language and notable audio cues"}}
+"audio_notes":"music, effects, spoken language, dialogue audibility and notable audio cues"}}
 Use source timestamps in seconds. Include as many meaningful scenes as possible (target 20-40 for this analysis segment), merge only repetitive shots, and cover the full beginning, middle and ending. importance must be integer 1-5."""
         response = _gemini_request("POST", f"{GEMINI_FILES}/v1beta/models/{model}:generateContent", key, model, what="Full-video understanding",
                                    headers={"x-goog-api-key": key},
@@ -382,7 +383,7 @@ def analyse(path, title, workdir):
             chunks.append((chunk, offset, actual_start, offset + length, chunk_meta))
             offset += length
             part += 1
-    all_scenes, all_summaries, all_characters, all_story, all_audio, all_styles, all_media, all_title_matches, all_title_evidence = [], [], [], [], [], [], [], [], []
+    all_scenes, all_summaries, all_characters, all_story, all_audio, all_transcripts, all_styles, all_media, all_title_matches, all_title_evidence = [], [], [], [], [], [], [], [], [], []
     for index, (chunk_path, nominal_start, actual_start, nominal_end, chunk_meta) in enumerate(chunks):
         try:
             data, _remote_name = _analyse_entire_video(chunk_path, f"{title} (video segment {index + 1}/{len(chunks)})", chunk_meta)
@@ -407,6 +408,25 @@ def analyse(path, title, workdir):
         all_story.extend(_list(data.get("story_sequence")))
         if data.get("audio_notes"):
             all_audio.append(str(data["audio_notes"]))
+        for utterance in _list(data.get("audio_transcript")):
+            if not isinstance(utterance, dict):
+                continue
+            try:
+                utterance_start = float(utterance.get("start"))
+                utterance_end = float(utterance.get("end"))
+            except (TypeError, ValueError):
+                continue
+            if utterance_end <= utterance_start or utterance_start < 0:
+                continue
+            all_transcripts.append({
+                "start": round(utterance_start + actual_start, 2),
+                "end": round(utterance_end + actual_start, 2),
+                "speaker": str(utterance.get("speaker", "unknown"))[:100],
+                "language": str(utterance.get("language", "unknown"))[:40],
+                "text": str(utterance.get("text", ""))[:500],
+                "kind": str(utterance.get("kind", "character_dialogue"))[:40],
+                "confidence": str(utterance.get("confidence", "low"))[:12],
+            })
         if data.get("recap_style"):
             all_styles.append(str(data["recap_style"]))
         if data.get("visual_medium"):
@@ -418,7 +438,7 @@ def analyse(path, title, workdir):
     known_media = {x for x in all_media if x != "unknown"}
     merged_media = "unknown" if not known_media else (next(iter(known_media)) if len(known_media) == 1 else "mixed")
     data = {"scenes": all_scenes, "overall_summary": " ".join(all_summaries),
-            "characters": all_characters, "story_sequence": all_story, "audio_notes": " ".join(all_audio),
+            "characters": all_characters, "story_sequence": all_story, "audio_notes": " ".join(all_audio), "audio_transcript": sorted(all_transcripts, key=lambda x: x["start"]),
             "recap_style": all_styles[0] if all_styles and len(set(all_styles)) == 1 else "mixed",
             "visual_medium": merged_media,
             "title_match": "no" if "no" in all_title_matches else ("yes" if all_title_matches and all(x == "yes" for x in all_title_matches) else "uncertain"),
@@ -477,7 +497,7 @@ def analyse(path, title, workdir):
             "visual_medium": _normalise_medium(data.get("visual_medium", "unknown")),
             "title_match": str(data.get("title_match", "uncertain"))[:20],
             "title_evidence": str(data.get("title_evidence", ""))[:2000],
-            "audio_notes": str(data.get("audio_notes", ""))[:1200], "remote_file_deleted": True,
+            "audio_notes": str(data.get("audio_notes", ""))[:2400], "audio_transcript": data.get("audio_transcript", [])[:500], "remote_file_deleted": True,
             "analysis_segments": len(chunks), "analysis_method": "Gemini full-video multimodal visual and audio analysis"}
 
 

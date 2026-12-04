@@ -207,7 +207,8 @@ def stage_research(ctx: Ctx):
     src["recap_style"] = analysis.get("recap_style", "mixed")
     src["visual_medium"] = analysis.get("visual_medium", "unknown")
     src["video_summary"] = str(analysis.get("overall_summary", ""))[:2500]
-    src["video_audio_notes"] = str(analysis.get("audio_notes", ""))[:1200]
+    src["video_audio_notes"] = str(analysis.get("audio_notes", ""))[:2400]
+    src["video_audio_transcript"] = analysis.get("audio_transcript", [])
     src["video_analysis_ready"] = True
     src["video_story_notes"] = analysis.get("story_notes", "")
     src["source_video_url"] = source_meta.get("source_url", "")

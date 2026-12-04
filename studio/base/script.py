@@ -150,6 +150,19 @@ def plan(src, platform):
     secs = [("Hook and introduction", intro_facts[:4000], "intro")]
     if audio_notes:
         secs.append(("Original audio, dialogue and sound cues", audio_notes, "extra"))
+    transcript = src.get("video_audio_transcript", [])
+    if isinstance(transcript, list) and transcript:
+        transcript_lines = []
+        for utterance in transcript[:300]:
+            if not isinstance(utterance, dict) or not str(utterance.get("text", "")).strip():
+                continue
+            transcript_lines.append(
+                f"[{float(utterance.get('start', 0)):.1f}-{float(utterance.get('end', 0)):.1f}s] "
+                f"{utterance.get('speaker', 'unknown')} ({utterance.get('language', 'unknown')}): "
+                f"{utterance.get('text', '')} [confidence: {utterance.get('confidence', 'low')}]"
+            )
+        if transcript_lines:
+            secs.append(("Original spoken dialogue transcript (timestamped; primary evidence)", "\n".join(transcript_lines)[:12000], "extra"))
     character_profiles = json.dumps(src.get("video_characters", []), ensure_ascii=False)[:4500]
     if character_profiles not in ("[]", "null", ""):
         secs.append(("Character profiles, relationships and motivations observed in the video", character_profiles, "extra"))
