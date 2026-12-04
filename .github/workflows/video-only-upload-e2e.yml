@@ -36,8 +36,9 @@ jobs:
       - name: Find and download a real public-domain animated source from Commons
         run: |
           mkdir -p "$RUNNER_TEMP/nexora-e2e"
-          python - <<'PY'
+          E2E_OUT="$RUNNER_TEMP/nexora-e2e" python - <<'PY'
           import json
+          import os
           from pathlib import Path
           from clip_source_finder import search_licensed_video
           from licensed_video_pipeline import choose_matching_source, download_licensed_source
@@ -49,7 +50,7 @@ jobs:
               raise SystemExit("No exact-title reusable Commons video was found")
           if str(source.get("license", "")).casefold() != "public domain":
               raise SystemExit("Commons source did not report Public domain")
-          out = Path("$RUNNER_TEMP/nexora-e2e/licensed_source.webm")
+          out = Path(os.environ["E2E_OUT"]) / "licensed_source.webm"
           path = download_licensed_source(source, out)
           if not path.is_file() or path.stat().st_size < 100_000:
               raise SystemExit("Downloaded Commons source is missing or unexpectedly small")
