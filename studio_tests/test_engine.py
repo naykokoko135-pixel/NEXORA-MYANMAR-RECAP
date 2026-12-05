@@ -418,10 +418,15 @@ class RealPipelineTests(EngineBase):
                  "en": f"The character moves through scene {i + 1}.", "sec": i} for i in range(30)]
         store.write_json_file(p["id"], "cues", "cues.json", {"cues": cues, "duration": 60.0})
         timeline = pipeline.build_scenes(p["id"])
-        starts = [round(sc["video_start"], 2) for sc in timeline["scenes"]]
+        narration_scenes = [sc for sc in timeline["scenes"] if not sc.get("source_continuation")]
+        starts = [round(sc["video_start"], 2) for sc in narration_scenes]
         self.assertEqual(len(starts), 30)
         self.assertGreater(len(set(starts)), 20, starts)
         self.assertTrue(all(a < b for a, b in zip(starts, starts[1:])), starts)
+        # Remaining scenes intentionally continue unique source footage so the export
+        # follows the source runtime even when narration ends earlier.
+        self.assertTrue(any(sc.get("source_continuation") for sc in timeline["scenes"]))
+        self.assertAlmostEqual(timeline["total"], 180.0 * 0.98)
 
     def test_full_pipeline_produces_verified_mp4_and_files(self):
         import os
