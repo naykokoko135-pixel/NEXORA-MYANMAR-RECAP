@@ -322,7 +322,7 @@ def factcheck(items, facts):
 
 
 def effective_target_minutes(platform, configured=None, source_limited=False):
-    """Use a safe generation buffer for TikTok; final measured audio remains capped at 4–7 min."""
+    """Use a safe generation buffer; source-backed exports follow the actual source duration."""
     limits = config.PLATFORMS[platform]
     target = float(configured if configured is not None else (0.5 if source_limited else limits["target"]))
     if platform == "tiktok":
