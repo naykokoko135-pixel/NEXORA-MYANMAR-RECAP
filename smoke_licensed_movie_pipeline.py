@@ -20,8 +20,7 @@ from tts_builder import synthesize_burmese_speech_with_srt
 OUTPUT = Path("licensed-movie-smoke-artifacts")
 TITLE = "Big Buck Bunny"
 NARRATION = (
-    "ယုန်လေးတစ်ကောင်ဟာ တောအုပ်ထဲမှာ အေးချမ်းစွာ နေနေပါတယ်။ "
-    "ဒါပေမဲ့ ရှဉ့်လေးတွေက သူ့ကို စနောက်ဖို့ ရောက်လာကြပါတယ်။"
+    "ယုန်လေးဟာ တောအုပ်ထဲမှာ အေးချမ်းစွာ နေထိုင်ပါတယ်။"
 )
 
 
