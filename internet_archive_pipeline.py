@@ -45,7 +45,7 @@ def download_internet_archive_source(source: dict, output_dir: str | Path) -> Pa
     if not file_info:
         raise InternetArchiveRenderError("MP4/MOV/M4V/WEBM Original Video မရှိပါ။")
     filename = str(file_info.get("name") or "")
-    if not filename or filename in {".", ".."} or "/" in filename or "\\\\" in filename:
+    if not filename or filename in {".", ".."} or "/" in filename or "\\" in filename:
         raise InternetArchiveRenderError("Internet Archive ဖိုင်အမည် မလုံခြုံပါ။")
     try:
         declared_size = int(file_info.get("size") or 0)
