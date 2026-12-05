@@ -40,6 +40,17 @@ class InternetArchivePipelineTests(unittest.TestCase):
             with self.assertRaises(InternetArchiveRenderError):
                 download_internet_archive_source(source, temp)
 
+
+    def test_rejects_backslash_in_archive_filename(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = {
+                "identifier": "open-film-123",
+                "license_uri": "https://creativecommons.org/publicdomain/mark/1.0/",
+                "files": [{"name": r"..\\escape.mp4", "size": 1000}],
+            }
+            with self.assertRaises(InternetArchiveRenderError):
+                download_internet_archive_source(source, temp)
+
     def test_preview_requires_valid_timestamped_srt(self):
         with tempfile.TemporaryDirectory() as temp:
             source = {
