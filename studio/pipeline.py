@@ -330,9 +330,9 @@ def _source_voice_cap(source_minutes: float, platform_max: float) -> float:
 def _voice_duration_limits(source_minutes: float, requested_minutes: float, platform_min: float, platform_max: float) -> tuple[float, float]:
     """Allow a small synthesis tolerance while keeping narration close to the source's full duration."""
     source_cap = _source_voice_cap(source_minutes, platform_max)
-    # Allow at most 30 seconds of shortfall for long sources, or 10% for very short clips.
-    minimum = max(0.5, source_cap - min(0.5, source_cap * 0.10))
-    return minimum, source_cap
+    # Narration may be shorter than the source; the renderer continues with unique source footage
+    # and the original soundtrack instead of rejecting or looping the clip.
+    return 0.5, source_cap
 
 
 def stage_script(ctx: Ctx):
@@ -409,7 +409,7 @@ def stage_voice(ctx: Ctx):
     if source_minutes:
         requested_target = float(ctx.cfg.get("target_min", P["min"]))
         P["min"], P["max"] = _voice_duration_limits(source_minutes, requested_target, float(P["min"]), float(P["max"]))
-        P["output_min"] = P["min"]
+        P["output_min"] = 0.5
     vs = settings.voice_settings()
     pdir, wd = store.project_path(ctx.pid), core.work_dir(ctx.pid) / "tts"
     out_mp3, out_wav = pdir / "narration.mp3", (pdir / "narration.wav") if ctx.cfg.get("export_wav") else None
@@ -527,14 +527,25 @@ def build_scenes(pid: int) -> dict:
     titles = [x["title"] for x in (doc or {}).get("sections", [])]
     source_duration = float(analysis["video"]["duration"])
     total_narration = max(0.1, scenes[-1]["end"] if scenes else 0.1)
-    if total_narration > source_duration * 1.05:
-        raise StageError("Narration is longer than the uploaded source video. Refusing to loop or repeat scenes; shorten the narration or upload the complete source.", recoverable=False)
+    export_duration = max(0.5, source_duration * 0.98)
+    if total_narration > export_duration:
+        raise StageError("Narration is longer than the usable source-video duration. Shorten the narration; source footage will never be looped.", recoverable=False)
+    # Continue with unique source footage after narration ends. This preserves the source's
+    # available runtime while the original soundtrack remains audible beneath/after narration.
+    if export_duration - total_narration > 0.25:
+        cursor = total_narration
+        while cursor < export_duration - 0.05:
+            end = min(export_duration, cursor + SCENE_MAX_S)
+            scenes.append({"start": cursor, "end": end, "my": "", "en": "Original source footage continuation",
+                           "sec": max(0, len(titles) - 1), "source_continuation": True})
+            cursor = end
+    total_export = scenes[-1]["end"] if scenes else export_duration
     last_video_start = -1.0
     last_video_time = -1.0
     for i, sc in enumerate(scenes):
         sc["section"] = sc.pop("sec", 0)
         sc["label"] = titles[sc["section"]] if sc["section"] < len(titles) else ""
-        expected_time = (sc["start"] / total_narration) * source_duration
+        expected_time = (sc["start"] / total_export) * source_duration
         # Bring original spoken dialogue into the visual-match query as well as the narration cue.
         # This lets the selector prefer footage whose observed dialogue/action fits what is being discussed.
         transcript = analysis.get("audio_transcript") or []
@@ -561,7 +572,8 @@ def build_scenes(pid: int) -> dict:
         last_video_start = sc["video_start"]
         sc["video_observation"] = chosen.get("description", "")[:240]
         sc["i"] = i
-    return {"scenes": scenes, "total": scenes[-1]["end"] if scenes else 0.0, "has_scenes": bool(scenes), "media_mode": "video_only"}
+    return {"scenes": scenes, "total": total_export, "source_duration": source_duration, "narration_duration": total_narration,
+            "has_scenes": bool(scenes), "media_mode": "video_only"}
 
 
 def stage_timeline(ctx: Ctx):
@@ -695,7 +707,8 @@ def stage_qc(ctx: Ctx):
     W, H = core.output_size(ctx.cfg["format"], ctx.cfg["resolution"])
     src_min = float(((store.read_json_file(ctx.pid, "video_analysis") or {}).get("video") or {}).get("duration", 0) or 0) / 60.0
     source_limited = bool(src_min and src_min * 0.65 < float(ctx.cfg["target_min"]))  # same rule stage_script uses to cap narration
-    q = qcx.check_video(v, ctx.platform, W, H, expect_duration=cd["duration"] if cd else None, source_limited=source_limited)
+    expected_video_duration = float((tl or {}).get("total") or (cd or {}).get("duration") or 0) or None
+    q = qcx.check_video(v, ctx.platform, W, H, expect_duration=expected_video_duration, source_limited=source_limited)
     sc = qcx.check_script((script_doc(ctx.pid) or {}).get("sections", []), ctx.platform)
     report = {"video": q, "script": sc, "checked": time.time()}
     store.write_json_file(ctx.pid, "qc", "qc.json", report)
