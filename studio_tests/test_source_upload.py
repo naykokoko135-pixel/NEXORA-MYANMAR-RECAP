@@ -135,26 +135,29 @@ class SourceResolutionTests(ApiBase):
         job = {"id": 0, "stage": "research"}
         return pipeline.Ctx(job, self.pid, lambda: None)
 
-    async def test_not_attached_message_is_specific_and_has_no_license_wording(self):
-        with self.assertRaises(pipeline.StageError) as cm:
-            pipeline.stage_research(self.ctx())
-        msg = str(cm.exception)
-        self.assertIn("No source video is attached", msg)
-        self.assertNotIn("owned/licensed", msg)
+    async def test_not_attached_triggers_automatic_discovery_without_upload_prompt(self):
+        from unittest.mock import patch
+        with patch("studio.auto_source.attach_project_source", side_effect=RuntimeError("No permitted moving video found")) as discover:
+            with self.assertRaises(pipeline.StageError) as cm:
+                pipeline.stage_research(self.ctx())
+        discover.assert_called_once_with(self.pid)
+        self.assertIn("Automatic video discovery could not find", str(cm.exception))
+        self.assertNotIn("Upload one in Recap Studio", str(cm.exception))
         self.assertFalse(cm.exception.recoverable)
 
-    async def test_file_gone_after_restart_explains_ephemeral_disk(self):
+    async def test_missing_previous_source_retries_automatic_discovery(self):
+        from unittest.mock import patch
         self.assertEqual((await self.post(f"/api/projects/{self.pid}/video-source", data=form(self.data, declaration="yes"))).status, 201)
         meta = video_recap.source_for_project(self.pid)
         Path(meta["path"]).unlink()
-        with self.assertRaises(pipeline.StageError) as cm:
-            pipeline.stage_research(self.ctx())
-        self.assertIn("no longer on the server", str(cm.exception))
-        self.assertIn("NEXORA_MEDIA_S3", str(cm.exception))
+        with patch("studio.auto_source.attach_project_source", side_effect=RuntimeError("No permitted moving video found")) as discover:
+            with self.assertRaises(pipeline.StageError) as cm:
+                pipeline.stage_research(self.ctx())
+        discover.assert_called_once_with(self.pid)
+        self.assertIn("Automatic video discovery could not find", str(cm.exception))
         with self.assertRaises(video_recap.SourceMissing) as sm:
             video_recap.require_source(self.pid, core.DATA_DIR)
         self.assertEqual(sm.exception.code, "file_missing")
-
     async def test_stale_recorded_path_is_recovered_from_project_folder(self):
         self.assertEqual((await self.post(f"/api/projects/{self.pid}/video-source", data=form(self.data, declaration="yes"))).status, 201)
         rec = store.read_json_file(self.pid, "source_video")
