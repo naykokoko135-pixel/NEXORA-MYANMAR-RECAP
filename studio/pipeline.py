@@ -313,10 +313,31 @@ def _remove_exact_duplicate_script_sentences(sections):
     return cleaned, removed
 
 
+def _source_target_minutes(source_minutes: float, requested_minutes: float) -> float:
+    """Keep a small edit buffer while allowing 25-minute recaps from 28-minute feature sources."""
+    if source_minutes <= 0:
+        return float(requested_minutes)
+    return min(float(requested_minutes), max(0.5, float(source_minutes) * 0.95))
+
+
+def _source_voice_cap(source_minutes: float, platform_max: float) -> float:
+    """Allow narration to use nearly the full source duration without permitting scene looping."""
+    if source_minutes <= 0:
+        return float(platform_max)
+    return min(float(platform_max), max(0.5, float(source_minutes) * 0.98))
+
+
+def _voice_duration_limits(source_minutes: float, requested_minutes: float, platform_min: float, platform_max: float) -> tuple[float, float]:
+    """Return narration min/max, respecting the requested target and unique source duration."""
+    source_cap = _source_voice_cap(source_minutes, platform_max)
+    target = min(float(requested_minutes), source_cap)
+    return max(0.5, target), source_cap
+
+
 def stage_script(ctx: Ctx):
     analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
     source_minutes = float((analysis.get("video") or {}).get("duration", 0) or 0) / 60.0
-    source_target = max(0.5, source_minutes * 0.65) if source_minutes else float(ctx.cfg["target_min"])
+    source_target = _source_target_minutes(source_minutes, float(ctx.cfg["target_min"]))
     source_limited = bool(source_minutes and source_target < float(ctx.cfg["target_min"]))
     target_min = min(float(ctx.cfg["target_min"]), source_target)
     doc = script_doc(ctx.pid)
@@ -384,9 +405,8 @@ def stage_voice(ctx: Ctx):
     analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
     source_minutes = float((analysis.get("video") or {}).get("duration", 0) or 0) / 60.0
     if source_minutes:
-        source_cap = max(0.5, source_minutes * 0.8)
-        P["max"] = min(float(P["max"]), source_cap)
-        P["min"] = min(float(P["min"]), max(0.5, source_cap * 0.75))
+        requested_target = float(ctx.cfg.get("target_min", P["min"]))
+        P["min"], P["max"] = _voice_duration_limits(source_minutes, requested_target, float(P["min"]), float(P["max"]))
         P["output_min"] = min(float(P.get("output_min", P["min"])), P["min"])
     vs = settings.voice_settings()
     pdir, wd = store.project_path(ctx.pid), core.work_dir(ctx.pid) / "tts"
@@ -394,7 +414,9 @@ def stage_voice(ctx: Ctx):
     profile = _profile(ctx.cfg.get("voice_profile") or "")
     src = store.research_of(ctx.pid)
     res = None
-    for attempt in range(4):
+    # AI extensions can arrive in small sections; allow enough bounded passes to
+    # reach the requested long-form target without ever exceeding the source cap.
+    for attempt in range(12):
         shutil.rmtree(wd, ignore_errors=True)
         try:
             res = voice.build_narration(sections, ctx.cfg["voice"], profile, wd, out_mp3, out_wav, user_rate=vs["rate"], user_pitch=vs["pitch"],
@@ -511,6 +533,18 @@ def build_scenes(pid: int) -> dict:
         sc["section"] = sc.pop("sec", 0)
         sc["label"] = titles[sc["section"]] if sc["section"] < len(titles) else ""
         expected_time = (sc["start"] / total_narration) * source_duration
+        # Bring original spoken dialogue into the visual-match query as well as the narration cue.
+        # This lets the selector prefer footage whose observed dialogue/action fits what is being discussed.
+        transcript = analysis.get("audio_transcript") or []
+        dialogue_window = max(10.0, min(24.0, (sc["end"] - sc["start"]) * 2.0))
+        matching_utterances = [
+            u for u in transcript
+            if isinstance(u, dict)
+            and abs(((float(u.get("start", expected_time)) + float(u.get("end", u.get("start", expected_time)))) / 2) - expected_time) <= dialogue_window
+            and str(u.get("text", "")).strip()
+            and "[inaudible]" not in str(u.get("text", "")).lower()
+        ]
+        sc["source_dialogue"] = " ".join(str(u.get("text", "")).strip() for u in matching_utterances)[:500]
         chosen = video_recap.choose_frame(sc, analysis["frames"], expected_time=expected_time, after_time=last_video_time, remaining_scenes=len(scenes) - i - 1)
         last_video_time = float(chosen["time"])
         sc["asset_id"] = 1

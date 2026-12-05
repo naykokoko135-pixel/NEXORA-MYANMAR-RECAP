@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from studio.base import config, research as research_mod, script as script_mod
-from studio import acceptance_fixture as fx, assets, backup, core, db, pipeline, security, settings, store, voice, worker
+from studio import acceptance_fixture as fx, assets, backup, core, db, pipeline, security, settings, store, video_recap, voice, worker
 from studio.pipeline import StageError
 
 HAVE_MEDIA = bool(shutil.which("ffmpeg") and shutil.which("espeak-ng"))
@@ -36,6 +36,42 @@ def make_src(title, cat, country, genres=("Animation",), plot_len=7000, catalog=
             "wiki_url": "https://en.wikipedia.org/wiki/" + title.replace(" ", "_"), "intro": "intro " * 100, "plot": "plot " * (plot_len // 5), "extras": {}, "views": 10,
             "url": "https://example.org/" + title, "sources": [catalog, "Wikipedia"]}
 
+
+class AudioVisualMatchingTests(unittest.TestCase):
+    def test_original_dialogue_is_used_to_select_matching_source_footage(self):
+        frames = [
+            {"time": 100.0, "description": "A hero runs through a forest", "dialogue": "We must escape now", "actions": ["running"], "characters": ["hero"], "importance": 3},
+            {"time": 102.0, "description": "A detective questions a witness", "dialogue": "Where were you last night", "actions": ["questioning"], "characters": ["detective"], "importance": 3},
+            {"time": 104.0, "description": "A spaceship launches", "dialogue": "Engines are ready for launch", "actions": ["launching"], "characters": ["pilot"], "importance": 3},
+        ]
+        scene = {"en": "The detective asks the witness about last night",
+                 "source_dialogue": "Where were you last night"}
+        chosen = video_recap.choose_frame(scene, frames, expected_time=102.0)
+        self.assertEqual(chosen["time"], 102.0)
+
+
+class FeatureLengthSourceTargetTests(unittest.TestCase):
+    def test_28_minute_source_can_support_25_minute_recap(self):
+        source_minutes = 28 + 14 / 60
+        target = pipeline._source_target_minutes(source_minutes, 25)
+        self.assertEqual(target, 25.0)
+        self.assertGreaterEqual(source_minutes * 1.05, target)
+        self.assertGreaterEqual(pipeline._source_voice_cap(source_minutes, 25), target)
+
+    def test_short_source_still_caps_narration_without_looping(self):
+        source_minutes = 3.6
+        self.assertAlmostEqual(pipeline._source_target_minutes(source_minutes, 25), 3.42)
+        self.assertAlmostEqual(pipeline._source_voice_cap(source_minutes, 25), 3.528)
+
+    def test_voice_limits_follow_requested_25_minute_target(self):
+        low, high = pipeline._voice_duration_limits(28 + 14 / 60, 25, 18.75, 40)
+        self.assertEqual(low, 25.0)
+        self.assertAlmostEqual(high, (28 + 14 / 60) * 0.98)
+
+    def test_voice_limits_preserve_short_source_actual_duration(self):
+        low, high = pipeline._voice_duration_limits(3.6, 25, 4.0, 40)
+        self.assertAlmostEqual(low, 3.42)
+        self.assertAlmostEqual(high, 3.528)
 
 class SourceValidationTests(unittest.TestCase):
     def test_tiktok_duration_buffer_respects_short_source_derived_targets(self):
