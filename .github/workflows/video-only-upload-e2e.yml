@@ -47,34 +47,20 @@ jobs:
         run: timeout 12m bash -euo pipefail -c 'sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng fonts-noto-core fonts-noto-extra'
       - name: Install Python dependencies
         run: python -m pip install -r requirements.txt
-      - name: Fetch a deterministic public moving-video fixture for upload E2E
-        timeout-minutes: 5
+      - name: Generate a deterministic 60-second moving-video fixture for upload E2E
         run: |
           mkdir -p "$RUNNER_TEMP/nexora-e2e"
-          python - <<'PY'
-          from pathlib import Path
-          from urllib.request import Request, urlopen
-          import os
-          out = Path(os.environ["RUNNER_TEMP"]) / "nexora-e2e"
-          out.mkdir(parents=True, exist_ok=True)
-          url = "https://raw.githubusercontent.com/renesas-rz/media/main/Big_Buck_Bunny/big_buck_bunny_1080p_30fps_30s.mp4"
-          req = Request(url, headers={"User-Agent": "NEXORA-E2E/1.0"})
-          target = out / "source_fixture.mp4"
-          with urlopen(req, timeout=45) as response, target.open("wb") as f:
-              while True:
-                  chunk = response.read(1024 * 1024)
-                  if not chunk:
-                      break
-                  f.write(chunk)
-          if target.stat().st_size < 100_000:
-              raise SystemExit("Video fixture download is empty or incomplete")
-          print(f"Downloaded public moving-video fixture: {target.stat().st_size} bytes")
-          PY
+          ffmpeg -y -v error \
+            -f lavfi -i "testsrc2=size=640x360:rate=24" \
+            -f lavfi -i "sine=frequency=440:sample_rate=44100" \
+            -t 60 -c:v libx264 -preset ultrafast -pix_fmt yuv420p \
+            -c:a aac -b:a 96k -shortest \
+            "$RUNNER_TEMP/nexora-e2e/source_fixture.mp4"
           ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$RUNNER_TEMP/nexora-e2e/source_fixture.mp4"
-          cp "$RUNNER_TEMP/nexora-e2e/source_fixture.mp4" "$RUNNER_TEMP/nexora-e2e/licensed_source.mp4"
+          cp "$RUNNER_TEMP/nexora-e2e/source_fixture.mp4" "$RUNNER_TEMP/nexora-e2e/upload_source.mp4"
       - name: Run real HTTP upload-to-MP4 pipeline with the uploaded moving footage
         run: |
-          python -m studio.e2e_upload_acceptance --platform tiktok --source "$RUNNER_TEMP/nexora-e2e/licensed_source.mp4" --out "$RUNNER_TEMP/nexora-e2e" --timeout 1800
+          python -m studio.e2e_upload_acceptance --platform tiktok --source "$RUNNER_TEMP/nexora-e2e/upload_source.mp4" --out "$RUNNER_TEMP/nexora-e2e" --timeout 1800
       - name: Verify exported MP4 with ffprobe
         run: |
           test -s "$RUNNER_TEMP/nexora-e2e/tiktok_recap_e2e.mp4"
