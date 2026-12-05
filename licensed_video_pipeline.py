@@ -188,9 +188,16 @@ def download_licensed_source(source: dict, output_path: str | Path, max_bytes: i
             if exc.code in {401, 403, 404, 410}:
                 temporary_path.unlink(missing_ok=True)
                 raise LicensedClipError(f"ခွင့်ပြုထားသော Media Endpoint က HTTP {exc.code} ပြန်ပေးပါတယ်။") from exc
+            retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            try:
+                server_wait = max(0.0, min(float(retry_after), 90.0)) if retry_after else 0.0
+            except (TypeError, ValueError):
+                server_wait = 0.0
         except Exception as exc:
             last_error = exc
+            server_wait = 0.0
         if attempt < 2:
-            time.sleep(1.5 * (attempt + 1))
+            # Respect provider rate limits instead of hammering the same endpoint.
+            time.sleep(max(server_wait, (5.0, 15.0)[attempt]))
 
     raise LicensedClipError("ခွင့်ပြုထားသော Commons Video ကို Retry/Resume ၃ ကြိမ်ပြီးသော်လည်း Download မအောင်မြင်ပါ။") from last_error
