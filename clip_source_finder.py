@@ -21,7 +21,7 @@ class ClipSourceError(ValueError):
 def search_licensed_video(query: str, limit: int = 8, alternate_queries: list[str] | None = None) -> list[dict]:
     """Search Commons using the requested title and verified metadata aliases.
 
-    Every query is still license-filtered; aliases broaden discovery, not acceptance.
+    Rights metadata is retained for operator review and does not filter discovery.
     """
     queries = []
     for raw in [query, *(alternate_queries or [])]:
@@ -70,8 +70,6 @@ def search_licensed_video(query: str, limit: int = 8, alternate_queries: list[st
             meta = info.get("extmetadata") or {}
             license_name = str((meta.get("LicenseShortName") or {}).get("value", "")).strip()
             usage_terms = str((meta.get("UsageTerms") or {}).get("value", "")).strip()
-            if not LICENSE_PATTERN.match(license_name):
-                continue
             results_by_title[title] = {
                 "title": title,
                 "url": info.get("url", ""),
@@ -85,6 +83,7 @@ def search_licensed_video(query: str, limit: int = 8, alternate_queries: list[st
                 "attribution": str((meta.get("Attribution") or {}).get("value", "")).strip(),
                 "mime": info.get("mime", ""),
                 "size": int(info.get("size", 0) or 0),
+                "rights_review_required": True,
             }
             if len(results_by_title) >= limit:
                 break
