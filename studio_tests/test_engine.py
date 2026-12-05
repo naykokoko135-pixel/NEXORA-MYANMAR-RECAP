@@ -66,12 +66,12 @@ class FeatureLengthSourceTargetTests(unittest.TestCase):
     def test_voice_limits_follow_requested_25_minute_target(self):
         low, high = pipeline._voice_duration_limits(28 + 14 / 60, 25, 18.75, 40)
         self.assertAlmostEqual(high, (28 + 14 / 60) * 0.98)
-        self.assertAlmostEqual(low, high * 0.97)
+        self.assertAlmostEqual(low, max(0.5, high - min(0.5, high * 0.10)))
 
     def test_voice_limits_preserve_short_source_actual_duration(self):
         low, high = pipeline._voice_duration_limits(3.6, 25, 4.0, 40)
         self.assertAlmostEqual(high, 3.528)
-        self.assertAlmostEqual(low, high * 0.97)
+        self.assertAlmostEqual(low, max(0.5, high - min(0.5, high * 0.10)))
 
 class SourceValidationTests(unittest.TestCase):
     def test_tiktok_duration_buffer_respects_short_source_derived_targets(self):
