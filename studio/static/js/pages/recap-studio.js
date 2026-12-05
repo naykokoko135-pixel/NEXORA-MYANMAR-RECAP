@@ -17,52 +17,6 @@ export default async function page(ctx) {
   const stepsBar = h('div', { class: 'steps' });
 
   // Keep a direct video-upload entry visible immediately; the verified-title flow below remains available.
-  const quickTitle = h('input', { type: 'text', maxlength: 200, placeholder: 'Movie / anime / series title', 'aria-label': 'Project title' });
-  const quickPlatform = h('select', { 'aria-label': 'Target platform' }, PLATFORMS.map((p) => h('option', { value: p }, PLATFORM_LABEL[p])));
-  const quickCategory = h('select', { 'aria-label': 'Recap category' }, h('option', { value: '' }, 'Choose category'), CATEGORIES.map((c) => h('option', { value: c }, c)));
-  const quickCountry = h('input', { type: 'text', maxlength: 2, placeholder: 'Country code, e.g. CN / JP / US', 'aria-label': 'Country of origin' });
-  const quickVideo = h('input', { type: 'file', accept: 'video/mp4,video/webm,video/quicktime,video/x-msvideo,video/mpeg,.mp4,.mov,.webm,.avi,.mpg,.mpeg', 'aria-label': 'Original source video' });
-  const quickFileInfo = h('p', { class: 'upload-file-info muted sm', 'aria-live': 'polite' }, 'No video selected · MP4 / MOV / WebM / AVI / MPEG · max 500 MB');
-  quickVideo.addEventListener('change', () => {
-    const f = quickVideo.files?.[0];
-    quickFileInfo.textContent = f ? `${f.name} · ${(f.size / 1024 / 1024).toFixed(1)} MB` : 'No video selected · MP4 / MOV / WebM / AVI / MPEG · max 500 MB';
-    quickFileInfo.classList.toggle('txt-err', !!f && f.size > 500 * 1024 * 1024);
-  });
-  const quickRights = h('input', { type: 'checkbox' }); quickRights.checked = true;
-  const quickUpload = async (btn) => {
-    const title = quickTitle.value.trim(), category = quickCategory.value, country = quickCountry.value.trim().toUpperCase();
-    const file = quickVideo.files?.[0];
-    if (!title) { toast('Enter the movie / anime / series title.', 'warn'); quickTitle.focus(); return; }
-    if (!category) { toast('Choose a recap category.', 'warn'); quickCategory.focus(); return; }
-    if (!/^[A-Z]{2}$/.test(country)) { toast('Enter a 2-letter country code, e.g. CN or JP.', 'warn'); quickCountry.focus(); return; }
-    if (!file) { toast('Choose the original moving video file.', 'warn'); quickVideo.focus(); return; }
-    if (file.size > 500 * 1024 * 1024) { toast('Video is larger than the 500 MB upload limit.', 'warn'); quickVideo.focus(); return; }
-    const p = await act(() => api.post('/api/projects', { title, platform: quickPlatform.value, category, country, autostart: false }), { btn, ok: 'Project draft created' });
-    if (!p) return;
-    const fd = new FormData();
-    fd.append('file', file); fd.append('declaration', quickRights.checked ? 'yes' : 'no'); fd.append('title', title);
-    const uploaded = await act(() => api.upload(`/api/projects/${p.id}/video-source`, fd), { btn, ok: 'Source video uploaded and validated' });
-    if (!uploaded) {
-      toast(`Project #${p.id} was saved as a draft. Open Projects → Source video to retry the upload.`, 'warn');
-      return;
-    }
-    toast(`Video attached to project #${p.id}. Review it in Projects before starting AI analysis.`, 'ok');
-    quickTitle.value = ''; quickCountry.value = ''; quickCategory.value = ''; quickVideo.value = ''; quickRights.checked = true;
-    loadResume();
-    ctx.navigate('#/projects');
-  };
-  const quickUploadCard = card('Upload source video · Quick start', h('div', { class: 'stack' },
-    h('p', { class: 'muted sm' }, 'The upload form is available here without needing to search and verify a title first. This creates a draft only; review the title and source before starting AI analysis. Moving video only — no posters or still images. Maximum 500 MB.'),
-    h('div', { class: 'form-grid' },
-      h('div', { class: 'field' }, h('label', {}, 'Title'), quickTitle),
-      h('div', { class: 'field' }, h('label', {}, 'Platform'), quickPlatform),
-      h('div', { class: 'field' }, h('label', {}, 'Category'), quickCategory),
-      h('div', { class: 'field' }, h('label', {}, 'Country of origin'), quickCountry),
-      h('div', { class: 'field upload-file-field', style: { gridColumn: '1 / -1' } }, h('label', {}, 'Original source video'), quickVideo, quickFileInfo)),
-    h('label', { class: 'check-row' }, quickRights, 'I understand I am responsible for having the right to edit and publish this video. (Acknowledgement only — uploads are never blocked.)'),
-    h('button', { class: 'btn primary', write: true, disabled: !ctx.canWrite || undefined, onclick: (e) => quickUpload(e.currentTarget) }, icon('upload', 16), 'Create draft & upload video')),
-    { cls: 'upload-hero', sub: 'Video-first workflow · Create a draft, upload your footage, then review before AI analysis' });
-
   const autoPlatformLabel = h('span', { class: 'lbl-s' }, PLATFORM_LABEL[S.platform]);
   const discoveryResultsBox = h('div', { 'aria-live': 'polite' });
   const autoDiscover = async (btn) => {
@@ -151,59 +105,45 @@ export default async function page(ctx) {
     const cfg = { ...(S.env.platforms[S.platform] || {}) };
     S.form = configForm({ platform: S.platform, env: S.env, config: cfg });
     const v = S.verify;
-    const videoInput = h('input', { type: 'file', accept: 'video/mp4,video/webm,video/quicktime,video/avi,video/mpeg' });
-    const rights = h('input', { type: 'checkbox' }); rights.checked = true;
-    const videoCredit = h('input', { type: 'text', placeholder: 'Optional creator / attribution' });
-    const videoSourceUrl = h('input', { type: 'url', placeholder: 'Optional original source URL' });
-    const videoOrigin = h('input', { type: 'text', placeholder: 'ISO country code, e.g. JP, US, CN (required if title is not catalog-verified)' });
+    const videoOrigin = h('input', { type: 'text', placeholder: 'ISO country code, e.g. JP, US, CN (if catalogue has no origin)' });
     let draft = null, draftKey = "";
     const create = async (autostart, btn) => {
       const errs = S.form.validate();
       if (errs.length) { errs.forEach((e) => toast(e, 'err')); return; }
-      if (!videoInput.files?.[0]) { toast('Choose the original source video before creating the project.', 'warn'); videoInput.focus(); return; }
       const selectedTitle = v?.title || S.picked?.title || q.value.trim();
       const selectedCategory = v?.category || S.picked?.category || cat.value || undefined;
       if (!selectedTitle) { toast('Enter a movie, anime or series title.', 'warn'); q.focus(); return; }
       if (!selectedCategory) { toast('Choose the correct recap category for this title.', 'warn'); cat.focus(); return; }
-      if (!(v?.country || videoOrigin.value.trim())) { toast('Enter the title country of origin (ISO code), even when the title is catalog-verified.', 'warn'); videoOrigin.focus(); return; }
-      const body = { title: selectedTitle, platform: S.platform, category: selectedCategory, country: v?.country || videoOrigin.value.trim(), source_id: v?.source_id, config: S.form.value(), autostart: false };
+      if (!(v?.country || videoOrigin.value.trim())) { toast('Enter the title country of origin (ISO code).', 'warn'); videoOrigin.focus(); return; }
+      const body = { title: selectedTitle, platform: S.platform, category: selectedCategory,
+        country: v?.country || videoOrigin.value.trim(), source_id: v?.source_id,
+        config: S.form.value(), autostart: false };
       const nextDraftKey = `${body.title}|${body.platform}|${body.category || ''}`;
       if (draft && draftKey !== nextDraftKey) draft = null;
-      const p = draft || await act(() => api.post('/api/projects', body), { btn, ok: 'Project draft created' });
+      const p = draft || await act(() => api.post('/api/projects', body), { btn, ok: 'Project created' });
       if (!p) return;
-      draft = p;
-      draftKey = nextDraftKey;
-      if (videoInput.files?.[0]) {
-        const fd = new FormData();
-        fd.append('file', videoInput.files[0]);
-        fd.append('declaration', rights.checked ? 'yes' : 'no');
-        fd.append('title', selectedTitle);
-        if (videoCredit.value.trim()) fd.append('attribution', videoCredit.value.trim());
-        if (videoSourceUrl.value.trim()) fd.append('source_url', videoSourceUrl.value.trim());
-        const uploaded = await act(() => api.upload(`/api/projects/${p.id}/video-source`, fd), { btn, ok: 'Source video uploaded and validated' });
-        if (!uploaded) return;
-      }
+      draft = p; draftKey = nextDraftKey;
       if (autostart) {
-        const started = await act(() => api.post(`/api/projects/${p.id}/run`, { from_stage: 'research' }), { btn, ok: 'Video-only recap queued' });
+        const started = await act(() => api.post(`/api/projects/${p.id}/run`, { from_stage: 'research' }),
+          { btn, ok: 'Automatic video discovery started · recap queued' });
         if (started) { draft = null; draftKey = ""; ctx.navigate(`#/renderer?project=${p.id}`); }
       } else {
-        toast('Draft saved with its source video attached.', 'ok');
+        toast('Draft saved. Source footage will be searched automatically when you start.', 'ok');
         loadResume();
       }
     };
-    optBox.replaceChildren(card('Platform & options', h('div', { class: 'stack' }, h('div', { class: 'row' }, h('span', { class: 'lbl-s' }, 'Target platform'), platChips), S.form.el,
-      card('Original source video · Required', h('div', { class: 'stack' },
-        h('p', { class: 'muted sm' }, 'NEXORA analyses the actual moving video and selects matching scenes. Still images, posters and slideshow footage are disabled. Maximum upload: 500 MB.'),
-        h('div', { class: 'field' }, h('label', {}, 'Choose source video'), videoInput),
-        h('div', { class: 'field' }, h('label', {}, 'Video credit (optional)'), videoCredit),
-        h('div', { class: 'field' }, h('label', {}, 'Country of origin'), videoOrigin),
-        h('p', { class: 'muted sm' }, 'Required when the title cannot be verified from a public catalogue. Indian-origin titles are excluded.'),
-        h('div', { class: 'field' }, h('label', {}, 'Source page URL (optional)'), videoSourceUrl),
-        h('label', { class: 'check-row' }, rights, 'I understand I am responsible for having the right to edit and publish this video. (Acknowledgement only — uploads are never blocked.)')),
-        { sub: 'Only upload video you are authorised to use.' }),
-      h('div', { class: 'sticky-bar' }, h('span', { class: 'muted sm' }, v?.verified ? 'Source video required to start.' : 'Choose an authorised source video before saving or starting.'),
-        h('div', { class: 'row' }, h('button', { class: 'btn', write: true, onclick: (e) => create(false, e.currentTarget) }, icon('save', 16), 'Save draft'),
-          h('button', { class: 'btn primary', write: true, title: v?.verified ? '' : 'Upload an authorised video and enter its country of origin to verify from the full video', onclick: (e) => create(true, e.currentTarget) }, icon('play', 16), 'Create & start'))))));
+    optBox.replaceChildren(card('Platform & options', h('div', { class: 'stack' },
+      h('div', { class: 'row' }, h('span', { class: 'lbl-s' }, 'Target platform'), platChips),
+      S.form.el,
+      card('Automatic source discovery', h('div', { class: 'stack' },
+        h('p', { class: 'muted sm' }, 'No video upload or source URL is needed. When you start, NEXORA searches for a reusable moving-video source using the project title, checks its licence and video stream, then analyses the original footage and audio. Still images and generated graphics are never used as substitutes.'),
+        h('div', { class: 'field' }, h('label', {}, 'Country of origin (only if not found in catalogue)'), videoOrigin),
+        h('p', { class: 'muted sm' }, 'Indian-origin titles are excluded. If no permitted moving-video source is available, the project reports that discovery failed instead of asking you to upload a source file.')),
+        { sub: 'Title-led search · no manual source upload · no source URL field' }),
+      h('div', { class: 'sticky-bar' }, h('span', { class: 'muted sm' }, v?.verified ? 'Ready for automatic video search.' : 'Verify the title and its category before starting.'),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn', write: true, onclick: (e) => create(false, e.currentTarget) }, icon('save', 16), 'Save draft'),
+          h('button', { class: 'btn primary', write: true, onclick: (e) => create(true, e.currentTarget) }, icon('play', 16), 'Create & auto-find video'))))));
   }
 
   function loadResume() {
@@ -216,7 +156,7 @@ export default async function page(ctx) {
     });
   }
 
-  ctx.root.append(pageHead('Recap Studio', 'Choose a platform and let NEXORA search for a verified title and reusable source video, or upload your own authorised footage.'), autoDiscoverCard, discoveryResultsBox, quickUploadCard, stepsBar,
+  ctx.root.append(pageHead('Recap Studio', 'Choose a title and platform. NEXORA will automatically search for reusable moving-video footage; no source upload or URL is needed.'), autoDiscoverCard, discoveryResultsBox, stepsBar,
     h('div', { class: 'stack' },
       card('1 · Find a title', h('div', { class: 'stack' }, h('form', { class: 'search-row', onsubmit: (e) => { e.preventDefault(); search(); } }, q, cat, h('button', { class: 'btn primary', type: 'submit' }, icon('search', 16), 'Search')),
         h('div', { class: 'row' }, h('span', { class: 'lbl-s' }, 'Platform'), platChips), results)),

@@ -47,34 +47,57 @@ jobs:
         run: timeout 12m bash -euo pipefail -c 'sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng fonts-noto-core fonts-noto-extra'
       - name: Install Python dependencies
         run: python -m pip install -r requirements.txt
-      - name: Find and download a real public-domain animated source from Commons
+      - name: Find and download a real public-domain animated source (Archive first, Commons fallback)
+        timeout-minutes: 12
         run: |
           mkdir -p "$RUNNER_TEMP/nexora-e2e"
           E2E_OUT="$RUNNER_TEMP/nexora-e2e" python - <<'PY'
           import json
           import os
           from pathlib import Path
-          from clip_source_finder import search_licensed_video
-          from licensed_video_pipeline import choose_matching_source, download_licensed_source
-
           title = "Felix the Cat Trifles with Time"
-          candidates = search_licensed_video(title, limit=10)
-          source = choose_matching_source(title, candidates)
-          if not source:
-              raise SystemExit("No exact-title reusable Commons video was found")
-          if str(source.get("license", "")).casefold() != "public domain":
-              raise SystemExit("Commons source did not report Public domain")
-          out = Path(os.environ["E2E_OUT"]) / "licensed_source.webm"
-          path = download_licensed_source(source, out)
+          out_dir = Path(os.environ["E2E_OUT"])
+          source = None
+          path = None
+          provider = None
+
+          # Prefer the separately allow-listed Archive.org downloader for CI.
+          # Only exact-title CC0/Public Domain Mark records can be auto-downloaded.
+          try:
+              from internet_archive_video_finder import search_internet_archive_licensed_video
+              from internet_archive_pipeline import download_internet_archive_source
+              archive_items = search_internet_archive_licensed_video(title, limit=8)
+              source = next((item for item in archive_items if item.get("download_enabled")), None)
+              if source:
+                  path = download_internet_archive_source(source, out_dir)
+                  provider = "Internet Archive"
+          except Exception as exc:
+              print(f"Archive.org source unavailable; trying Commons: {type(exc).__name__}: {exc}", flush=True)
+
+          if path is None:
+              from clip_source_finder import search_licensed_video
+              from licensed_video_pipeline import choose_matching_source, download_licensed_source
+              candidates = search_licensed_video(title, limit=10)
+              source = choose_matching_source(title, candidates)
+              if not source:
+                  raise SystemExit("No exact-title reusable video found on Archive.org CC0/PDM or Commons")
+              if str(source.get("license", "")).casefold() != "public domain":
+                  raise SystemExit("Commons source did not report Public domain")
+              suffix = ".webm" if str(source.get("mime", "")).lower() == "video/webm" else ".mp4"
+              path = download_licensed_source(source, out_dir / ("licensed_source" + suffix))
+              provider = "Wikimedia Commons"
+
           if not path.is_file() or path.stat().st_size < 100_000:
-              raise SystemExit("Downloaded Commons source is missing or unexpectedly small")
+              raise SystemExit("Downloaded licensed source is missing or unexpectedly small")
           (path.parent / "source_attribution.json").write_text(
-              json.dumps({k: source.get(k) for k in ("title", "source_page", "license", "artist", "attribution", "usage_terms")}, ensure_ascii=False, indent=2),
+              json.dumps({"provider": provider, **{k: source.get(k) for k in ("title", "source_page", "license", "license_uri", "artist", "attribution", "usage_terms")}}, ensure_ascii=False, indent=2),
               encoding="utf-8",
           )
-          print(json.dumps({"title": source["title"], "license": source["license"], "bytes": path.stat().st_size, "source_page": source.get("source_page")}, ensure_ascii=False))
+          print(json.dumps({"provider": provider, "title": source["title"], "license": source["license"], "bytes": path.stat().st_size, "source_page": source.get("source_page")}, ensure_ascii=False))
+          (out_dir / "source_path.txt").write_text(str(path), encoding="utf-8")
           PY
-          ffmpeg -y -v error -i "$RUNNER_TEMP/nexora-e2e/licensed_source.webm" -map 0:v:0 -map 0:a? -c:v libx264 -preset veryfast -crf 24 -pix_fmt yuv420p -c:a aac -b:a 96k -movflags +faststart "$RUNNER_TEMP/nexora-e2e/licensed_source.mp4"
+          SOURCE_PATH="$(cat "$RUNNER_TEMP/nexora-e2e/source_path.txt")"
+          ffmpeg -y -v error -i "$SOURCE_PATH" -map 0:v:0 -map 0:a? -c:v libx264 -preset veryfast -crf 24 -pix_fmt yuv420p -c:a aac -b:a 96k -movflags +faststart "$RUNNER_TEMP/nexora-e2e/licensed_source.mp4"
           ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$RUNNER_TEMP/nexora-e2e/licensed_source.mp4"
       - name: Run real HTTP upload-to-MP4 pipeline with the licensed moving footage
         run: |

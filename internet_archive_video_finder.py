@@ -1,7 +1,8 @@
-"""Internet Archive video discovery with strict uploader-license filtering.
+"""Discover Internet Archive moving footage with strict license metadata filters.
 
 Archive metadata is uploader supplied and is not an independent copyright
-warranty. Results are discovery-only; never auto-download IA media.
+warranty. Only exact-title CC0/Public Domain Mark files are download-enabled;
+CC BY/CC BY-SA remain metadata leads for human rights review.
 """
 from __future__ import annotations
 

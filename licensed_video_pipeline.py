@@ -13,6 +13,27 @@ MAX_PREVIEW_SECONDS = 45
 ALLOWED_HOST = "upload.wikimedia.org"
 ALLOWED_PREVIEW_HOSTS = {ALLOWED_HOST, "raw.githubusercontent.com"}
 
+MAX_DOWNLOAD_ATTEMPTS = 8
+MAX_RETRY_WAIT_SECONDS = 600
+
+
+def retry_delay_seconds(attempt: int, retry_after: str | None = None) -> float:
+    """Exponential retry delay, honoring numeric or HTTP-date Retry-After values."""
+    from datetime import datetime, timezone
+    from email.utils import parsedate_to_datetime
+
+    base = min(MAX_RETRY_WAIT_SECONDS, 15.0 * (2 ** max(0, int(attempt))))
+    if not retry_after:
+        return base
+    try:
+        server_wait = float(retry_after)
+    except (TypeError, ValueError):
+        try:
+            server_wait = (parsedate_to_datetime(retry_after) - datetime.now(timezone.utc)).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            return base
+    return max(base, min(MAX_RETRY_WAIT_SECONDS, max(0.0, server_wait)))
+
 
 class LicensedClipError(ValueError):
     """Raised when a reusable video cannot safely be processed."""
@@ -100,8 +121,14 @@ def render_licensed_preview(source: dict, output_path: str | Path, platform: str
 
 
 def download_licensed_source(source: dict, output_path: str | Path, max_bytes: int = MAX_SOURCE_BYTES) -> Path:
-    """Stream an allowlisted Commons video directly to server disk (never through Telegram)."""
+    """Reliably fetch an explicitly reusable Commons video with safe resume/retry.
+
+    This handles ordinary transport failures only. It does not bypass DRM, authentication,
+    paywalls, robots/access controls, or provider restrictions.
+    """
+    from urllib.error import HTTPError
     from urllib.request import Request, HTTPRedirectHandler, build_opener
+    import time
 
     license_name = str(source.get("license", "")).strip()
     if not re.match(r"^(?:CC0(?:\s|$)|CC BY(?:-SA)?(?:\s|$)|Public domain$)", license_name, re.IGNORECASE):
@@ -122,35 +149,74 @@ def download_licensed_source(source: dict, output_path: str | Path, max_bytes: i
                 raise LicensedClipError("ခွင့်မပြုထားသော Download Redirect ကို ပိတ်ထားပါတယ်။")
             return super().redirect_request(req, fp, code, msg, headers, newurl)
 
-    request = Request(str(source["url"]), headers={"User-Agent": "NEXORA-Myanmar-Recap/1.0 (licensed download)"})
+    opener = build_opener(SafeRedirect)
     target_path = Path(output_path)
     target_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = target_path.with_suffix(target_path.suffix + ".part")
-    try:
-        with build_opener(SafeRedirect).open(request, timeout=30) as response:
-            content_type = str(response.headers.get("Content-Type", "")).lower()
-            if not content_type.startswith("video/"):
-                raise LicensedClipError("Server က Video Content-Type မပေးပါ။")
-            content_length = response.headers.get("Content-Length")
-            if content_length and int(content_length) > max_bytes:
-                raise LicensedClipError("Video သည် Server Download ကန့်သတ်ချက်ထက် ကြီးနေပါတယ်။")
-            total = 0
-            with temporary_path.open("wb") as output:
-                while True:
-                    chunk = response.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > max_bytes:
-                        raise LicensedClipError("Video သည် Server Download ကန့်သတ်ချက်ထက် ကြီးနေပါတယ်။")
-                    output.write(chunk)
-        if total <= 0:
-            raise LicensedClipError("Download Video ဖိုင်သည် ဗလာဖြစ်နေပါတယ်။")
-        temporary_path.replace(target_path)
-    except LicensedClipError:
-        temporary_path.unlink(missing_ok=True)
-        raise
-    except Exception as exc:
-        temporary_path.unlink(missing_ok=True)
-        raise LicensedClipError("ခွင့်ပြုထားသော Commons Video ကို Download မလုပ်နိုင်ပါ။") from exc
-    return target_path
+    user_agent = "NEXORA-Myanmar-Recap/1.0 (licensed download)"
+    last_error = None
+
+    for attempt in range(MAX_DOWNLOAD_ATTEMPTS):
+        offset = temporary_path.stat().st_size if temporary_path.exists() else 0
+        if offset > max_bytes:
+            temporary_path.unlink(missing_ok=True)
+            raise LicensedClipError("Partial download သည် အရွယ်အစားကန့်သတ်ချက်ထက် ကျော်နေပါတယ်။")
+        headers = {"User-Agent": user_agent, "Accept": "video/*,application/octet-stream;q=0.9,*/*;q=0.1"}
+        if offset:
+            headers["Range"] = f"bytes={offset}-"
+        request = Request(str(source["url"]), headers=headers)
+        try:
+            with opener.open(request, timeout=45) as response:
+                status = getattr(response, "status", response.getcode())
+                content_type = str(response.headers.get("Content-Type", "")).lower().split(";", 1)[0].strip()
+                if not (content_type.startswith("video/") or content_type in {"application/octet-stream", "binary/octet-stream"}):
+                    raise LicensedClipError("Server က Video Content-Type မပေးပါ။")
+
+                # A server may ignore Range and return the whole file (200). Restart safely.
+                if offset and status != 206:
+                    offset = 0
+                content_range = str(response.headers.get("Content-Range") or "")
+                if status == 206 and offset and not content_range.lower().startswith(f"bytes {offset}-"):
+                    raise LicensedClipError("Server ၏ Range response သည် မကိုက်ညီပါ။")
+                content_length = response.headers.get("Content-Length")
+                if content_length and int(content_length) + offset > max_bytes:
+                    raise LicensedClipError("Video သည် Server Download ကန့်သတ်ချက်ထက် ကြီးနေပါတယ်။")
+
+                mode = "ab" if offset and status == 206 else "wb"
+                with temporary_path.open(mode) as output:
+                    while True:
+                        chunk = response.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        if output.tell() + len(chunk) > max_bytes:
+                            raise LicensedClipError("Video သည် Server Download ကန့်သတ်ချက်ထက် ကြီးနေပါတယ်။")
+                        output.write(chunk)
+                    output.flush()
+
+            total = temporary_path.stat().st_size if temporary_path.exists() else 0
+            if total <= 0:
+                raise LicensedClipError("Download Video ဖိုင်သည် ဗလာဖြစ်နေပါတယ်။")
+            if declared_size and total != declared_size:
+                raise OSError(f"Incomplete download: expected {declared_size} bytes, got {total}")
+            temporary_path.replace(target_path)
+            return target_path
+        except LicensedClipError:
+            temporary_path.unlink(missing_ok=True)
+            raise
+        except HTTPError as exc:
+            last_error = exc
+            # Access denied/not found is not a transient transport failure.
+            if exc.code in {401, 403, 404, 410}:
+                temporary_path.unlink(missing_ok=True)
+                raise LicensedClipError(f"ခွင့်ပြုထားသော Media Endpoint က HTTP {exc.code} ပြန်ပေးပါတယ်။") from exc
+            retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            server_wait = retry_delay_seconds(attempt, retry_after)
+        except Exception as exc:
+            last_error = exc
+            server_wait = retry_delay_seconds(attempt)
+        if attempt < MAX_DOWNLOAD_ATTEMPTS - 1:
+            # Exponential backoff: 15s, 30s, 60s, 2m, 4m, 8m, then 10m.
+            # Respect Retry-After when it asks us to wait longer.
+            time.sleep(server_wait)
+
+    raise LicensedClipError("ခွင့်ပြုထားသော Commons Video ကို Retry/Resume ၈ ကြိမ်ပြီးသော်လည်း Download မအောင်မြင်ပါ။") from last_error

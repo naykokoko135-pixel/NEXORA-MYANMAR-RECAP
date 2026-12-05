@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from .base import config, render as base, research as research_mod, script as script_mod, subs
-from . import db, kaggle_render, assets as assets_mod, core, editing, notifier, publisher, qcx, renderer, settings, store, voice, video_recap
+from . import db, kaggle_render, assets as assets_mod, core, editing, notifier, publisher, qcx, renderer, settings, store, voice, video_recap, auto_source
 from . import providers
 
 _video_hash_lock = threading.Lock()
@@ -72,8 +72,9 @@ class Ctx:
         self.platform = self.row["platform"]
 
     def log(self, msg, level="info"):
-        store.joblog(self.job["id"], level, msg)
-        core.log.info(msg, extra={"job": self.job["id"], "project": self.pid})
+        if self.job.get("id") not in (None, 0):
+            store.joblog(self.job["id"], level, msg)
+        core.log.info(msg, extra={"job": self.job.get("id"), "project": self.pid})
 
     def progress(self, frac, step=""):
         store.set_job_progress(self.job["id"], max(0.0, min(1.0, frac)) * 100, step)
@@ -151,11 +152,24 @@ def source_view(src: dict, platform: str, source_id: str = "") -> dict:
 def stage_research(ctx: Ctx):
     if video_recap.upload_in_progress(ctx.pid):
         raise StagePause(time.time() + 3, "Waiting for the source-video upload to finish", kind="wait")
-    # The uploaded source video is mandatory and is the primary factual source.
+    # Source footage is discovered automatically from the project title; users do not
+    # need to upload a file or enter a source URL.
     try:
         source_meta, source_path = video_recap.require_source(ctx.pid, core.DATA_DIR)
     except video_recap.SourceMissing as e:
-        raise StageError(str(e), recoverable=False)
+        if e.code not in {"not_attached", "file_missing"}:
+            raise StageError("The project's video source is unavailable or unsafe; automatic discovery was not attempted.", recoverable=False)
+        ctx.log("No source attached; automatically searching for a reusable moving-video source")
+        try:
+            auto_source.attach_project_source(ctx.pid)
+            source_meta, source_path = video_recap.require_source(ctx.pid, core.DATA_DIR)
+        except Exception as discover_error:
+            raise StageError(
+                "Automatic video discovery could not find a reusable moving-video source for this title. "
+                "The recap was not replaced with still images or generated graphics. "
+                f"Discovery detail: {str(discover_error)[:180]}",
+                recoverable=True if _is_network(discover_error) else False,
+            )
     source_hash = _sha256_file(source_path)
     analysis = store.read_json_file(ctx.pid, "video_analysis")
     if not analysis or analysis.get("source_sha256") != source_hash:
@@ -272,6 +286,33 @@ def validate_sections(sections) -> list:
     return out
 
 
+def _remove_exact_duplicate_script_sentences(sections):
+    """Drop exact repeated Burmese narration lines across AI-generated sections, preserving first occurrence/order.
+
+    Section-level generation is resumable; providers can repeat a line at a section boundary after a retry.
+    Keep the earliest occurrence and retain section metadata. Empty sections are removed.
+    """
+    seen = set()
+    cleaned = []
+    removed = 0
+    for section in sections:
+        kept = []
+        for item in section.get("items", []):
+            text = re.sub(r"\s+", " ", str(item.get("my", "")).strip())
+            if not text:
+                continue
+            if text in seen:
+                removed += 1
+                continue
+            seen.add(text)
+            kept.append(item)
+        if kept:
+            updated = dict(section)
+            updated["items"] = kept
+            cleaned.append(updated)
+    return cleaned, removed
+
+
 def stage_script(ctx: Ctx):
     analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
     source_minutes = float((analysis.get("video") or {}).get("duration", 0) or 0) / 60.0
@@ -307,6 +348,9 @@ def stage_script(ctx: Ctx):
     except Exception as e:
         raise StageError(f"Script generation failed: {e}", recoverable=_is_network(e))
     ctx.check_cancel()
+    sections, duplicate_count = _remove_exact_duplicate_script_sentences(sections)
+    if duplicate_count:
+        ctx.log(f"Removed {duplicate_count} exact duplicate Burmese narration sentence(s) across resumed/generated sections before QC", "warn")
     q = qcx.check_script(sections, ctx.platform)
     if not q["ok"]:
         raise StageError("Script QC failed: " + "; ".join(q["issues"]), recoverable=True)
