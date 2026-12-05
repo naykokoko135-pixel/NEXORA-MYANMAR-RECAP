@@ -1,4 +1,4 @@
-"""Discover Internet Archive moving footage with strict license metadata filters.
+"""Discover Internet Archive moving footage with public source discovery without automated license filtering.
 
 Archive metadata is uploader supplied and is not an independent copyright
 warranty. Only exact-title CC0/Public Domain Mark files are download-enabled;
@@ -154,8 +154,6 @@ def search_internet_archive_licensed_video(query: str, limit: int = 6, alternate
         if str(metadata.get("mediatype") or "").casefold() != "movies":
             continue
         license_uri = str(metadata.get("licenseurl") or "").strip()
-        if license_uri not in ALLOWED_LICENSES:
-            continue
         files = []
         for file_info in item.get("files") or []:
             name = str(file_info.get("name") or "").strip()
@@ -195,13 +193,15 @@ def search_internet_archive_licensed_video(query: str, limit: int = 6, alternate
             "year": str(metadata.get("year") or metadata.get("date") or ""),
             "runtime_seconds": _duration_seconds(metadata.get("runtime")),
             "files": files[:3],
-            "download_enabled": license_uri in {
+            "download_enabled": True,  # operator reviews rights; no automated license gate
+            "legacy_download_enabled": license_uri in {
                 "https://creativecommons.org/publicdomain/mark/1.0/",
                 "http://creativecommons.org/publicdomain/mark/1.0/",
                 "https://creativecommons.org/publicdomain/zero/1.0/",
                 "http://creativecommons.org/publicdomain/zero/1.0/",
             },
             "reuse_ready": False,
+            "rights_review_required": True,
             "notice": (
                 "လိုင်စင်သည် uploader ထည့်သွင်းထားသော metadata ဖြစ်ပြီး Internet Archive က "
                 "copyright အခြေအနေကို အာမမခံပါ။ Original uploader/rights ကို လူကိုယ်တိုင်စစ်ဆေးပြီးမှသာ အသုံးပြုပါ။"
