@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from .base import config, render as base, research as research_mod, script as script_mod, subs
-from . import db, kaggle_render, assets as assets_mod, core, editing, notifier, publisher, qcx, renderer, settings, store, voice, video_recap
+from . import db, kaggle_render, assets as assets_mod, core, editing, notifier, publisher, qcx, renderer, settings, store, voice, video_recap, auto_source
 from . import providers
 
 _video_hash_lock = threading.Lock()
@@ -151,11 +151,24 @@ def source_view(src: dict, platform: str, source_id: str = "") -> dict:
 def stage_research(ctx: Ctx):
     if video_recap.upload_in_progress(ctx.pid):
         raise StagePause(time.time() + 3, "Waiting for the source-video upload to finish", kind="wait")
-    # The uploaded source video is mandatory and is the primary factual source.
+    # Source footage is discovered automatically from the project title; users do not
+    # need to upload a file or enter a source URL.
     try:
         source_meta, source_path = video_recap.require_source(ctx.pid, core.DATA_DIR)
     except video_recap.SourceMissing as e:
-        raise StageError(str(e), recoverable=False)
+        if e.code not in {"not_attached", "file_missing"}:
+            raise StageError("The project's video source is unavailable or unsafe; automatic discovery was not attempted.", recoverable=False)
+        ctx.log("No source attached; automatically searching for a reusable moving-video source")
+        try:
+            auto_source.attach_project_source(ctx.pid)
+            source_meta, source_path = video_recap.require_source(ctx.pid, core.DATA_DIR)
+        except Exception as discover_error:
+            raise StageError(
+                "Automatic video discovery could not find a reusable moving-video source for this title. "
+                "The recap was not replaced with still images or generated graphics. "
+                f"Discovery detail: {str(discover_error)[:180]}",
+                recoverable=True if _is_network(discover_error) else False,
+            )
     source_hash = _sha256_file(source_path)
     analysis = store.read_json_file(ctx.pid, "video_analysis")
     if not analysis or analysis.get("source_sha256") != source_hash:
