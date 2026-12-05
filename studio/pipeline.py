@@ -415,7 +415,8 @@ def stage_voice(ctx: Ctx):
     src = store.research_of(ctx.pid)
     res = None
     # AI extensions can arrive in small sections; allow enough bounded passes to
-    # reach the requested long-form target without ever exceeding source_cap.\n    for attempt in range(12):
+    # reach the requested long-form target without ever exceeding the source cap.
+    for attempt in range(12):
         shutil.rmtree(wd, ignore_errors=True)
         try:
             res = voice.build_narration(sections, ctx.cfg["voice"], profile, wd, out_mp3, out_wav, user_rate=vs["rate"], user_pitch=vs["pitch"],
