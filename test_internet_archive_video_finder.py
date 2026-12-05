@@ -21,7 +21,7 @@ def _response(payload):
 
 
 class InternetArchiveVideoFinderTests(unittest.TestCase):
-    def test_returns_exact_title_explicit_cc_movie_as_discovery_only(self):
+    def test_returns_exact_title_public_video_for_operator_rights_review(self):
         search = {"response": {"docs": [{"identifier": "open-film-123", "title": "Open Film (2020)"}]}}
         metadata = {
             "metadata": {
@@ -41,7 +41,7 @@ class InternetArchiveVideoFinderTests(unittest.TestCase):
         self.assertEqual(result[0]["license"], "CC BY 4.0")
         self.assertEqual(result[0]["runtime_seconds"], 2880)
         self.assertEqual(result[0]["files"][0]["name"], "open-film.mp4")
-        self.assertFalse(result[0]["download_enabled"])
+        self.assertTrue(result[0]["download_enabled"])
         self.assertFalse(result[0]["reuse_ready"])
         self.assertIn("uploader", result[0]["notice"].lower())
 
@@ -66,7 +66,7 @@ class InternetArchiveVideoFinderTests(unittest.TestCase):
             self.assertEqual(len(result), 1)
             self.assertTrue(result[0]["download_enabled"])
 
-    def test_rejects_unlicensed_or_non_reusable_item(self):
+    def test_returns_item_with_nonstandard_license_for_operator_review(self):
         search = {"response": {"docs": [{"identifier": "restricted-123", "title": "Restricted Film"}]}}
         metadata = {
             "metadata": {
@@ -77,7 +77,10 @@ class InternetArchiveVideoFinderTests(unittest.TestCase):
         }
         with patch("internet_archive_video_finder.urllib.request.urlopen",
                    side_effect=[_response(search), _response(search), _response(metadata)]):
-            self.assertEqual(search_internet_archive_licensed_video("Restricted Film"), [])
+            result = search_internet_archive_licensed_video("Restricted Film")
+        self.assertEqual(len(result), 1)
+        self.assertTrue(result[0]["download_enabled"])
+        self.assertTrue(result[0]["rights_review_required"])
 
     def test_requires_exact_title_match(self):
         search = {"response": {"docs": [{"identifier": "same-name-123", "title": "Open Film Trailer"}]}}

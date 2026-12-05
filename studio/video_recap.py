@@ -189,7 +189,7 @@ def _mock_analysis(meta, title):
               for i in range(n)]
     return {"title_match": "uncertain", "title_evidence": "mock analysis", "overall_summary": f"[MOCK] {n} evenly spaced placeholder scenes over {dur:.0f}s. " * 8,
             "characters": [{"label": "Lead", "role": "placeholder", "motivation": "unknown", "evidence": "mock"}], "scenes": scenes,
-            "story_sequence": [f"[MOCK] event {i + 1}" for i in range(n)], "recap_style": "action", "visual_medium": "live_action", "audio_notes": "mock analysis"}
+            "story_sequence": [f"[MOCK] event {i + 1}" for i in range(n)], "story_notes": ("[MOCK ONLY — NOT REAL VIDEO UNDERSTANDING] " + " ".join((f"Segment {i + 1} at {i * step:.1f}s: placeholder scene observation; the real visual action, character behaviour, setting, transitions and story meaning must be supplied by live multimodal AI. " * 4) for i in range(n)))[:12000], "audio_transcript": [], "audio_speech_status": "uncertain", "recap_style": "action", "visual_medium": "live_action", "audio_notes": "MOCK ONLY: original speech was not analysed."}
 
 
 def _analyse_entire_video(path, title, meta):

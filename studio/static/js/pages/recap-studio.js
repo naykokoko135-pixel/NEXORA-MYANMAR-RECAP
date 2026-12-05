@@ -36,24 +36,24 @@ export default async function page(ctx) {
               h('b', {}, title),
               item.title && item.title !== title ? h('p', { class: 'muted sm' }, String(item.title).replace(/<[^>]*>/g, ' ').trim()) : null,
               snippet ? h('p', { class: 'muted sm discovery-snippet' }, snippet) : null,
-              h('p', { class: 'muted xs' }, 'Search metadata only · reuse permission not verified')),
+              h('p', { class: 'muted xs' }, 'Public source link · rights are for your review')),
             safeUrl ? h('a', { class: 'btn sm secondary discovery-link', href: safeUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Open source ', icon('external', 12)) : null);
         });
         if (leadItems.length) {
           discoveryResultsBox.replaceChildren(card('Search results · source links', h('div', { class: 'stack sm' },
-            h('p', { class: 'muted sm' }, 'These are discovery leads, not downloadable media. Check the source licence or use footage you are authorised to edit and publish.'),
+            h('p', { class: 'muted sm' }, 'These are public source links. NEXORA does not decide usage rights; review them yourself before publishing.'),
             h('ol', { class: 'stack sm' }, leadItems),
             err.failure_summary ? h('p', { class: 'muted xs' }, err.failure_summary) : null)));
         } else {
-          discoveryResultsBox.replaceChildren(emptyState({ icon: 'search', title: 'No reusable source video found', text: err.message || 'No public source links were returned. Try again later or upload authorised footage.' }));
+          discoveryResultsBox.replaceChildren(emptyState({ icon: 'search', title: 'No public source video found', text: err.message || 'No public source links were returned. Try again later or upload authorised footage.' }));
         }
         throw err;
       }
-    }, { btn, ok: 'Licensed source found · video recap queued' });
+    }, { btn, ok: 'Public source video found · recap queued' });
     if (result?.project?.id) ctx.navigate(`#/renderer?project=${result.project.id}`);
   };
   const autoDiscoverCard = card('One-click · Search Video & Auto Recap', h('div', { class: 'stack' },
-    h('p', { class: 'muted sm' }, 'NEXORA searches Google and public title sources for trending anime, donghua, animation, movies and series, then checks available moving-video sources and their reuse status. It automatically skips unavailable titles and reports source failures. Google results are discovery leads only; the renderer receives only a source that passes the media-source checks. No posters or still-image recaps.'),
+    h('p', { class: 'muted sm' }, 'NEXORA searches Google and public title sources for moving videos. It does not filter downloads by license metadata; you review source rights before publishing. NEXORA still checks that the file is a valid video. No posters or still-image recaps.'),
     h('div', { class: 'row' }, h('span', { class: 'lbl-s' }, 'Target platform:'), autoPlatformLabel),
     h('button', { class: 'btn primary lg', write: true, disabled: !ctx.canWrite || undefined, onclick: (e) => autoDiscover(e.currentTarget) },
       icon('search', 16), 'SEARCH VIDEO · AUTO RECAP')),
@@ -136,7 +136,7 @@ export default async function page(ctx) {
       h('div', { class: 'row' }, h('span', { class: 'lbl-s' }, 'Target platform'), platChips),
       S.form.el,
       card('Automatic source discovery', h('div', { class: 'stack' },
-        h('p', { class: 'muted sm' }, 'No video upload or source URL is needed. When you start, NEXORA searches for a reusable moving-video source using the project title, checks its licence and video stream, then analyses the original footage and audio. Still images and generated graphics are never used as substitutes.'),
+        h('p', { class: 'muted sm' }, 'No video upload or source URL is needed. When you start, NEXORA searches for a reusable moving-video source using the project title, downloads an available public video without license-metadata filtering, then analyses the original footage and audio. Still images and generated graphics are never used as substitutes.'),
         h('div', { class: 'field' }, h('label', {}, 'Country of origin (only if not found in catalogue)'), videoOrigin),
         h('p', { class: 'muted sm' }, 'Indian-origin titles are excluded. If no permitted moving-video source is available, the project reports that discovery failed instead of asking you to upload a source file.')),
         { sub: 'Title-led search · no manual source upload · no source URL field' }),
@@ -156,7 +156,7 @@ export default async function page(ctx) {
     });
   }
 
-  ctx.root.append(pageHead('Recap Studio', 'Choose a title and platform. NEXORA will automatically search for reusable moving-video footage; no source upload or URL is needed.'), autoDiscoverCard, discoveryResultsBox, stepsBar,
+  ctx.root.append(pageHead('Recap Studio', 'Choose a title and platform. NEXORA searches for public moving-video footage; uploaded videos are analysed without license checks.'), autoDiscoverCard, discoveryResultsBox, stepsBar,
     h('div', { class: 'stack' },
       card('1 · Find a title', h('div', { class: 'stack' }, h('form', { class: 'search-row', onsubmit: (e) => { e.preventDefault(); search(); } }, q, cat, h('button', { class: 'btn primary', type: 'submit' }, icon('search', 16), 'Search')),
         h('div', { class: 'row' }, h('span', { class: 'lbl-s' }, 'Platform'), platChips), results)),

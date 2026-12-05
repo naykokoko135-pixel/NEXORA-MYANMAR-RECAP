@@ -199,6 +199,20 @@ def ai_settings() -> dict:
     s["primary"] = stored.get("primary", s["primary"]) if stored.get("primary") in cat else s["primary"]
     s["fallback"] = stored.get("fallback", s["fallback"])
     s["models"].update({k: v for k, v in (stored.get("models") or {}).items() if k in cat})
+    # Migrate retired defaults saved by older deployments; keep user overrides otherwise.
+    retired_models = {
+        ("groq", "llama-3.3-70b-versatile"): "openai/gpt-oss-120b",
+        ("groq", "llama-3.1-8b-instant"): "openai/gpt-oss-20b",
+        ("openrouter", "meta-llama/llama-3.3-70b-instruct:free"): "meta-llama/llama-3.3-8b-instruct:free",
+        ("openrouter", "google/gemma-2-9b-it:free"): "meta-llama/llama-3.3-8b-instruct:free",
+    }
+    migrated = False
+    for (provider, old_model), new_model in retired_models.items():
+        if s["models"].get(provider) == old_model:
+            s["models"][provider] = new_model
+            migrated = True
+    if migrated:
+        db.kv_set("ai", {**stored, "primary": s["primary"], "fallback": s["fallback"], "models": s["models"]})
     s["order"] = [s["primary"]] + [p for p in cat if p != s["primary"]]  # chosen primary first, the others in catalog priority order
     return s
 
