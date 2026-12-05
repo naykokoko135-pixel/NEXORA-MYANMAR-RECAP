@@ -585,7 +585,10 @@ def choose_frame(scene, frames, expected_time=None, after_time=-1.0, remaining_s
             nearby = forward_nearby
         else:
             nearby = [min(later, key=lambda f: abs(float(f.get("time", 0.0)) - expected))]
-    text = (str(scene.get("en", "")) + " " + str(scene.get("my", ""))).lower()
+    # Narration translation + nearby original dialogue form the semantic query. Frame dialogue,
+    # actions, characters and setting are compared together before selecting the moving clip.
+    text = (str(scene.get("en", "")) + " " + str(scene.get("my", "")) + " " +
+            str(scene.get("source_dialogue", ""))).lower()
     stop = {"the", "and", "for", "with", "that", "this", "from", "then", "when", "while", "after",
             "before", "they", "them", "their", "there", "here", "his", "her", "she", "him", "you",
             "are", "was", "were", "has", "have", "had", "into", "onto", "over", "under", "about",
