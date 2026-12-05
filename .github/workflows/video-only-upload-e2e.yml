@@ -57,7 +57,7 @@ jobs:
           import os
           out = Path(os.environ["RUNNER_TEMP"]) / "nexora-e2e"
           out.mkdir(parents=True, exist_ok=True)
-          url = "https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4"
+          url = "https://raw.githubusercontent.com/renesas-rz/media/main/Big_Buck_Bunny/big_buck_bunny_1080p_30fps_30s.mp4"
           req = Request(url, headers={"User-Agent": "NEXORA-E2E/1.0"})
           target = out / "source_fixture.mp4"
           with urlopen(req, timeout=45) as response, target.open("wb") as f:
