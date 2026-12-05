@@ -1,4 +1,4 @@
-from licensed_video_pipeline import choose_matching_source
+from licensed_video_pipeline import choose_matching_source, retry_delay_seconds
 from clip_source_finder import LICENSE_PATTERN
 
 
@@ -72,3 +72,16 @@ def test_short_or_unrelated_alias_does_not_weaken_matching():
         sources,
         alternate_titles=["Frieren"],
     ) is None
+
+
+
+def test_retry_backoff_grows_exponentially_and_caps_at_ten_minutes():
+    assert [retry_delay_seconds(i) for i in range(7)] == [
+        15.0, 30.0, 60.0, 120.0, 240.0, 480.0, 600.0
+    ]
+
+
+def test_retry_after_header_can_extend_backoff_but_is_capped():
+    assert retry_delay_seconds(0, "120") == 120.0
+    assert retry_delay_seconds(2, "1200") == 600.0
+    assert retry_delay_seconds(3, "invalid") == 120.0
