@@ -213,7 +213,7 @@ def download_licensed_source(source: dict, output_path: str | Path, max_bytes: i
             server_wait = retry_delay_seconds(attempt, retry_after)
         except Exception as exc:
             last_error = exc
-            server_wait = 0.0
+            server_wait = retry_delay_seconds(attempt)
         if attempt < MAX_DOWNLOAD_ATTEMPTS - 1:
             # Exponential backoff: 15s, 30s, 60s, 2m, 4m, 8m, then 10m.
             # Respect Retry-After when it asks us to wait longer.
