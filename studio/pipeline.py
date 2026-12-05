@@ -72,8 +72,9 @@ class Ctx:
         self.platform = self.row["platform"]
 
     def log(self, msg, level="info"):
-        store.joblog(self.job["id"], level, msg)
-        core.log.info(msg, extra={"job": self.job["id"], "project": self.pid})
+        if self.job.get("id") not in (None, 0):
+            store.joblog(self.job["id"], level, msg)
+        core.log.info(msg, extra={"job": self.job.get("id"), "project": self.pid})
 
     def progress(self, frac, step=""):
         store.set_job_progress(self.job["id"], max(0.0, min(1.0, frac)) * 100, step)
