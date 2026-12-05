@@ -65,9 +65,6 @@ def render_licensed_preview(source: dict, output_path: str | Path, platform: str
     from urllib.request import Request, HTTPRedirectHandler, build_opener
     import imageio_ffmpeg
 
-    license_name = str(source.get("license", "")).strip()
-    if not re.match(r"^(?:CC0(?:\s|$)|CC BY(?:-SA)?(?:\s|$)|Public domain$)", license_name, re.IGNORECASE):
-        raise LicensedClipError("လိုင်စင်အမျိုးအစားကို အတည်မပြုနိုင်ပါ။")
     url = str(source.get("url", ""))
     parsed = urlparse(url)
     if parsed.scheme != "https" or parsed.hostname not in ALLOWED_PREVIEW_HOSTS or parsed.username or parsed.password:
@@ -130,9 +127,6 @@ def download_licensed_source(source: dict, output_path: str | Path, max_bytes: i
     from urllib.request import Request, HTTPRedirectHandler, build_opener
     import time
 
-    license_name = str(source.get("license", "")).strip()
-    if not re.match(r"^(?:CC0(?:\s|$)|CC BY(?:-SA)?(?:\s|$)|Public domain$)", license_name, re.IGNORECASE):
-        raise LicensedClipError("လိုင်စင်ကို အတည်မပြုနိုင်သောကြောင့် Download ပိတ်ထားပါတယ်။")
     parsed = urlparse(str(source.get("url", "")))
     if parsed.scheme != "https" or parsed.hostname != ALLOWED_HOST or parsed.username or parsed.password:
         raise LicensedClipError("Wikimedia Commons တရားဝင် upload host မဟုတ်ပါ။")

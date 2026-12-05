@@ -66,8 +66,8 @@ def _client():
             config=Config(
                 signature_version="s3v4",
                 s3={"addressing_style": "path"},
-                retries={"max_attempts": 8, "mode": "standard"},
-                connect_timeout=15, read_timeout=120, max_pool_connections=10, tcp_keepalive=True,
+                retries={"max_attempts": 12, "mode": "standard"},
+                connect_timeout=20, read_timeout=180, max_pool_connections=10, tcp_keepalive=True,
             ),
         )
     return _client_instance
@@ -83,17 +83,17 @@ def _key(key: str) -> str:
 
 def _retry_network_transfer(operation):
     """Retry transient dropped S3 connections with a fresh client and serial transfers."""
-    from botocore.exceptions import ConnectionClosedError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError
-    transient = (ConnectionClosedError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError, TimeoutError, OSError)
+    from botocore.exceptions import ConnectionClosedError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError, SSLError
+    transient = (ConnectionClosedError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError, SSLError, TimeoutError, OSError)
     global _client_instance
-    for attempt in range(3):
+    for attempt in range(5):
         try:
             return operation()
         except transient:
             _client_instance = None
-            if attempt >= 2:
+            if attempt >= 4:
                 raise
-            time.sleep(0.5 * (attempt + 1))
+            time.sleep(min(8.0, 0.75 * (2 ** attempt)))
 
 
 def upload_file(key: str, path) -> bool:
@@ -122,13 +122,33 @@ def download_file(key: str, path) -> bool:
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + ".r2tmp")
     try:
-        _retry_network_transfer(lambda: _client().download_file(
-            os.environ["NEXORA_MEDIA_S3_BUCKET"].strip(), _key(key), str(tmp)))
+        # Use GetObject directly instead of boto3's download_file transfer manager.
+        # The transfer manager performs HeadObject first; some narrowly scoped
+        # Backblaze B2 application keys allow readFiles but deny that HEAD request.
+        def _get_and_stream():
+            response = _client().get_object(
+                Bucket=os.environ["NEXORA_MEDIA_S3_BUCKET"].strip(), Key=_key(key))
+            body = response.get("Body")
+            if body is None:
+                raise RuntimeError("Object storage returned no response body")
+            try:
+                with tmp.open("wb") as out:
+                    import shutil
+                    shutil.copyfileobj(body, out, length=1024 * 1024)
+                    out.flush()
+                    os.fsync(out.fileno())
+            finally:
+                close = getattr(body, "close", None)
+                if callable(close):
+                    close()
+            return True
+        _retry_network_transfer(_get_and_stream)
         os.replace(tmp, p)
         return True
     except ClientError as exc:
         code = str(exc.response.get("Error", {}).get("Code", ""))
-        if code in ("404", "NoSuchKey", "NotFound"):
+        status = str(exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode", ""))
+        if code in ("404", "NoSuchKey", "NotFound") or status == "404":
             return False
         raise
     finally:

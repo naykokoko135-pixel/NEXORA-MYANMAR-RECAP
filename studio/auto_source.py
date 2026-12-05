@@ -1,8 +1,7 @@
-"""Automatic, title-led discovery of a reusable moving-video source.
+"""Automatic, title-led discovery of publicly accessible moving-video sources.
 
-This module deliberately has no user-upload or source-URL workflow. It searches approved
-providers for a video whose reuse licence is verified, then attaches it to the existing
-project. It never substitutes still images or downloads unlicensed streaming media.
+Rights are reviewed by the operator; NEXORA does not gate downloads on license metadata.
+It never substitutes still images or bypasses DRM, login, paywall or access controls.
 """
 import re
 import shutil
@@ -62,8 +61,8 @@ def attach_project_source(project_id: int) -> dict:
             "license": license_name[:120], "attribution": attribution,
             "source_url": source_url,
             "attribution_required": license_name.upper().startswith("CC BY"),
-            "rights_declaration": False, "rights_basis": "server_license_metadata",
-            "license_metadata_verified": True, "rights_verified": False,
+            "rights_declaration": False, "rights_basis": "operator_review_required",
+            "license_metadata_verified": False, "rights_verified": False,
             "source_provider": provider, **probe,
         }
         store.write_json_file(project_id, "source_video", "source_video.json", record, probe["duration"])

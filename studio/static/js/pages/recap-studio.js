@@ -36,35 +36,68 @@ export default async function page(ctx) {
               h('b', {}, title),
               item.title && item.title !== title ? h('p', { class: 'muted sm' }, String(item.title).replace(/<[^>]*>/g, ' ').trim()) : null,
               snippet ? h('p', { class: 'muted sm discovery-snippet' }, snippet) : null,
-              h('p', { class: 'muted xs' }, 'Search metadata only · reuse permission not verified')),
+              h('p', { class: 'muted xs' }, 'Public source link · rights are for your review')),
             safeUrl ? h('a', { class: 'btn sm secondary discovery-link', href: safeUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Open source ', icon('external', 12)) : null);
         });
         if (leadItems.length) {
           discoveryResultsBox.replaceChildren(card('Search results · source links', h('div', { class: 'stack sm' },
-            h('p', { class: 'muted sm' }, 'These are discovery leads, not downloadable media. Check the source licence or use footage you are authorised to edit and publish.'),
+            h('p', { class: 'muted sm' }, 'These are public source links. NEXORA does not decide usage rights; review them yourself before publishing.'),
             h('ol', { class: 'stack sm' }, leadItems),
             err.failure_summary ? h('p', { class: 'muted xs' }, err.failure_summary) : null)));
         } else {
-          discoveryResultsBox.replaceChildren(emptyState({ icon: 'search', title: 'No reusable source video found', text: err.message || 'No public source links were returned. Try again later or upload authorised footage.' }));
+          discoveryResultsBox.replaceChildren(emptyState({ icon: 'search', title: 'No public source video found', text: err.message || 'No public source links were returned. Try again later or upload authorised footage.' }));
         }
         throw err;
       }
-    }, { btn, ok: 'Licensed source found · video recap queued' });
+    }, { btn, ok: 'Public source video found · recap queued' });
     if (result?.project?.id) ctx.navigate(`#/renderer?project=${result.project.id}`);
   };
   const autoDiscoverCard = card('One-click · Search Video & Auto Recap', h('div', { class: 'stack' },
-    h('p', { class: 'muted sm' }, 'NEXORA searches Google and public title sources for trending anime, donghua, animation, movies and series, then checks available moving-video sources and their reuse status. It automatically skips unavailable titles and reports source failures. Google results are discovery leads only; the renderer receives only a source that passes the media-source checks. No posters or still-image recaps.'),
+    h('p', { class: 'muted sm' }, 'NEXORA searches Google and public title sources for moving videos. It does not filter downloads by license metadata; you review source rights before publishing. NEXORA still checks that the file is a valid video. No posters or still-image recaps.'),
     h('div', { class: 'row' }, h('span', { class: 'lbl-s' }, 'Target platform:'), autoPlatformLabel),
     h('button', { class: 'btn primary lg', write: true, disabled: !ctx.canWrite || undefined, onclick: (e) => autoDiscover(e.currentTarget) },
       icon('search', 16), 'SEARCH VIDEO · AUTO RECAP')),
     { cls: 'upload-hero', sub: 'Google + multi-source discovery · moving-video recap · Burmese narration & subtitles' });
+
+  // User-uploaded footage is a first-class path; no license metadata gate is applied.
+  const uploadTitle = h('input', { type: 'text', placeholder: 'Movie / anime / series title', maxlength: 160 });
+  const uploadCategory = h('select', { 'aria-label': 'Upload category' },
+    h('option', { value: '' }, 'Choose category'), CATEGORIES.map((c) => h('option', { value: c }, c)));
+  const uploadCountry = h('input', { type: 'text', placeholder: 'Country code, e.g. JP / CN / US', maxlength: 8 });
+  const uploadPlatformLabel = h('span', { class: 'lbl-s' }, PLATFORM_LABEL[S.platform]);
+  const uploadFile = h('input', { type: 'file', accept: 'video/mp4,video/quicktime,video/webm,video/x-msvideo,video/mpeg,.mp4,.mov,.webm,.avi,.mpg,.mpeg' });
+  const uploadCard = card('Upload your source video · Quick start', h('div', { class: 'stack' },
+    h('p', { class: 'muted sm' }, 'Upload footage you have reviewed. NEXORA does not check license metadata for your upload. AI analyses the actual moving video and original audio, then creates Burmese narration and subtitles. File integrity and supported streams are checked.'),
+    h('div', { class: 'grid cols-2' },
+      h('div', { class: 'field' }, h('label', {}, 'Title'), uploadTitle),
+      h('div', { class: 'field' }, h('label', {}, 'Category'), uploadCategory),
+      h('div', { class: 'field' }, h('label', {}, 'Country of origin'), uploadCountry),
+      h('div', { class: 'field' }, h('label', {}, 'Platform'), uploadPlatformLabel)),
+    h('div', { class: 'field' }, h('label', {}, 'Original source video'), uploadFile),
+    h('p', { class: 'muted xs' }, 'MP4 / MOV / WebM / AVI / MPEG · maximum 500 MB · no still-image fallback'),
+    h('button', { class: 'btn primary lg', write: true, disabled: !ctx.canWrite || undefined, onclick: async (e) => {
+      const title = uploadTitle.value.trim(), category = uploadCategory.value, country = uploadCountry.value.trim().toUpperCase(), file = uploadFile.files?.[0];
+      if (!title || !category || !country || !file) { toast('Enter title, category, country and choose a video file.', 'warn'); return; }
+      if (file.size > 500 * 1024 * 1024) { toast('Video exceeds the 500 MB limit.', 'err'); return; }
+      const project = await act(() => api.post('/api/projects', { title, platform: S.platform, category, country, autostart: false }),
+        { btn: e.currentTarget, ok: 'Upload project created' });
+      if (!project?.id) return;
+      const form = new FormData(); form.append('title', title); form.append('file', file, file.name);
+      const uploaded = await act(() => api.upload(`/api/projects/${project.id}/video-source`, form),
+        { btn: e.currentTarget, ok: 'Source video uploaded' });
+      if (!uploaded) return;
+      const started = await act(() => api.post(`/api/projects/${project.id}/run`, { from_stage: 'research' }),
+        { btn: e.currentTarget, ok: 'AI video and original-audio analysis started' });
+      if (started) ctx.navigate(`#/renderer?project=${project.id}`);
+    } }, icon('upload', 16), 'UPLOAD VIDEO · AI AUTO RECAP')),
+    { cls: 'upload-quickstart', sub: 'Video-first · no automated license check on user uploads' });
 
   const drawSteps = () => stepsBar.replaceChildren(...['Search & pick', 'Verify', 'Options & create'].map((t, i) => {
     const done = (i === 0 && S.picked) || (i === 1 && S.verify?.verified) ;
     const on = (i === 0 && !S.picked) || (i === 1 && S.picked && !S.verify?.verified) || (i === 2 && S.verify);
     return h('span', { class: done ? 'done' : on ? 'on' : '' }, h('b', {}, done ? icon('check', 12) : String(i + 1)), t);
   }));
-  const drawPlat = () => { autoPlatformLabel.textContent = PLATFORM_LABEL[S.platform]; platChips.replaceChildren(...PLATFORMS.map((p) => h('button', { class: `chip ${S.platform === p ? 'on' : ''}`, 'aria-pressed': S.platform === p, onclick: () => { S.platform = p; drawPlat(); if (S.verify) drawOptions(); } }, PLATFORM_LABEL[p]))); };
+  const drawPlat = () => { autoPlatformLabel.textContent = PLATFORM_LABEL[S.platform]; uploadPlatformLabel.textContent = PLATFORM_LABEL[S.platform]; platChips.replaceChildren(...PLATFORMS.map((p) => h('button', { class: `chip ${S.platform === p ? 'on' : ''}`, 'aria-pressed': S.platform === p, onclick: () => { S.platform = p; drawPlat(); if (S.verify) drawOptions(); } }, PLATFORM_LABEL[p]))); };
 
   async function search() {
     const term = q.value.trim();
@@ -136,7 +169,7 @@ export default async function page(ctx) {
       h('div', { class: 'row' }, h('span', { class: 'lbl-s' }, 'Target platform'), platChips),
       S.form.el,
       card('Automatic source discovery', h('div', { class: 'stack' },
-        h('p', { class: 'muted sm' }, 'No video upload or source URL is needed. When you start, NEXORA searches for a reusable moving-video source using the project title, checks its licence and video stream, then analyses the original footage and audio. Still images and generated graphics are never used as substitutes.'),
+        h('p', { class: 'muted sm' }, 'No video upload or source URL is needed. When you start, NEXORA searches for a reusable moving-video source using the project title, downloads an available public video without license-metadata filtering, then analyses the original footage and audio. Still images and generated graphics are never used as substitutes.'),
         h('div', { class: 'field' }, h('label', {}, 'Country of origin (only if not found in catalogue)'), videoOrigin),
         h('p', { class: 'muted sm' }, 'Indian-origin titles are excluded. If no permitted moving-video source is available, the project reports that discovery failed instead of asking you to upload a source file.')),
         { sub: 'Title-led search · no manual source upload · no source URL field' }),
@@ -156,7 +189,7 @@ export default async function page(ctx) {
     });
   }
 
-  ctx.root.append(pageHead('Recap Studio', 'Choose a title and platform. NEXORA will automatically search for reusable moving-video footage; no source upload or URL is needed.'), autoDiscoverCard, discoveryResultsBox, stepsBar,
+  ctx.root.append(pageHead('Recap Studio', 'Upload your reviewed video for AI analysis, or search for a public moving-video source.'), autoDiscoverCard, uploadCard, discoveryResultsBox, stepsBar,
     h('div', { class: 'stack' },
       card('1 · Find a title', h('div', { class: 'stack' }, h('form', { class: 'search-row', onsubmit: (e) => { e.preventDefault(); search(); } }, q, cat, h('button', { class: 'btn primary', type: 'submit' }, icon('search', 16), 'Search')),
         h('div', { class: 'row' }, h('span', { class: 'lbl-s' }, 'Platform'), platChips), results)),

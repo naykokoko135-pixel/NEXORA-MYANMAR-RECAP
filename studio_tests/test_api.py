@@ -188,7 +188,7 @@ class ProjectFlowTests(ApiBase):
             source.write_bytes(b"synthetic video bytes")
             with patch("studio.api.research_mod.candidates", return_value=[candidate]), \
                  patch("studio.api.research_mod.verify", return_value=verified), \
-                 patch("licensed_source_router.discover_and_download_licensed_source", return_value=(source, {
+                 patch("licensed_source_router.discover_and_download_public_source", return_value=(source, {
                      "license": "CC0", "artist": "Public Domain Archive", "attribution": "", "source_page": "https://archive.org/details/example"
                  }, "Internet Archive (CC0/Public Domain Mark)")), \
                  patch("studio.api.video_recap.probe", return_value=probe), \

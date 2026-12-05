@@ -338,11 +338,10 @@ async def r_verify(req):
 def _auto_discover_project(platform: str) -> dict:
     """Find a verified non-Indian title and an explicitly reusable full video, then queue its recap.
 
-    Only CC0/CC BY/CC BY-SA/Public Domain metadata accepted by the licensed-source router is
-    considered. Streaming-site scraping, DRM bypass and unlicensed downloads are never used.
+    Publicly accessible source files are discovered without automated license filtering. The operator reviews rights before publishing. DRM, paywalls, login walls and access-control bypass are never used.
     """
     used = legacy_state.used_titles() | {legacy_state.norm(r["title"]) for r in db.query("SELECT title FROM projects")}
-    from licensed_source_router import discover_and_download_licensed_source
+    from licensed_source_router import discover_and_download_public_source
 
     failures = []
     discovery_leads = []
@@ -375,7 +374,7 @@ def _auto_discover_project(platform: str) -> dict:
             verified["category"] = category
             try:
                 with tempfile.TemporaryDirectory(prefix="nexora-auto-source-") as temp_dir:
-                    source_path, source_meta, provider = discover_and_download_licensed_source(
+                    source_path, source_meta, provider = discover_and_download_public_source(
                         title, temp_dir, alternate_titles=[verified.get("alt"), verified.get("wiki_title")]
                     )
                     source_path = Path(source_path)
@@ -403,8 +402,8 @@ def _auto_discover_project(platform: str) -> dict:
                         "license": str(source_meta.get("license") or "Unverified license")[:120],
                         "attribution": attribution, "source_url": source_url,
                         "attribution_required": str(source_meta.get("license") or "").upper().startswith("CC BY"),
-                        "rights_declaration": False, "rights_basis": "server_license_metadata",
-                        "license_metadata_verified": True, "rights_verified": False,
+                        "rights_declaration": False, "rights_basis": "operator_review_required",
+                        "license_metadata_verified": False, "rights_verified": False,
                         "source_provider": provider, **probe,
                     }
                     store.write_json_file(pid, "source_video", "source_video.json", record, probe["duration"])
@@ -424,7 +423,7 @@ def _auto_discover_project(platform: str) -> dict:
         if attempted > 30:
             break
     detail = "; ".join(failures[-5:])
-    raise ApiError(404, "No reusable licensed full video was found. Search leads are shown below; open an official source or upload footage you have permission to use.", "licensed_source_unavailable", details={"attempted_titles": attempted, "discovery_results": discovery_leads[:20], "failure_summary": detail})
+    raise ApiError(404, "No directly downloadable public full video was found. Review the listed public source leads manually.", "licensed_source_unavailable", details={"attempted_titles": attempted, "discovery_results": discovery_leads[:20], "failure_summary": detail})
 
 
 @routes.post("/research/auto-discover")
@@ -1132,12 +1131,12 @@ async def p_video_source_upload(req):
 # ------------------------------------------------------------------------------------------------ assets
 @routes.get("/assets/policy")
 async def as_policy(req):
-    return jr({"allowed_licenses": ["CC0", "Public domain", "CC BY", "CC BY-SA"],
+    return jr({"allowed_licenses": [],
                "rules": ["Recap footage is video-only. Still images, posters and generated graphics are not accepted as scene media.",
                          "Manual source-video uploads are accepted without a checkbox and are recorded as user-provided, not independently verified.",
-                         "Automatic discovery accepts only sources whose reusable license metadata is verified server-side. Unknown, NonCommercial, NoDerivatives, GFDL-only and fair-use-only sources are rejected.",
+                         "NEXORA does not automatically approve or reject source rights. The operator must review and confirm rights before publication.",
                          "CC BY and CC BY-SA sources require attribution in the rendered video and publication credits.",
-                         "No streaming-service scraping, DRM bypass or unlicensed downloads."]})
+                         "The operator is responsible for reviewing and confirming rights before publication. NEXORA does not apply automated license-metadata gates."]})
 
 
 @routes.get("/assets/search")
