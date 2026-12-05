@@ -115,13 +115,15 @@ jobs:
           test -s "$MP4"
           ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_type,codec_name,width,height -of json "$MP4" | tee "$RUNNER_TEMP/nexora-long-video/output/final_ffprobe.json"
           ffmpeg -v error -i "$MP4" -f null -
-          python - "$MP4" <<'PY'
-          import json, subprocess, sys
+          SOURCE_VIDEO="$RUNNER_TEMP/nexora-long-video/source.webm" python - "$MP4" <<'PY'
+          import json, os, subprocess, sys
           p = subprocess.run(["ffprobe","-v","error","-show_entries","format=duration","-show_entries","stream=codec_type,codec_name,width,height","-of","json",sys.argv[1]],capture_output=True,text=True,check=True)
           d=json.loads(p.stdout); duration=float(d["format"]["duration"])
           video=next(s for s in d["streams"] if s["codec_type"]=="video")
           audio=next(s for s in d["streams"] if s["codec_type"]=="audio")
-          assert 24*60 <= duration <= 25.5*60, f"Expected ~25 min, got {duration/60:.2f} min"
+          source_probe = subprocess.run(["ffprobe","-v","error","-show_entries","format=duration","-of","default=noprint_wrappers=1:nokey=1",os.environ["SOURCE_VIDEO"]],capture_output=True,text=True,check=True)
+          source_duration = float(source_probe.stdout.strip())
+          assert source_duration * 0.95 <= duration <= source_duration, f"Expected source-length export ({source_duration/60:.2f} min source), got {duration/60:.2f} min"
           assert video["codec_name"]=="h264" and (video["width"],video["height"])==(1280,720), video
           assert audio["codec_name"]=="aac", audio
           print(f"PASS: {duration/60:.2f} min, H.264 1280x720, AAC; full decode passed")
