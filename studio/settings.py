@@ -243,7 +243,7 @@ def update_ai(patch: dict) -> dict:
 
 # ------------------------------------------------------------------ voice defaults
 def voice_settings() -> dict:
-    s = {"default_voice": "story_female", "default_profile": "", "rate": "+0%", "pitch": "+0Hz"}
+    s = {"default_voice": "story_female", "default_profile": "", "rate": "+8%", "pitch": "+0Hz"}
     s.update(db.kv_get("voice_settings", {}) or {})
     return s
 
