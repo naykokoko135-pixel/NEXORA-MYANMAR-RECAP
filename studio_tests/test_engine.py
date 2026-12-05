@@ -66,12 +66,12 @@ class FeatureLengthSourceTargetTests(unittest.TestCase):
     def test_voice_limits_follow_requested_25_minute_target(self):
         low, high = pipeline._voice_duration_limits(28 + 14 / 60, 25, 18.75, 40)
         self.assertAlmostEqual(high, (28 + 14 / 60) * 0.98)
-        self.assertAlmostEqual(low, max(0.5, high - min(0.5, high * 0.10)))
+        self.assertEqual(low, 0.5)
 
-    def test_voice_limits_preserve_short_source_actual_duration(self):
-        low, high = pipeline._voice_duration_limits(3.6, 25, 4.0, 40)
-        self.assertAlmostEqual(high, 3.528)
-        self.assertAlmostEqual(low, max(0.5, high - min(0.5, high * 0.10)))
+    def test_source_backed_tiktok_can_exceed_preset_seven_minute_maximum(self):
+        low, high = pipeline._voice_duration_limits(12.0, 6.5, 4.0, 7.0)
+        self.assertEqual(low, 0.5)
+        self.assertAlmostEqual(high, 11.76)
 
 class SourceValidationTests(unittest.TestCase):
     def test_tiktok_duration_buffer_respects_short_source_derived_targets(self):
@@ -475,7 +475,10 @@ class RealPipelineTests(EngineBase):
             self.assertIsNotNone(store.get_file_by_kind(p["id"], "srt_en"))
             self.assertIsNotNone(store.get_file_by_kind(p["id"], "video"))
             qc = store.read_json_file(p["id"], "qc")
-            self.assertGreaterEqual(qc["video"]["duration_min"], 0.5)
+            source_meta = video_recap.source_for_project(p["id"])
+            source_minutes = float(source_meta["duration"]) / 60.0
+            self.assertGreaterEqual(qc["video"]["duration_min"], source_minutes * 0.95)
+            self.assertLessEqual(qc["video"]["duration_min"], source_minutes)
             self.assertLess(qc["video"]["duration_min"], 4)
         finally:
             os.environ.pop("NEXORA_TTS_ENGINES", None)
