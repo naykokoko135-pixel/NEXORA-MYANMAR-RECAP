@@ -59,6 +59,38 @@ export default async function page(ctx) {
       icon('search', 16), 'SEARCH VIDEO · AUTO RECAP')),
     { cls: 'upload-hero', sub: 'Google + multi-source discovery · moving-video recap · Burmese narration & subtitles' });
 
+  // User-uploaded footage is a first-class path; no license metadata gate is applied.
+  const uploadTitle = h('input', { type: 'text', placeholder: 'Movie / anime / series title', maxlength: 160 });
+  const uploadCategory = h('select', { 'aria-label': 'Upload category' },
+    h('option', { value: '' }, 'Choose category'), CATEGORIES.map((c) => h('option', { value: c }, c)));
+  const uploadCountry = h('input', { type: 'text', placeholder: 'Country code, e.g. JP / CN / US', maxlength: 8 });
+  const uploadFile = h('input', { type: 'file', accept: 'video/mp4,video/quicktime,video/webm,video/x-msvideo,video/mpeg,.mp4,.mov,.webm,.avi,.mpg,.mpeg' });
+  const uploadCard = card('Upload your source video · Quick start', h('div', { class: 'stack' },
+    h('p', { class: 'muted sm' }, 'Upload footage you have reviewed. NEXORA does not check license metadata for your upload. AI analyses the actual moving video and original audio, then creates Burmese narration and subtitles. File integrity and supported streams are checked.'),
+    h('div', { class: 'grid cols-2' },
+      h('div', { class: 'field' }, h('label', {}, 'Title'), uploadTitle),
+      h('div', { class: 'field' }, h('label', {}, 'Category'), uploadCategory),
+      h('div', { class: 'field' }, h('label', {}, 'Country of origin'), uploadCountry),
+      h('div', { class: 'field' }, h('label', {}, 'Platform'), autoPlatformLabel)),
+    h('div', { class: 'field' }, h('label', {}, 'Original source video'), uploadFile),
+    h('p', { class: 'muted xs' }, 'MP4 / MOV / WebM / AVI / MPEG · maximum 500 MB · no still-image fallback'),
+    h('button', { class: 'btn primary lg', write: true, disabled: !ctx.canWrite || undefined, onclick: async (e) => {
+      const title = uploadTitle.value.trim(), category = uploadCategory.value, country = uploadCountry.value.trim().toUpperCase(), file = uploadFile.files?.[0];
+      if (!title || !category || !country || !file) { toast('Enter title, category, country and choose a video file.', 'warn'); return; }
+      if (file.size > 500 * 1024 * 1024) { toast('Video exceeds the 500 MB limit.', 'err'); return; }
+      const project = await act(() => api.post('/api/projects', { title, platform: S.platform, category, country, autostart: false }),
+        { btn: e.currentTarget, ok: 'Upload project created' });
+      if (!project?.id) return;
+      const form = new FormData(); form.append('title', title); form.append('file', file, file.name);
+      const uploaded = await act(() => api.upload(`/api/projects/${project.id}/video-source`, form),
+        { btn: e.currentTarget, ok: 'Source video uploaded' });
+      if (!uploaded) return;
+      const started = await act(() => api.post(`/api/projects/${project.id}/run`, { from_stage: 'research' }),
+        { btn: e.currentTarget, ok: 'AI video and original-audio analysis started' });
+      if (started) ctx.navigate(`#/renderer?project=${project.id}`);
+    } }, icon('upload', 16), 'UPLOAD VIDEO · AI AUTO RECAP')),
+    { cls: 'upload-quickstart', sub: 'Video-first · no automated license check on user uploads' });
+
   const drawSteps = () => stepsBar.replaceChildren(...['Search & pick', 'Verify', 'Options & create'].map((t, i) => {
     const done = (i === 0 && S.picked) || (i === 1 && S.verify?.verified) ;
     const on = (i === 0 && !S.picked) || (i === 1 && S.picked && !S.verify?.verified) || (i === 2 && S.verify);
@@ -156,7 +188,7 @@ export default async function page(ctx) {
     });
   }
 
-  ctx.root.append(pageHead('Recap Studio', 'Choose a title and platform. NEXORA searches for public moving-video footage; uploaded videos are analysed without license checks.'), autoDiscoverCard, discoveryResultsBox, stepsBar,
+  ctx.root.append(pageHead('Recap Studio', 'Upload your reviewed video for AI analysis, or search for a public moving-video source.'), autoDiscoverCard, uploadCard, discoveryResultsBox, stepsBar,
     h('div', { class: 'stack' },
       card('1 · Find a title', h('div', { class: 'stack' }, h('form', { class: 'search-row', onsubmit: (e) => { e.preventDefault(); search(); } }, q, cat, h('button', { class: 'btn primary', type: 'submit' }, icon('search', 16), 'Search')),
         h('div', { class: 'row' }, h('span', { class: 'lbl-s' }, 'Platform'), platChips), results)),
