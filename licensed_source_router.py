@@ -57,7 +57,7 @@ def _add_leads(target: list[dict], seen: set[str], items, provider: str, limit: 
         added += 1
 
 
-def discover_and_download_licensed_source(query: str, output_dir: str | Path, alternate_titles: list[str] | None = None) -> tuple[Path, dict, str]:
+def discover_and_download_public_source(query: str, output_dir: str | Path, alternate_titles: list[str] | None = None) -> tuple[Path, dict, str]:
     """Search multiple catalogues, then download only from approved reusable hosts."""
     from clip_source_finder import ClipSourceError, search_licensed_video
     from licensed_video_pipeline import LicensedClipError, choose_matching_source, download_licensed_source
@@ -97,12 +97,12 @@ def discover_and_download_licensed_source(query: str, output_dir: str | Path, al
 
         archive_sources = search_internet_archive_licensed_video(clean_query, 8, alternate_titles=aliases)
         _add_leads(discovery_results, seen_urls, archive_sources, "Internet Archive")
-        source = next((item for item in archive_sources if item.get("download_enabled")), None)
+        source = next((item for item in archive_sources if item.get("files")), None)
         if source:
             path = download_internet_archive_source(source, target_dir)
             source["discovery_results"] = discovery_results
-            return path, source, "Internet Archive (CC0/Public Domain Mark)"
-        failures.append("Internet Archive: ခွင့်ပြုထားသော CC0/Public Domain Mark အလိုအလျောက် Download လုပ်နိုင်သည့် ဖိုင် မတွေ့ပါ။")
+            return path, source, "Internet Archive (public source; rights review required)"
+        failures.append("Internet Archive: Download လုပ်နိုင်သော Public Video ဖိုင် မတွေ့ပါ။")
     except Exception as exc:
         failures.append("Internet Archive: " + type(exc).__name__)
 
