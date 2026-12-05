@@ -1099,7 +1099,6 @@ async def p_video_source_upload(req):
         if ext == "mkv":
             raise ApiError(415, "MKV is not accepted by the full-video AI analyser. Convert it to MP4 or WebM first.", "unsupported_video_format")
         final_path = project_dir / f"source_video.{ext}"
-        from . import video_recap
         try:
             meta = await th(video_recap.probe, temp)
         except video_recap.VideoSourceError as exc:
