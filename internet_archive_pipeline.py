@@ -13,6 +13,7 @@ from urllib.parse import quote, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from recap_partitioner import render_three_part_longform
+from licensed_video_pipeline import MAX_DOWNLOAD_ATTEMPTS, retry_delay_seconds
 from source_video_renderer import render_user_source_video
 
 MAX_DOWNLOAD_BYTES = 1024 * 1024 * 1024
@@ -69,7 +70,7 @@ def download_internet_archive_source(source: dict, output_dir: str | Path) -> Pa
 
     opener = build_opener(SafeArchiveRedirect)
     last_error = None
-    for attempt in range(8):
+    for attempt in range(MAX_DOWNLOAD_ATTEMPTS):
         offset = temporary.stat().st_size if temporary.exists() else 0
         if offset > MAX_DOWNLOAD_BYTES:
             temporary.unlink(missing_ok=True)
@@ -117,25 +118,14 @@ def download_internet_archive_source(source: dict, output_dir: str | Path) -> Pa
                 temporary.unlink(missing_ok=True)
                 raise InternetArchiveRenderError(f"Archive media endpoint က HTTP {exc.code} ပြန်ပေးပါတယ်။") from exc
             retry_after = exc.headers.get("Retry-After") if exc.headers else None
-            server_wait = 0.0
-            if retry_after:
-                try:
-                    server_wait = max(0.0, min(float(retry_after), 600.0))
-                except (TypeError, ValueError):
-                    try:
-                        from datetime import datetime, timezone
-                        from email.utils import parsedate_to_datetime
-                        retry_at = parsedate_to_datetime(retry_after)
-                        server_wait = max(0.0, min((retry_at - datetime.now(timezone.utc)).total_seconds(), 600.0))
-                    except (TypeError, ValueError, OverflowError):
-                        server_wait = 0.0
+            server_wait = retry_delay_seconds(attempt, retry_after)
         except Exception as exc:
             last_error = exc
             server_wait = 0.0
-        if attempt < 7:
+        if attempt < MAX_DOWNLOAD_ATTEMPTS - 1:
             # Exponential backoff: 15s, 30s, 60s, 2m, 4m, 8m, then 10m.
             # Respect Retry-After when it asks us to wait longer.
-            time.sleep(max(server_wait, min(600.0, 15.0 * (2 ** attempt))))
+            time.sleep(server_wait)
     raise InternetArchiveRenderError("Archive Video ကို Retry/Resume ၈ ကြိမ်ပြီးသော်လည်း Download မအောင်မြင်ပါ။") from last_error
 
 
