@@ -64,6 +64,7 @@ export default async function page(ctx) {
   const uploadCategory = h('select', { 'aria-label': 'Upload category' },
     h('option', { value: '' }, 'Choose category'), CATEGORIES.map((c) => h('option', { value: c }, c)));
   const uploadCountry = h('input', { type: 'text', placeholder: 'Country code, e.g. JP / CN / US', maxlength: 8 });
+  const uploadPlatformLabel = h('span', { class: 'lbl-s' }, PLATFORM_LABEL[S.platform]);
   const uploadFile = h('input', { type: 'file', accept: 'video/mp4,video/quicktime,video/webm,video/x-msvideo,video/mpeg,.mp4,.mov,.webm,.avi,.mpg,.mpeg' });
   const uploadCard = card('Upload your source video · Quick start', h('div', { class: 'stack' },
     h('p', { class: 'muted sm' }, 'Upload footage you have reviewed. NEXORA does not check license metadata for your upload. AI analyses the actual moving video and original audio, then creates Burmese narration and subtitles. File integrity and supported streams are checked.'),
@@ -71,7 +72,7 @@ export default async function page(ctx) {
       h('div', { class: 'field' }, h('label', {}, 'Title'), uploadTitle),
       h('div', { class: 'field' }, h('label', {}, 'Category'), uploadCategory),
       h('div', { class: 'field' }, h('label', {}, 'Country of origin'), uploadCountry),
-      h('div', { class: 'field' }, h('label', {}, 'Platform'), autoPlatformLabel)),
+      h('div', { class: 'field' }, h('label', {}, 'Platform'), uploadPlatformLabel)),
     h('div', { class: 'field' }, h('label', {}, 'Original source video'), uploadFile),
     h('p', { class: 'muted xs' }, 'MP4 / MOV / WebM / AVI / MPEG · maximum 500 MB · no still-image fallback'),
     h('button', { class: 'btn primary lg', write: true, disabled: !ctx.canWrite || undefined, onclick: async (e) => {
@@ -96,7 +97,7 @@ export default async function page(ctx) {
     const on = (i === 0 && !S.picked) || (i === 1 && S.picked && !S.verify?.verified) || (i === 2 && S.verify);
     return h('span', { class: done ? 'done' : on ? 'on' : '' }, h('b', {}, done ? icon('check', 12) : String(i + 1)), t);
   }));
-  const drawPlat = () => { autoPlatformLabel.textContent = PLATFORM_LABEL[S.platform]; platChips.replaceChildren(...PLATFORMS.map((p) => h('button', { class: `chip ${S.platform === p ? 'on' : ''}`, 'aria-pressed': S.platform === p, onclick: () => { S.platform = p; drawPlat(); if (S.verify) drawOptions(); } }, PLATFORM_LABEL[p]))); };
+  const drawPlat = () => { autoPlatformLabel.textContent = PLATFORM_LABEL[S.platform]; uploadPlatformLabel.textContent = PLATFORM_LABEL[S.platform]; platChips.replaceChildren(...PLATFORMS.map((p) => h('button', { class: `chip ${S.platform === p ? 'on' : ''}`, 'aria-pressed': S.platform === p, onclick: () => { S.platform = p; drawPlat(); if (S.verify) drawOptions(); } }, PLATFORM_LABEL[p]))); };
 
   async function search() {
     const term = q.value.trim();
