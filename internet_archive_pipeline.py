@@ -35,8 +35,8 @@ def download_internet_archive_source(source: dict, output_dir: str | Path) -> Pa
     import time
     from urllib.error import HTTPError
 
-    if not isinstance(source, dict) or source.get("license_uri") not in ALLOWED_LICENSE_URIS:
-        raise InternetArchiveRenderError("CC0/Public Domain Mark လိုင်စင်ကို အတည်မပြုနိုင်ပါ။")
+    if not isinstance(source, dict):
+        raise InternetArchiveRenderError("Internet Archive source metadata မမှန်ပါ။")
     identifier = str(source.get("identifier") or "")
     if not re.fullmatch(r"[A-Za-z0-9_-]{5,100}", identifier):
         raise InternetArchiveRenderError("Internet Archive Identifier မမှန်ပါ။")
