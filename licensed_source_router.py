@@ -149,3 +149,7 @@ def discover_and_download_public_source(query: str, output_dir: str | Path, alte
         "\n".join(failures) or "ခွင့်ပြုထားသော Video ရင်းမြစ် မတွေ့ပါ။",
         discovery_results[:30],
     )
+
+
+# Backward-compatible import name for existing callers and tests.
+discover_and_download_licensed_source = discover_and_download_public_source
