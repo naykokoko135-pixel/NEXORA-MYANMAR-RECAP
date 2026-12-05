@@ -379,7 +379,7 @@ def _auto_discover_project(platform: str) -> dict:
                     )
                     source_path = Path(source_path)
                     if not source_path.is_file() or source_path.stat().st_size > video_recap.MAX_SOURCE_BYTES:
-                        raise ValueError("licensed source exceeds the 500 MB source-video limit")
+                        raise ValueError(f"licensed source exceeds the {video_recap.source_limit_mb()} MB source-video limit")
                     if source_path.suffix.lower() not in {".mp4", ".webm", ".mov", ".avi", ".mpg"}:
                         raise ValueError("licensed source container is not supported")
                     probe = video_recap.probe(source_path)
@@ -1078,8 +1078,8 @@ async def p_video_source_upload(req):
                         if not chunk:
                             break
                         size += len(chunk)
-                        if size > 500 * 1024 * 1024:
-                            raise ApiError(413, "Video exceeds the 500 MB upload limit", "too_large")
+                        if size > video_recap.MAX_SOURCE_BYTES:
+                            raise ApiError(413, f"Video exceeds the {video_recap.source_limit_mb()} MB upload limit (NEXORA_MAX_SOURCE_BYTES)", "too_large")
                         if len(header) < 32:
                             header += chunk[:32 - len(header)]
                         await asyncio.to_thread(out.write, chunk)
