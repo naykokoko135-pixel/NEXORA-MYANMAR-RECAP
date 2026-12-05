@@ -189,3 +189,44 @@ class WorkerPauseTests(EngineBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MultiKeyRotationTests(unittest.TestCase):
+    def test_gemini_tries_second_key_after_first_key_auth_failure(self):
+        with mock.patch.dict("os.environ", {
+            "GEMINI_API_KEY_1": "gemini-first-secret",
+            "GEMINI_API_KEY_2": "gemini-second-secret",
+            "GEMINI_API_KEY": "",
+        }, clear=False):
+            calls = []
+            def fake_call(provider, prompt, system, json_mode, model, api_key=None):
+                calls.append(api_key)
+                if api_key == "gemini-first-secret":
+                    raise providers.ProviderError(provider, "auth", "HTTP 401", status=401)
+                return "fine"
+            with mock.patch.object(providers, "_call", side_effect=fake_call):
+                self.assertEqual(providers._call_with_key_rotation("gemini", "p", "", False, "model"), "fine")
+            self.assertEqual(calls, ["gemini-first-secret", "gemini-second-secret"])
+
+    def test_openai_tries_second_key_after_first_key_quota_failure(self):
+        with mock.patch.dict("os.environ", {
+            "OPENAI_API_KEY_1": "openai-first-secret",
+            "OPENAI_API_KEY_2": "openai-second-secret",
+            "OPENAI_API_KEY": "",
+        }, clear=False):
+            calls = []
+            def fake_call(provider, prompt, system, json_mode, model, api_key=None):
+                calls.append(api_key)
+                if api_key == "openai-first-secret":
+                    raise providers.ProviderError(provider, "quota", "HTTP 429 quota", status=429)
+                return "fine"
+            with mock.patch.object(providers, "_call", side_effect=fake_call):
+                self.assertEqual(providers._call_with_key_rotation("openai", "p", "", False, "model"), "fine")
+            self.assertEqual(calls, ["openai-first-secret", "openai-second-secret"])
+
+    def test_key_status_never_exposes_secret_values(self):
+        secret = "gemini-never-display-this"
+        with mock.patch.dict("os.environ", {"GEMINI_API_KEY_1": secret, "GEMINI_API_KEY_2": ""}, clear=False):
+            status = providers.key_status("gemini")
+        self.assertEqual(status["configured_slots"], 1)
+        self.assertNotIn(secret, repr(status))
