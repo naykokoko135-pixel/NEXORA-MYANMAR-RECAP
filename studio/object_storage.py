@@ -122,13 +122,33 @@ def download_file(key: str, path) -> bool:
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + ".r2tmp")
     try:
-        _retry_network_transfer(lambda: _client().download_file(
-            os.environ["NEXORA_MEDIA_S3_BUCKET"].strip(), _key(key), str(tmp)))
+        # Use GetObject directly instead of boto3's download_file transfer manager.
+        # The transfer manager performs HeadObject first; some narrowly scoped
+        # Backblaze B2 application keys allow readFiles but deny that HEAD request.
+        def _get_and_stream():
+            response = _client().get_object(
+                Bucket=os.environ["NEXORA_MEDIA_S3_BUCKET"].strip(), Key=_key(key))
+            body = response.get("Body")
+            if body is None:
+                raise RuntimeError("Object storage returned no response body")
+            try:
+                with tmp.open("wb") as out:
+                    import shutil
+                    shutil.copyfileobj(body, out, length=1024 * 1024)
+                    out.flush()
+                    os.fsync(out.fileno())
+            finally:
+                close = getattr(body, "close", None)
+                if callable(close):
+                    close()
+            return True
+        _retry_network_transfer(_get_and_stream)
         os.replace(tmp, p)
         return True
     except ClientError as exc:
         code = str(exc.response.get("Error", {}).get("Code", ""))
-        if code in ("404", "NoSuchKey", "NotFound"):
+        status = str(exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode", ""))
+        if code in ("404", "NoSuchKey", "NotFound") or status == "404":
             return False
         raise
     finally:
