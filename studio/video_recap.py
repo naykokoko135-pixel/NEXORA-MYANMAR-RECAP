@@ -79,12 +79,10 @@ def require_source(project_id, data_dir):
     """(meta, Path) of the attached source video, or raise ``SourceMissing`` with the precise cause."""
     meta = source_for_project(project_id)
     if not meta:
-        raise SourceMissing("not_attached", "No source video is attached to this project. Upload one in Recap Studio (Projects > Source video), then run the recap again. "
-                                            "Still images and generated graphics are not accepted.")
+        raise SourceMissing("not_attached", "No moving-video source is attached; automatic title-based source discovery must run before analysis. Still images and generated graphics are not accepted.")
     path = Path(meta.get("path", ""))
     if not path.is_file():
-        raise SourceMissing("file_missing", "The source video was uploaded earlier but its file is no longer on the server. Render Free uses temporary disk space that is wiped on restart, "
-                                            "redeploy or idle spin-down. Upload it again, and set the NEXORA_MEDIA_S3_* variables (private object storage) or attach a persistent disk so uploads survive restarts.")
+        raise SourceMissing("file_missing", "The previously discovered moving-video source is no longer available on the server; automatic title-based source discovery must run again.")
     from . import core
     if not core.is_within(path, Path(data_dir)):
         raise SourceMissing("outside_data_dir", "The recorded source video path is outside the server data directory (DATA_DIR changed?). Upload the video again.")
