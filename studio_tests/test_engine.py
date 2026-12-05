@@ -54,29 +54,30 @@ class FeatureLengthSourceTargetTests(unittest.TestCase):
     def test_28_minute_source_can_support_25_minute_recap(self):
         source_minutes = 28 + 14 / 60
         target = pipeline._source_target_minutes(source_minutes, 25)
-        self.assertEqual(target, 25.0)
-        self.assertGreaterEqual(source_minutes * 1.05, target)
-        self.assertGreaterEqual(pipeline._source_voice_cap(source_minutes, 25), target)
+        self.assertAlmostEqual(target, source_minutes * 0.98)
+        self.assertGreater(target, 25.0)
+        self.assertAlmostEqual(pipeline._source_voice_cap(source_minutes, 25), target)
 
     def test_short_source_still_caps_narration_without_looping(self):
         source_minutes = 3.6
-        self.assertAlmostEqual(pipeline._source_target_minutes(source_minutes, 25), 3.42)
+        self.assertAlmostEqual(pipeline._source_target_minutes(source_minutes, 25), 3.528)
         self.assertAlmostEqual(pipeline._source_voice_cap(source_minutes, 25), 3.528)
 
     def test_voice_limits_follow_requested_25_minute_target(self):
         low, high = pipeline._voice_duration_limits(28 + 14 / 60, 25, 18.75, 40)
-        self.assertEqual(low, 25.0)
         self.assertAlmostEqual(high, (28 + 14 / 60) * 0.98)
+        self.assertAlmostEqual(low, high * 0.97)
 
     def test_voice_limits_preserve_short_source_actual_duration(self):
         low, high = pipeline._voice_duration_limits(3.6, 25, 4.0, 40)
-        self.assertAlmostEqual(low, 3.42)
         self.assertAlmostEqual(high, 3.528)
+        self.assertAlmostEqual(low, high * 0.97)
 
 class SourceValidationTests(unittest.TestCase):
     def test_tiktok_duration_buffer_respects_short_source_derived_targets(self):
         self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok", 0.9, source_limited=True), 0.9)
         self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok", 6.0, source_limited=True), 6.0)
+        self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok", 8.2, source_limited=True), 8.2)
         self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok", 5.5), 6.5)
         self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok"), 6.5)
 
