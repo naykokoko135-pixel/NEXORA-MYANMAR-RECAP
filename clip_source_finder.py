@@ -1,8 +1,5 @@
-"""Find reusable video files with explicit free licenses on Wikimedia Commons.
-
-This deliberately does not scrape streaming sites or treat trailers as reusable.
-Only CC0, CC BY, CC BY-SA, and public-domain files are returned.
-"""
+"""Find publicly accessible moving-video files on Wikimedia Commons.
+Rights metadata is retained for operator review and does not gate discovery."""
 from __future__ import annotations
 
 import json
