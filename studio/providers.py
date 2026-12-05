@@ -27,7 +27,7 @@ _stats_lock = threading.Lock()
 # Provider catalog. Endpoints/shapes follow each vendor's public API docs; model names are only DEFAULTS (editable in Studio > Settings) because
 # free-tier model lists change often. None of these has been called with a live key from this repository's tests.
 CATALOG = {
-    "gemini": {"label": "Google Gemini", "kind": "gemini", "env": ("GEMINI_API_KEY",), "models": list(dict.fromkeys(config.GEMINI_MODELS + [config.GEMINI_DEFAULT_MODEL]))},
+    "gemini": {"label": "Google Gemini", "kind": "gemini", "env": ("GEMINI_API_KEY_1", "GEMINI_API_KEY_2", "GEMINI_API_KEY"), "models": list(dict.fromkeys(config.GEMINI_MODELS + [config.GEMINI_DEFAULT_MODEL]))},
     "groq": {"label": "Groq", "kind": "chat", "url": "https://api.groq.com/openai/v1/chat/completions", "env": ("GROQ_API_KEY",),
              "models": ["openai/gpt-oss-120b"]},
     "cloudflare": {"label": "Cloudflare Workers AI", "kind": "cloudflare", "env": ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"),
@@ -36,7 +36,7 @@ CATALOG = {
                    "models": ["openrouter/free"]},
     "deepseek": {"label": "DeepSeek", "kind": "chat", "url": "https://api.deepseek.com/chat/completions", "env": ("DEEPSEEK_API_KEY",), "models": ["deepseek-chat", "deepseek-reasoner"]},
     "cohere": {"label": "Cohere", "kind": "cohere", "url": "https://api.cohere.com/v2/chat", "env": ("COHERE_API_KEY",), "models": ["command-r-plus-08-2024", "command-r-08-2024"]},
-    "openai": {"label": "OpenAI", "kind": "chat", "url": "https://api.openai.com/v1/chat/completions", "env": ("OPENAI_API_KEY",),
+    "openai": {"label": "OpenAI", "kind": "chat", "url": "https://api.openai.com/v1/chat/completions", "env": ("OPENAI_API_KEY_1", "OPENAI_API_KEY_2", "OPENAI_API_KEY"),
                "models": list(dict.fromkeys(([os.environ["OPENAI_MODEL"]] if os.environ.get("OPENAI_MODEL") else []) + ["gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini", "gpt-4o"]))},
 }
 assert tuple(CATALOG) == quota.PROVIDERS
@@ -67,30 +67,45 @@ def _env(name: str) -> str:
     return resilience.clean_secret(os.getenv(name, ""))
 
 
+def _provider_keys(provider: str) -> list[str]:
+    """Return configured credentials in priority order; never expose their values outside this module."""
+    keys = []
+    for name in CATALOG[provider]["env"]:
+        value = _env(name)
+        if value and value not in keys:
+            keys.append(value)
+    if provider == "gemini":
+        legacy = resilience.clean_secret(config.GEMINI_KEY)
+        if legacy and legacy not in keys:
+            keys.append(legacy)
+    return keys
+
+
 def _secrets(provider: str) -> list:
-    return [_env(e) for e in CATALOG[provider]["env"] if _env(e)]
+    return _provider_keys(provider)
 
 
 def key_for(provider: str) -> str:
-    if provider == "gemini":
-        return _env("GEMINI_API_KEY") or resilience.clean_secret(config.GEMINI_KEY)
-    return _env(CATALOG[provider]["env"][0])
+    keys = _provider_keys(provider)
+    return keys[0] if keys else ""
 
 
 def configured(provider: str) -> bool:
-    if provider == "gemini":
-        return bool(key_for("gemini"))
-    return all(_env(e) for e in CATALOG[provider]["env"])
+    if provider == "cloudflare":
+        return all(_env(e) for e in CATALOG[provider]["env"])
+    return bool(_provider_keys(provider))
 
 
 def key_fingerprint(provider: str) -> str:
-    """Opaque id of the installed credential(s); lets a breaker opened by a rejected key close once the key changes."""
-    return resilience.fingerprint("|".join(_secrets(provider)) if provider != "gemini" else key_for("gemini"))
+    """Opaque id of all installed credentials; a changed key set invalidates stale breaker state."""
+    return resilience.fingerprint("|".join(_provider_keys(provider)))
 
 
 def key_status(provider: str) -> dict:
-    """Masked env-variable status (names + state only; never values)."""
-    return resilience.key_status(CATALOG[provider]["env"])
+    """Masked per-slot status; values are never returned."""
+    variables = {name: resilience.key_status((name,))["variables"][name] for name in CATALOG[provider]["env"]}
+    present = [name for name, state in variables.items() if state["state"] == "present"]
+    return {"state": "present" if present else "missing", "variables": variables, "configured_slots": len(present)}
 
 
 def _redact(text: str, provider: str = "") -> str:
@@ -140,10 +155,10 @@ def _post(provider, url, headers, body, timeout):
         raise ProviderError(provider, "network", _redact(f"{type(e).__name__}: {e}", provider)[:200])
 
 
-def _call_chat(provider, prompt, system, model, timeout=120):
+def _call_chat(provider, prompt, system, model, timeout=120, api_key=None):
     """OpenAI-compatible /chat/completions (OpenAI, Groq, OpenRouter, DeepSeek)."""
     msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
-    h = {"Authorization": f"Bearer {key_for(provider)}"}
+    h = {"Authorization": f"Bearer {api_key or key_for(provider)}"}
     if provider == "openrouter":
         h["X-Title"] = "NEXORA Myanmar Recap"
     r = _post(provider, CATALOG[provider]["url"], h, {"model": model, "messages": msgs, "temperature": 0.7}, timeout)
@@ -202,9 +217,9 @@ def _gemini_text(result: dict) -> str:
     return "\n".join(c for c in chunks if c).strip()
 
 
-def _call_gemini(prompt, system, model, json_mode, timeout=GEMINI_TIMEOUT):
+def _call_gemini(prompt, system, model, json_mode, timeout=GEMINI_TIMEOUT, api_key=None):
     model = config.GEMINI_RETIRED.get(model, model)  # a stored/typed retired model name would otherwise 404 forever
-    key = key_for("gemini")
+    key = api_key or key_for("gemini")
     with _gem_lock:  # free-tier pacing shared by all worker threads
         wait = config.LLM_DELAY - (time.time() - _gem_last[0])
         if wait > 0:
@@ -224,17 +239,17 @@ def _call_gemini(prompt, system, model, json_mode, timeout=GEMINI_TIMEOUT):
     return out
 
 
-def _call(provider, prompt, system, json_mode, model):
+def _call(provider, prompt, system, json_mode, model, api_key=None):
     if json_mode and provider != "gemini":
         prompt += "\n\nRespond with raw JSON only, no markdown."
     kind = CATALOG[provider]["kind"]
     if kind == "gemini":
-        return _call_gemini(prompt, system, model, json_mode)
+        return _call_gemini(prompt, system, model, json_mode, api_key=api_key)
     if kind == "cloudflare":
         return _call_cloudflare(prompt, system, model)
     if kind == "cohere":
         return _call_cohere(prompt, system, model)
-    return _call_chat(provider, prompt, system, model)
+    return _call_chat(provider, prompt, system, model, api_key=api_key)
 
 
 def stats() -> dict:
@@ -338,6 +353,27 @@ def _retryable(kind: str) -> bool:
     return kind in resilience.TRANSIENT_KINDS
 
 
+def _call_with_key_rotation(provider, prompt, system, json_mode, model):
+    """Try every configured key for this provider before falling back to another provider."""
+    keys = _provider_keys(provider)
+    if not keys:  # Cloudflare also requires an account id; other providers need at least one key
+        return _call(provider, prompt, system, json_mode, model)
+    last_error = None
+    for index, api_key in enumerate(keys, 1):
+        try:
+            return _call(provider, prompt, system, json_mode, model, api_key=api_key)
+        except ProviderError as exc:
+            last_error = exc
+            # These failures can be credential-specific. Keep trying the next key before pausing/falling back.
+            if exc.kind not in ("auth", "quota", "server", "network", "timeout"):
+                raise
+            _event(provider, "key_fallback", exc.status, exc.kind,
+                   f"credential slot {index} failed; trying next configured key", purpose="key_rotation")
+    if last_error is not None:
+        raise last_error
+    raise ProviderError(provider, "not_configured", "No API key configured")
+
+
 def _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose):
     errors, kinds, tried = [], [], []
     for prov in usable:
@@ -352,7 +388,7 @@ def _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose):
             continue
         for attempt in range(retries + 1):
             try:
-                out = _call(prov, prompt, system, json_mode, model)
+                out = _call_with_key_rotation(prov, prompt, system, json_mode, model)
                 _record(prov, True)
                 quota.record(prov, True, 200, purpose)
                 resilience.record_success(prov)
