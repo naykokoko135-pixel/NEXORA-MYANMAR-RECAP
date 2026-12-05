@@ -1136,7 +1136,7 @@ async def as_policy(req):
                          "Manual source-video uploads are accepted without a checkbox and are recorded as user-provided, not independently verified.",
                          "NEXORA does not automatically approve or reject source rights. The operator must review and confirm rights before publication.",
                          "CC BY and CC BY-SA sources require attribution in the rendered video and publication credits.",
-                         "No streaming-service scraping, DRM bypass or unlicensed downloads."]})
+                         "The operator is responsible for reviewing and confirming rights before publication. NEXORA does not apply automated license-metadata gates."]})
 
 
 @routes.get("/assets/search")
