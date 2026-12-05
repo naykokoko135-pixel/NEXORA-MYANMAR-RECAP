@@ -89,6 +89,23 @@ def discover_and_download_licensed_source(query: str, output_dir: str | Path, al
     except Exception as exc:
         failures.append("Google Search: " + type(exc).__name__)
 
+    # Internet Archive / Prelinger: expose all explicit-license candidates, but
+    # only CC0 and Public Domain Mark records may enter the automatic downloader.
+    try:
+        from internet_archive_video_finder import search_internet_archive_licensed_video
+        from internet_archive_pipeline import download_internet_archive_source
+
+        archive_sources = search_internet_archive_licensed_video(clean_query, 8, alternate_titles=aliases)
+        _add_leads(discovery_results, seen_urls, archive_sources, "Internet Archive")
+        source = next((item for item in archive_sources if item.get("download_enabled")), None)
+        if source:
+            path = download_internet_archive_source(source, target_dir)
+            source["discovery_results"] = discovery_results
+            return path, source, "Internet Archive (CC0/Public Domain Mark)"
+        failures.append("Internet Archive: ခွင့်ပြုထားသော CC0/Public Domain Mark အလိုအလျောက် Download လုပ်နိုင်သည့် ဖိုင် မတွေ့ပါ။")
+    except Exception as exc:
+        failures.append("Internet Archive: " + type(exc).__name__)
+
     # Commons: explicit license metadata plus strict title matching; only this provider
     # has a constrained media-host downloader for CC0/CC BY/CC BY-SA/PD files.
     try:
@@ -106,23 +123,6 @@ def discover_and_download_licensed_source(query: str, output_dir: str | Path, al
         failures.append("Commons: " + str(exc))
     except Exception as exc:
         failures.append("Commons: " + type(exc).__name__)
-
-    # Internet Archive / Prelinger: expose all explicit-license candidates, but
-    # only CC0 and Public Domain Mark records may enter the automatic downloader.
-    try:
-        from internet_archive_video_finder import search_internet_archive_licensed_video
-        from internet_archive_pipeline import download_internet_archive_source
-
-        archive_sources = search_internet_archive_licensed_video(clean_query, 8, alternate_titles=aliases)
-        _add_leads(discovery_results, seen_urls, archive_sources, "Internet Archive")
-        source = next((item for item in archive_sources if item.get("download_enabled")), None)
-        if source:
-            path = download_internet_archive_source(source, target_dir)
-            source["discovery_results"] = discovery_results
-            return path, source, "Internet Archive (CC0/Public Domain Mark)"
-        failures.append("Internet Archive: ခွင့်ပြုထားသော CC0/Public Domain Mark အလိုအလျောက် Download လုပ်နိုင်သည့် ဖိုင် မတွေ့ပါ။")
-    except Exception as exc:
-        failures.append("Internet Archive: " + type(exc).__name__)
 
     # Europeana records are useful open-collection leads, but partner media URLs
     # are not downloaded because the provider's own terms/host are not verified.
