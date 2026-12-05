@@ -33,7 +33,12 @@ class FakeS3:
         dest.write_bytes(Body)
 
     def get_object(self, Bucket, Key):
-        return {"Body": io.BytesIO((self.root / Bucket / Key).read_bytes())}
+        src = self.root / Bucket / Key
+        if not src.exists():
+            from botocore.exceptions import ClientError
+            raise ClientError({"Error": {"Code": "404", "Message": "missing"},
+                               "ResponseMetadata": {"HTTPStatusCode": 404}}, "GetObject")
+        return {"Body": io.BytesIO(src.read_bytes())}
 
     def delete_object(self, Bucket, Key):
         self.deleted.append((Bucket, Key))
@@ -110,6 +115,14 @@ class ObjectStorageTests(unittest.TestCase):
 
     def test_missing_remote_object_returns_false(self):
         self.assertFalse(object_storage.download_file("projects/99/video/missing.mp4", self.root / "missing.mp4"))
+
+    def test_download_uses_get_object_without_head_or_transfer_manager(self):
+        src = self.root / "direct.mp4"
+        src.write_bytes(b"direct-get-object")
+        self.assertTrue(object_storage.upload_file("projects/8/video/direct.mp4", src))
+        restored = self.root / "direct-restored.mp4"
+        self.assertTrue(object_storage.download_file("projects/8/video/direct.mp4", restored))
+        self.assertEqual(restored.read_bytes(), b"direct-get-object")
 
     def test_rejects_path_traversal(self):
         with self.assertRaises(ValueError):
