@@ -313,10 +313,24 @@ def _remove_exact_duplicate_script_sentences(sections):
     return cleaned, removed
 
 
+def _source_target_minutes(source_minutes: float, requested_minutes: float) -> float:
+    """Keep a small edit buffer while allowing 25-minute recaps from 28-minute feature sources."""
+    if source_minutes <= 0:
+        return float(requested_minutes)
+    return min(float(requested_minutes), max(0.5, float(source_minutes) * 0.95))
+
+
+def _source_voice_cap(source_minutes: float, platform_max: float) -> float:
+    """Allow narration to use nearly the full source duration without permitting scene looping."""
+    if source_minutes <= 0:
+        return float(platform_max)
+    return min(float(platform_max), max(0.5, float(source_minutes) * 0.98))
+
+
 def stage_script(ctx: Ctx):
     analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
     source_minutes = float((analysis.get("video") or {}).get("duration", 0) or 0) / 60.0
-    source_target = min(float(ctx.cfg["target_min"]), max(0.5, source_minutes * 0.95)) if source_minutes else float(ctx.cfg["target_min"])
+    source_target = _source_target_minutes(source_minutes, float(ctx.cfg["target_min"]))
     source_limited = bool(source_minutes and source_target < float(ctx.cfg["target_min"]))
     target_min = min(float(ctx.cfg["target_min"]), source_target)
     doc = script_doc(ctx.pid)
@@ -384,7 +398,7 @@ def stage_voice(ctx: Ctx):
     analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
     source_minutes = float((analysis.get("video") or {}).get("duration", 0) or 0) / 60.0
     if source_minutes:
-        source_cap = max(0.5, source_minutes * 0.98)
+        source_cap = _source_voice_cap(source_minutes, float(P["max"]))
         P["max"] = min(float(P["max"]), source_cap)
         P["min"] = min(float(P["min"]), max(0.5, source_cap * 0.75))
         P["output_min"] = min(float(P.get("output_min", P["min"])), P["min"])
