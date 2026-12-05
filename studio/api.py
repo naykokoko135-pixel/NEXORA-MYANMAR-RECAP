@@ -374,7 +374,7 @@ def _auto_discover_project(platform: str) -> dict:
             verified["category"] = category
             try:
                 with tempfile.TemporaryDirectory(prefix="nexora-auto-source-") as temp_dir:
-                    source_path, source_meta, provider = discover_and_download_licensed_source(
+                    source_path, source_meta, provider = discover_and_download_public_source(
                         title, temp_dir, alternate_titles=[verified.get("alt"), verified.get("wiki_title")]
                     )
                     source_path = Path(source_path)
@@ -1131,7 +1131,7 @@ async def p_video_source_upload(req):
 # ------------------------------------------------------------------------------------------------ assets
 @routes.get("/assets/policy")
 async def as_policy(req):
-    return jr({"allowed_licenses": ["CC0", "Public domain", "CC BY", "CC BY-SA"],
+    return jr({"allowed_licenses": [],
                "rules": ["Recap footage is video-only. Still images, posters and generated graphics are not accepted as scene media.",
                          "Manual source-video uploads are accepted without a checkbox and are recorded as user-provided, not independently verified.",
                          "NEXORA does not automatically approve or reject source rights. The operator must review and confirm rights before publication.",
