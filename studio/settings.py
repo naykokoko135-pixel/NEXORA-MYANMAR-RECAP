@@ -192,6 +192,15 @@ def _catalog():
     return providers.CATALOG
 
 
+# Model IDs retired by upstream vendors. Migrate saved Studio settings without touching API keys.
+RETIRED_AI_MODELS = {
+    ("groq", "llama-3.3-70b-versatile"): "openai/gpt-oss-120b",
+    ("groq", "llama-3.1-8b-instant"): "openai/gpt-oss-120b",
+    ("openrouter", "meta-llama/llama-3.3-70b-instruct:free"): "openrouter/free",
+    ("openrouter", "google/gemma-2-9b-it:free"): "openrouter/free",
+}
+
+
 def ai_settings() -> dict:
     cat = _catalog()
     s = {"primary": "gemini", "fallback": True, "models": {k: v["models"][0] for k, v in cat.items()}}
@@ -199,9 +208,17 @@ def ai_settings() -> dict:
     s["primary"] = stored.get("primary", s["primary"]) if stored.get("primary") in cat else s["primary"]
     s["fallback"] = stored.get("fallback", s["fallback"])
     s["models"].update({k: v for k, v in (stored.get("models") or {}).items() if k in cat})
-    s["order"] = [s["primary"]] + [p for p in cat if p != s["primary"]]  # chosen primary first, the others in catalog priority order
+    changed = False
+    for (provider, retired), replacement in RETIRED_AI_MODELS.items():
+        if s["models"].get(provider) == retired:
+            s["models"][provider] = replacement
+            changed = True
+    if changed:
+        saved = dict(stored)
+        saved["models"] = dict(s["models"])
+        db.kv_set("ai", saved)
+    s["order"] = [s["primary"]] + [p for p in cat if p != s["primary"]]
     return s
-
 
 def update_ai(patch: dict) -> dict:
     cat = _catalog()
