@@ -327,6 +327,13 @@ def _source_voice_cap(source_minutes: float, platform_max: float) -> float:
     return min(float(platform_max), max(0.5, float(source_minutes) * 0.98))
 
 
+def _voice_duration_limits(source_minutes: float, requested_minutes: float, platform_min: float, platform_max: float) -> tuple[float, float]:
+    """Return narration min/max, respecting the requested target and unique source duration."""
+    source_cap = _source_voice_cap(source_minutes, platform_max)
+    target = min(float(requested_minutes), source_cap)
+    return max(0.5, target), source_cap
+
+
 def stage_script(ctx: Ctx):
     analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
     source_minutes = float((analysis.get("video") or {}).get("duration", 0) or 0) / 60.0
@@ -398,15 +405,8 @@ def stage_voice(ctx: Ctx):
     analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
     source_minutes = float((analysis.get("video") or {}).get("duration", 0) or 0) / 60.0
     if source_minutes:
-        source_cap = _source_voice_cap(source_minutes, float(P["max"]))
-        P["max"] = min(float(P["max"]), source_cap)
-        # Honour the configured platform target, not merely the platform's legacy
-        # minimum. A 25-minute YouTube request must generate ~25 minutes of narration
-        # when the source has enough unique footage; otherwise render silently stops
-        # at the old 18.75-minute minimum.
         requested_target = float(ctx.cfg.get("target_min", P["min"]))
-        target = min(requested_target, source_cap)
-        P["min"] = max(float(P["min"]), target)
+        P["min"], P["max"] = _voice_duration_limits(source_minutes, requested_target, float(P["min"]), float(P["max"]))
         P["output_min"] = min(float(P.get("output_min", P["min"])), P["min"])
     vs = settings.voice_settings()
     pdir, wd = store.project_path(ctx.pid), core.work_dir(ctx.pid) / "tts"
