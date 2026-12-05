@@ -30,19 +30,17 @@ class InternetArchiveRenderError(ValueError):
 
 
 def download_internet_archive_source(source: dict, output_dir: str | Path) -> Path:
-    """Download a source file from archive.org after strict metadata/host checks."""
+    """Download CC0/PD media with bounded resume/retry on approved Archive hosts."""
+    import time
+    from urllib.error import HTTPError
+
     if not isinstance(source, dict) or source.get("license_uri") not in ALLOWED_LICENSE_URIS:
         raise InternetArchiveRenderError("CC0/Public Domain Mark လိုင်စင်ကို အတည်မပြုနိုင်ပါ။")
     identifier = str(source.get("identifier") or "")
     if not re.fullmatch(r"[A-Za-z0-9_-]{5,100}", identifier):
         raise InternetArchiveRenderError("Internet Archive Identifier မမှန်ပါ။")
     files = source.get("files") or []
-    if not files:
-        raise InternetArchiveRenderError("ဒေါင်းလုဒ်လုပ်နိုင်သော Original Video ဖိုင် မတွေ့ပါ။")
-    file_info = next(
-        (entry for entry in files if Path(str(entry.get("name") or "")).suffix.lower() in ALLOWED_SUFFIXES),
-        None,
-    )
+    file_info = next((entry for entry in files if Path(str(entry.get("name") or "")).suffix.lower() in ALLOWED_SUFFIXES), None)
     if not file_info:
         raise InternetArchiveRenderError("MP4/MOV/M4V/WEBM Original Video မရှိပါ။")
     filename = str(file_info.get("name") or "")
@@ -64,42 +62,65 @@ def download_internet_archive_source(source: dict, output_dir: str | Path) -> Pa
     class SafeArchiveRedirect(HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
             parsed = urlparse(newurl)
-            if parsed.scheme != "https" or not (
-                parsed.hostname == "archive.org"
-                or (parsed.hostname or "").endswith(".archive.org")
-            ):
+            host = parsed.hostname or ""
+            if parsed.scheme != "https" or not (host == "archive.org" or host.endswith(".archive.org")):
                 raise InternetArchiveRenderError("ခွင့်မပြုထားသော Archive Download Redirect ကို ပိတ်ထားပါတယ်။")
             return super().redirect_request(req, fp, code, msg, headers, newurl)
 
-    request = Request(url, headers={"User-Agent": "NEXORA-Myanmar-Recap/1.0 (public-domain video rendering)"})
-    total = 0
-    try:
-        with build_opener(SafeArchiveRedirect).open(request, timeout=45) as response:
-            content_type = str(response.headers.get("Content-Type") or "").lower()
-            if not (content_type.startswith("video/") or content_type in {"application/octet-stream", "binary/octet-stream"}):
-                raise InternetArchiveRenderError("Internet Archive က Video Content-Type မပေးပါ။")
-            length = response.headers.get("Content-Length")
-            if length and int(length) > MAX_DOWNLOAD_BYTES:
-                raise InternetArchiveRenderError("Movie ဖိုင်သည် 1 GB ထက်ကြီးနေပါတယ်။")
-            with temporary.open("wb") as output:
-                while True:
-                    chunk = response.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > MAX_DOWNLOAD_BYTES:
-                        raise InternetArchiveRenderError("Movie ဖိုင်သည် 1 GB ထက်ကြီးနေပါတယ်။")
-                    output.write(chunk)
-        if total <= 0:
-            raise InternetArchiveRenderError("Movie ဖိုင် Download မအောင်မြင်ပါ။")
-        temporary.replace(target)
-    except InternetArchiveRenderError:
-        temporary.unlink(missing_ok=True)
-        raise
-    except Exception as exc:
-        temporary.unlink(missing_ok=True)
-        raise InternetArchiveRenderError("Internet Archive Movie ကို Download မလုပ်နိုင်ပါ။") from exc
-    return target
+    opener = build_opener(SafeArchiveRedirect)
+    last_error = None
+    for attempt in range(3):
+        offset = temporary.stat().st_size if temporary.exists() else 0
+        if offset > MAX_DOWNLOAD_BYTES:
+            temporary.unlink(missing_ok=True)
+            raise InternetArchiveRenderError("Partial download သည် 1 GB ထက်ကြီးနေပါတယ်။")
+        headers = {"User-Agent": "NEXORA-Myanmar-Recap/1.0 (public-domain video rendering)",
+                   "Accept": "video/*,application/octet-stream;q=0.9,*/*;q=0.1"}
+        if offset:
+            headers["Range"] = f"bytes={offset}-"
+        try:
+            with opener.open(Request(url, headers=headers), timeout=60) as response:
+                status = getattr(response, "status", response.getcode())
+                ctype = str(response.headers.get("Content-Type") or "").lower().split(";", 1)[0].strip()
+                if not (ctype.startswith("video/") or ctype in {"application/octet-stream", "binary/octet-stream"}):
+                    raise InternetArchiveRenderError("Internet Archive က Video Content-Type မပေးပါ။")
+                if offset and status != 206:
+                    offset = 0
+                content_range = str(response.headers.get("Content-Range") or "")
+                if status == 206 and offset and not content_range.lower().startswith(f"bytes {offset}-"):
+                    raise InternetArchiveRenderError("Archive Range response သည် မကိုက်ညီပါ။")
+                length = response.headers.get("Content-Length")
+                if length and int(length) + offset > MAX_DOWNLOAD_BYTES:
+                    raise InternetArchiveRenderError("Movie ဖိုင်သည် 1 GB ထက်ကြီးနေပါတယ်။")
+                mode = "ab" if offset and status == 206 else "wb"
+                with temporary.open(mode) as output:
+                    while True:
+                        chunk = response.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        if output.tell() + len(chunk) > MAX_DOWNLOAD_BYTES:
+                            raise InternetArchiveRenderError("Movie ဖိုင်သည် 1 GB ထက်ကြီးနေပါတယ်။")
+                        output.write(chunk)
+            total = temporary.stat().st_size if temporary.exists() else 0
+            if total <= 0:
+                raise InternetArchiveRenderError("Movie ဖိုင် Download မအောင်မြင်ပါ။")
+            if total != declared_size:
+                raise OSError(f"Incomplete Archive download: expected {declared_size}, got {total}")
+            temporary.replace(target)
+            return target
+        except InternetArchiveRenderError:
+            temporary.unlink(missing_ok=True)
+            raise
+        except HTTPError as exc:
+            last_error = exc
+            if exc.code in {401, 403, 404, 410}:
+                temporary.unlink(missing_ok=True)
+                raise InternetArchiveRenderError(f"Archive media endpoint က HTTP {exc.code} ပြန်ပေးပါတယ်။") from exc
+        except Exception as exc:
+            last_error = exc
+        if attempt < 2:
+            time.sleep(1.5 * (attempt + 1))
+    raise InternetArchiveRenderError("Archive Video ကို Retry/Resume ၃ ကြိမ်ပြီးသော်လည်း Download မအောင်မြင်ပါ။") from last_error
 
 
 def render_internet_archive_longform_parts(
