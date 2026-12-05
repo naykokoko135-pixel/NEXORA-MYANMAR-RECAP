@@ -63,6 +63,16 @@ class FeatureLengthSourceTargetTests(unittest.TestCase):
         self.assertAlmostEqual(pipeline._source_target_minutes(source_minutes, 25), 3.42)
         self.assertAlmostEqual(pipeline._source_voice_cap(source_minutes, 25), 3.528)
 
+    def test_voice_limits_follow_requested_25_minute_target(self):
+        low, high = pipeline._voice_duration_limits(28 + 14 / 60, 25, 18.75, 40)
+        self.assertEqual(low, 25.0)
+        self.assertAlmostEqual(high, (28 + 14 / 60) * 0.98)
+
+    def test_voice_limits_preserve_short_source_actual_duration(self):
+        low, high = pipeline._voice_duration_limits(3.6, 25, 4.0, 40)
+        self.assertAlmostEqual(low, 3.42)
+        self.assertAlmostEqual(high, 3.528)
+
 class SourceValidationTests(unittest.TestCase):
     def test_tiktok_duration_buffer_respects_short_source_derived_targets(self):
         self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok", 0.9, source_limited=True), 0.9)
