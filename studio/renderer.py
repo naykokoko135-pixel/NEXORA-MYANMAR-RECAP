@@ -349,10 +349,13 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
         orig = _original_audio_bed(scenes, source_video, wd, run, cancel) if source_video else None
         n_keys = (1 if bgm else 0) + (1 if orig else 0)
         parts, mix_in = [], ["[vo]"]
+        # Pad narration to the full source-backed timeline. The source soundtrack and/or BGM
+        # carries on after the last spoken line; the video is never cut to narration length.
+        parts.append(f"[0:a]apad=whole_dur={total:.3f}[voicepad]")
         if n_keys:  # narration is the sidechain key that ducks the music and the original soundtrack
-            parts.append("[0:a]asplit=" + str(n_keys + 1) + "[vo]" + "".join(f"[key{k}]" for k in range(n_keys)))
+            parts.append("[voicepad]asplit=" + str(n_keys + 1) + "[vo]" + "".join(f"[key{k}]" for k in range(n_keys)))
         else:
-            parts.append("[0:a]anull[vo]")
+            parts.append("[voicepad]anull[vo]")
         ki = 0
         if bgm:
             b = base.ensure_bgm(wd / "bgm.mp3")

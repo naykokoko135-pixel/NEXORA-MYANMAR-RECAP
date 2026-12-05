@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from studio.base import config, research as research_mod, script as script_mod
-from studio import acceptance_fixture as fx, assets, backup, core, db, pipeline, security, settings, store, voice, worker
+from studio import acceptance_fixture as fx, assets, backup, core, db, pipeline, security, settings, store, video_recap, voice, worker
 from studio.pipeline import StageError
 
 HAVE_MEDIA = bool(shutil.which("ffmpeg") and shutil.which("espeak-ng"))
@@ -37,10 +37,47 @@ def make_src(title, cat, country, genres=("Animation",), plot_len=7000, catalog=
             "url": "https://example.org/" + title, "sources": [catalog, "Wikipedia"]}
 
 
+class AudioVisualMatchingTests(unittest.TestCase):
+    def test_original_dialogue_is_used_to_select_matching_source_footage(self):
+        frames = [
+            {"time": 100.0, "description": "A hero runs through a forest", "dialogue": "We must escape now", "actions": ["running"], "characters": ["hero"], "importance": 3},
+            {"time": 102.0, "description": "A detective questions a witness", "dialogue": "Where were you last night", "actions": ["questioning"], "characters": ["detective"], "importance": 3},
+            {"time": 104.0, "description": "A spaceship launches", "dialogue": "Engines are ready for launch", "actions": ["launching"], "characters": ["pilot"], "importance": 3},
+        ]
+        scene = {"en": "The detective asks the witness about last night",
+                 "source_dialogue": "Where were you last night"}
+        chosen = video_recap.choose_frame(scene, frames, expected_time=102.0)
+        self.assertEqual(chosen["time"], 102.0)
+
+
+class FeatureLengthSourceTargetTests(unittest.TestCase):
+    def test_28_minute_source_can_support_25_minute_recap(self):
+        source_minutes = 28 + 14 / 60
+        target = pipeline._source_target_minutes(source_minutes, 25)
+        self.assertAlmostEqual(target, source_minutes * 0.98)
+        self.assertGreater(target, 25.0)
+        self.assertAlmostEqual(pipeline._source_voice_cap(source_minutes, 25), target)
+
+    def test_short_source_still_caps_narration_without_looping(self):
+        source_minutes = 3.6
+        self.assertAlmostEqual(pipeline._source_target_minutes(source_minutes, 25), 3.528)
+        self.assertAlmostEqual(pipeline._source_voice_cap(source_minutes, 25), 3.528)
+
+    def test_voice_limits_follow_requested_25_minute_target(self):
+        low, high = pipeline._voice_duration_limits(28 + 14 / 60, 25, 18.75, 40)
+        self.assertAlmostEqual(high, (28 + 14 / 60) * 0.98)
+        self.assertEqual(low, 0.5)
+
+    def test_source_backed_tiktok_can_exceed_preset_seven_minute_maximum(self):
+        low, high = pipeline._voice_duration_limits(12.0, 6.5, 4.0, 7.0)
+        self.assertEqual(low, 0.5)
+        self.assertAlmostEqual(high, 11.76)
+
 class SourceValidationTests(unittest.TestCase):
     def test_tiktok_duration_buffer_respects_short_source_derived_targets(self):
         self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok", 0.9, source_limited=True), 0.9)
         self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok", 6.0, source_limited=True), 6.0)
+        self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok", 8.2, source_limited=True), 8.2)
         self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok", 5.5), 6.5)
         self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok"), 6.5)
 
@@ -381,10 +418,15 @@ class RealPipelineTests(EngineBase):
                  "en": f"The character moves through scene {i + 1}.", "sec": i} for i in range(30)]
         store.write_json_file(p["id"], "cues", "cues.json", {"cues": cues, "duration": 60.0})
         timeline = pipeline.build_scenes(p["id"])
-        starts = [round(sc["video_start"], 2) for sc in timeline["scenes"]]
+        narration_scenes = [sc for sc in timeline["scenes"] if not sc.get("source_continuation")]
+        starts = [round(sc["video_start"], 2) for sc in narration_scenes]
         self.assertEqual(len(starts), 30)
         self.assertGreater(len(set(starts)), 20, starts)
         self.assertTrue(all(a < b for a, b in zip(starts, starts[1:])), starts)
+        # Remaining scenes intentionally continue unique source footage so the export
+        # follows the source runtime even when narration ends earlier.
+        self.assertTrue(any(sc.get("source_continuation") for sc in timeline["scenes"]))
+        self.assertAlmostEqual(timeline["total"], 180.0 * 0.98)
 
     def test_full_pipeline_produces_verified_mp4_and_files(self):
         import os
@@ -438,7 +480,10 @@ class RealPipelineTests(EngineBase):
             self.assertIsNotNone(store.get_file_by_kind(p["id"], "srt_en"))
             self.assertIsNotNone(store.get_file_by_kind(p["id"], "video"))
             qc = store.read_json_file(p["id"], "qc")
-            self.assertGreaterEqual(qc["video"]["duration_min"], 0.5)
+            source_meta = video_recap.source_for_project(p["id"])
+            source_minutes = float(source_meta["duration"]) / 60.0
+            self.assertGreaterEqual(qc["video"]["duration_min"], source_minutes * 0.95)
+            self.assertLessEqual(qc["video"]["duration_min"], source_minutes)
             self.assertLess(qc["video"]["duration_min"], 4)
         finally:
             os.environ.pop("NEXORA_TTS_ENGINES", None)

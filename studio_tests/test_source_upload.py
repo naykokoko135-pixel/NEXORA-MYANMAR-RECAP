@@ -47,6 +47,10 @@ class SourceUploadTests(ApiBase):
     async def up(self, data, **kw):
         return await self.post(f"/api/projects/{self.pid}/video-source", data=form(data, **kw))
 
+    def test_source_limit_is_configurable_and_exceeds_old_500mb_ceiling(self):
+        self.assertGreater(video_recap.MAX_SOURCE_BYTES, 500 * 1024 * 1024)
+        self.assertEqual(video_recap.source_limit_mb(), video_recap.MAX_SOURCE_BYTES // (1024 * 1024))
+
     async def test_upload_without_checkbox_is_accepted_and_unverified(self):
         r = await self.up(self.good)
         self.assertEqual(r.status, 201, await r.text())

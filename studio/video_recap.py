@@ -19,7 +19,12 @@ from .base import config
 from . import resilience, store
 
 
-MAX_SOURCE_BYTES = 500 * 1024 * 1024
+# Feature-length source uploads are streamed to disk; keep a configurable safety ceiling.
+# 2 GiB supports long 1080p animation while avoiding unbounded disk exhaustion on Render.
+MAX_SOURCE_BYTES = max(16 * 1024 * 1024, int(os.getenv("NEXORA_MAX_SOURCE_BYTES", str(2 * 1024 * 1024 * 1024))))
+
+def source_limit_mb() -> int:
+    return MAX_SOURCE_BYTES // (1024 * 1024)
 
 
 _UPLOAD_LOCKS = {}
@@ -92,7 +97,7 @@ def require_source(project_id, data_dir):
 def probe(path):
     p = Path(path)
     if not p.is_file() or p.stat().st_size < 16 or p.stat().st_size > MAX_SOURCE_BYTES:
-        raise VideoSourceError("Video source is missing, empty, or exceeds the 500 MB limit")
+        raise VideoSourceError(f"Video source is missing, empty, or exceeds the {source_limit_mb()} MB limit")
     try:
         r = subprocess.run(
             ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(p)],
@@ -580,7 +585,10 @@ def choose_frame(scene, frames, expected_time=None, after_time=-1.0, remaining_s
             nearby = forward_nearby
         else:
             nearby = [min(later, key=lambda f: abs(float(f.get("time", 0.0)) - expected))]
-    text = (str(scene.get("en", "")) + " " + str(scene.get("my", ""))).lower()
+    # Narration translation + nearby original dialogue form the semantic query. Frame dialogue,
+    # actions, characters and setting are compared together before selecting the moving clip.
+    text = (str(scene.get("en", "")) + " " + str(scene.get("my", "")) + " " +
+            str(scene.get("source_dialogue", ""))).lower()
     stop = {"the", "and", "for", "with", "that", "this", "from", "then", "when", "while", "after",
             "before", "they", "them", "their", "there", "here", "his", "her", "she", "him", "you",
             "are", "was", "were", "has", "have", "had", "into", "onto", "over", "under", "about",
