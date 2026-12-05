@@ -13,6 +13,27 @@ MAX_PREVIEW_SECONDS = 45
 ALLOWED_HOST = "upload.wikimedia.org"
 ALLOWED_PREVIEW_HOSTS = {ALLOWED_HOST, "raw.githubusercontent.com"}
 
+MAX_DOWNLOAD_ATTEMPTS = 8
+MAX_RETRY_WAIT_SECONDS = 600
+
+
+def retry_delay_seconds(attempt: int, retry_after: str | None = None) -> float:
+    """Exponential retry delay, honoring numeric or HTTP-date Retry-After values."""
+    from datetime import datetime, timezone
+    from email.utils import parsedate_to_datetime
+
+    base = min(MAX_RETRY_WAIT_SECONDS, 15.0 * (2 ** max(0, int(attempt))))
+    if not retry_after:
+        return base
+    try:
+        server_wait = float(retry_after)
+    except (TypeError, ValueError):
+        try:
+            server_wait = (parsedate_to_datetime(retry_after) - datetime.now(timezone.utc)).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            return base
+    return max(base, min(MAX_RETRY_WAIT_SECONDS, max(0.0, server_wait)))
+
 
 class LicensedClipError(ValueError):
     """Raised when a reusable video cannot safely be processed."""
@@ -135,7 +156,7 @@ def download_licensed_source(source: dict, output_path: str | Path, max_bytes: i
     user_agent = "NEXORA-Myanmar-Recap/1.0 (licensed download)"
     last_error = None
 
-    for attempt in range(8):
+    for attempt in range(MAX_DOWNLOAD_ATTEMPTS):
         offset = temporary_path.stat().st_size if temporary_path.exists() else 0
         if offset > max_bytes:
             temporary_path.unlink(missing_ok=True)
@@ -189,24 +210,13 @@ def download_licensed_source(source: dict, output_path: str | Path, max_bytes: i
                 temporary_path.unlink(missing_ok=True)
                 raise LicensedClipError(f"ခွင့်ပြုထားသော Media Endpoint က HTTP {exc.code} ပြန်ပေးပါတယ်။") from exc
             retry_after = exc.headers.get("Retry-After") if exc.headers else None
-            server_wait = 0.0
-            if retry_after:
-                try:
-                    server_wait = max(0.0, min(float(retry_after), 600.0))
-                except (TypeError, ValueError):
-                    try:
-                        from datetime import datetime, timezone
-                        from email.utils import parsedate_to_datetime
-                        retry_at = parsedate_to_datetime(retry_after)
-                        server_wait = max(0.0, min((retry_at - datetime.now(timezone.utc)).total_seconds(), 600.0))
-                    except (TypeError, ValueError, OverflowError):
-                        server_wait = 0.0
+            server_wait = retry_delay_seconds(attempt, retry_after)
         except Exception as exc:
             last_error = exc
             server_wait = 0.0
-        if attempt < 7:
+        if attempt < MAX_DOWNLOAD_ATTEMPTS - 1:
             # Exponential backoff: 15s, 30s, 60s, 2m, 4m, 8m, then 10m.
             # Respect Retry-After when it asks us to wait longer.
-            time.sleep(max(server_wait, min(600.0, 15.0 * (2 ** attempt))))
+            time.sleep(server_wait)
 
     raise LicensedClipError("ခွင့်ပြုထားသော Commons Video ကို Retry/Resume ၈ ကြိမ်ပြီးသော်လည်း Download မအောင်မြင်ပါ။") from last_error
