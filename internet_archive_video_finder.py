@@ -154,7 +154,7 @@ def search_internet_archive_licensed_video(query: str, limit: int = 6, alternate
         if str(metadata.get("mediatype") or "").casefold() != "movies":
             continue
         license_uri = str(metadata.get("licenseurl") or "").strip()
-                files = []
+        files = []
         for file_info in item.get("files") or []:
             name = str(file_info.get("name") or "").strip()
             fmt = str(file_info.get("format") or "").casefold()
