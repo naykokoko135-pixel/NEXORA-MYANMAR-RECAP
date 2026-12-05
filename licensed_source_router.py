@@ -1,9 +1,9 @@
-"""Route title-matched video downloads through reusable-license source providers.
+"""Route title-matched publicly accessible video downloads.
 
-Discovery providers are deliberately separated from download providers. Google,
-YouTube, Europeana and most Internet Archive records are leads only; only the
-existing allow-listed Commons and CC0/Public Domain Mark Archive download paths
-may provide an automatic source file.
+NEXORA does not gate source discovery or downloads by license metadata. The operator
+reviews rights before publication. DRM, paywalls, login walls and access-control
+bypass are not used. Only direct media endpoints with strict host/file validation
+are downloaded; discovery-only providers remain links for manual review.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ class LicensedSourceRouterError(ValueError):
 
 
 def _normalise_lead(item: dict, provider: str) -> dict | None:
-    """Return a safe, UI-friendly source lead without granting download rights."""
+    """Return a safe, UI-friendly source lead; rights are reviewed by the operator."""
     if not isinstance(item, dict):
         return None
     title = " ".join(str(item.get("title") or "").split())[:240]
@@ -58,7 +58,7 @@ def _add_leads(target: list[dict], seen: set[str], items, provider: str, limit: 
 
 
 def discover_and_download_public_source(query: str, output_dir: str | Path, alternate_titles: list[str] | None = None) -> tuple[Path, dict, str]:
-    """Search multiple catalogues, then download only from approved reusable hosts."""
+    """Search public catalogues and download accessible direct-media files without rights filtering."""
     from clip_source_finder import ClipSourceError, search_licensed_video
     from licensed_video_pipeline import LicensedClipError, choose_matching_source, download_licensed_source
 
@@ -89,8 +89,7 @@ def discover_and_download_public_source(query: str, output_dir: str | Path, alte
     except Exception as exc:
         failures.append("Google Search: " + type(exc).__name__)
 
-    # Internet Archive / Prelinger: expose all explicit-license candidates, but
-    # only CC0 and Public Domain Mark records may enter the automatic downloader.
+    # Internet Archive / Prelinger: download accessible direct media regardless of license metadata.
     try:
         from internet_archive_video_finder import search_internet_archive_licensed_video
         from internet_archive_pipeline import download_internet_archive_source
@@ -106,8 +105,7 @@ def discover_and_download_public_source(query: str, output_dir: str | Path, alte
     except Exception as exc:
         failures.append("Internet Archive: " + type(exc).__name__)
 
-    # Commons: explicit license metadata plus strict title matching; only this provider
-    # has a constrained media-host downloader for CC0/CC BY/CC BY-SA/PD files.
+    # Commons: retain exact-title matching and strict upload-host validation; do not filter by license metadata.
     try:
         sources = search_licensed_video(clean_query, 10, alternate_queries=aliases)
         _add_leads(discovery_results, seen_urls, sources, "Wikimedia Commons")
@@ -118,7 +116,7 @@ def discover_and_download_public_source(query: str, output_dir: str | Path, alte
             path = download_licensed_source(source, target)
             source["discovery_results"] = discovery_results
             return path, source, "Wikimedia Commons"
-        failures.append("Commons: ခေါင်းစဉ်ကိုက်ညီသော ခွင့်ပြုထားသည့် Video ဖိုင် မတွေ့ပါ။")
+        failures.append("Commons: ခေါင်းစဉ်ကိုက်ညီသော တိုက်ရိုက်ရယူနိုင်သည့် Video ဖိုင် မတွေ့ပါ။")
     except (ClipSourceError, LicensedClipError) as exc:
         failures.append("Commons: " + str(exc))
     except Exception as exc:
