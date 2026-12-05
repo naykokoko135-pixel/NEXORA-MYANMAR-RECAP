@@ -66,8 +66,8 @@ def _client():
             config=Config(
                 signature_version="s3v4",
                 s3={"addressing_style": "path"},
-                retries={"max_attempts": 8, "mode": "standard"},
-                connect_timeout=15, read_timeout=120, max_pool_connections=10, tcp_keepalive=True,
+                retries={"max_attempts": 12, "mode": "standard"},
+                connect_timeout=20, read_timeout=180, max_pool_connections=10, tcp_keepalive=True,
             ),
         )
     return _client_instance
@@ -83,17 +83,17 @@ def _key(key: str) -> str:
 
 def _retry_network_transfer(operation):
     """Retry transient dropped S3 connections with a fresh client and serial transfers."""
-    from botocore.exceptions import ConnectionClosedError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError
-    transient = (ConnectionClosedError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError, TimeoutError, OSError)
+    from botocore.exceptions import ConnectionClosedError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError, SSLError
+    transient = (ConnectionClosedError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError, SSLError, TimeoutError, OSError)
     global _client_instance
-    for attempt in range(3):
+    for attempt in range(5):
         try:
             return operation()
         except transient:
             _client_instance = None
-            if attempt >= 2:
+            if attempt >= 4:
                 raise
-            time.sleep(0.5 * (attempt + 1))
+            time.sleep(min(8.0, 0.75 * (2 ** attempt)))
 
 
 def upload_file(key: str, path) -> bool:
