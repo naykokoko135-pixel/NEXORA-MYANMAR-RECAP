@@ -400,7 +400,13 @@ def stage_voice(ctx: Ctx):
     if source_minutes:
         source_cap = _source_voice_cap(source_minutes, float(P["max"]))
         P["max"] = min(float(P["max"]), source_cap)
-        P["min"] = min(float(P["min"]), max(0.5, source_cap * 0.75))
+        # Honour the configured platform target, not merely the platform's legacy
+        # minimum. A 25-minute YouTube request must generate ~25 minutes of narration
+        # when the source has enough unique footage; otherwise render silently stops
+        # at the old 18.75-minute minimum.
+        requested_target = float(ctx.cfg.get("target_min", P["min"]))
+        target = min(requested_target, source_cap)
+        P["min"] = max(float(P["min"]), target)
         P["output_min"] = min(float(P.get("output_min", P["min"])), P["min"])
     vs = settings.voice_settings()
     pdir, wd = store.project_path(ctx.pid), core.work_dir(ctx.pid) / "tts"
@@ -408,7 +414,8 @@ def stage_voice(ctx: Ctx):
     profile = _profile(ctx.cfg.get("voice_profile") or "")
     src = store.research_of(ctx.pid)
     res = None
-    for attempt in range(4):
+    # AI extensions can arrive in small sections; allow enough bounded passes to
+    # reach the requested long-form target without ever exceeding source_cap.\n    for attempt in range(12):
         shutil.rmtree(wd, ignore_errors=True)
         try:
             res = voice.build_narration(sections, ctx.cfg["voice"], profile, wd, out_mp3, out_wav, user_rate=vs["rate"], user_pitch=vs["pitch"],
