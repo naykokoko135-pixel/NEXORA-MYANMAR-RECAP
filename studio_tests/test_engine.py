@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from studio.base import config, research as research_mod, script as script_mod
-from studio import acceptance_fixture as fx, assets, backup, core, db, pipeline, security, settings, store, voice, worker
+from studio import acceptance_fixture as fx, assets, backup, core, db, pipeline, security, settings, store, video_recap, voice, worker
 from studio.pipeline import StageError
 
 HAVE_MEDIA = bool(shutil.which("ffmpeg") and shutil.which("espeak-ng"))
@@ -35,6 +35,19 @@ def make_src(title, cat, country, genres=("Animation",), plot_len=7000, catalog=
     return {"title": title, "alt": title, "year": 2020, "country": country, "genres": list(genres), "category": cat, "catalog": catalog, "hint": "anime" if catalog == "AniList" else "film",
             "wiki_url": "https://en.wikipedia.org/wiki/" + title.replace(" ", "_"), "intro": "intro " * 100, "plot": "plot " * (plot_len // 5), "extras": {}, "views": 10,
             "url": "https://example.org/" + title, "sources": [catalog, "Wikipedia"]}
+
+
+class AudioVisualMatchingTests(unittest.TestCase):
+    def test_original_dialogue_is_used_to_select_matching_source_footage(self):
+        frames = [
+            {"time": 100.0, "description": "A hero runs through a forest", "dialogue": "We must escape now", "actions": ["running"], "characters": ["hero"], "importance": 3},
+            {"time": 102.0, "description": "A detective questions a witness", "dialogue": "Where were you last night", "actions": ["questioning"], "characters": ["detective"], "importance": 3},
+            {"time": 104.0, "description": "A spaceship launches", "dialogue": "Engines are ready for launch", "actions": ["launching"], "characters": ["pilot"], "importance": 3},
+        ]
+        scene = {"en": "The detective asks the witness about last night",
+                 "source_dialogue": "Where were you last night"}
+        chosen = video_recap.choose_frame(scene, frames, expected_time=102.0)
+        self.assertEqual(chosen["time"], 102.0)
 
 
 class FeatureLengthSourceTargetTests(unittest.TestCase):
