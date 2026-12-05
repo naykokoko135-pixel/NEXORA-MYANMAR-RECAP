@@ -167,7 +167,7 @@ def download_licensed_source(source: dict, output_path: str | Path, max_bytes: i
                         chunk = response.read(1024 * 1024)
                         if not chunk:
                             break
-                        if output.tell() + (offset if mode == "ab" else 0) > max_bytes:
+                        if output.tell() > max_bytes:
                             raise LicensedClipError("Video သည် Server Download ကန့်သတ်ချက်ထက် ကြီးနေပါတယ်။")
                         output.write(chunk)
                     output.flush()
