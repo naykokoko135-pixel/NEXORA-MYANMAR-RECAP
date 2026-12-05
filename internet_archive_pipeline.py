@@ -1,7 +1,5 @@
-"""Download and render exact-title Internet Archive CC0/Public Domain Mark movie files.
-
-Internet Archive rights metadata is uploader-supplied, not a legal warranty.
-Only exact-title records marked CC0 or Public Domain Mark are eligible here.
+"""Download and render publicly accessible Internet Archive moving-video files.
+Rights metadata is retained for operator review and is not an automated gate.
 """
 from __future__ import annotations
 
@@ -31,7 +29,7 @@ class InternetArchiveRenderError(ValueError):
 
 
 def download_internet_archive_source(source: dict, output_dir: str | Path) -> Path:
-    """Download CC0/PD media with bounded resume/retry on approved Archive hosts."""
+    """Download public Archive media with bounded resume/retry and strict host/file validation."""
     import time
     from urllib.error import HTTPError
 
@@ -154,7 +152,7 @@ def render_internet_archive_narrated_preview(
     platform: str,
     max_duration_seconds: int = 420,
 ) -> Path:
-    """Render an exact-title CC0/PD movie with supplied narration and timed SRT."""
+    """Render an exact-title public Archive movie with supplied narration and timed SRT."""
     import re
     if not isinstance(srt_text, str) or not srt_text.strip():
         raise InternetArchiveRenderError("အချိန်ကိုက် SRT မရှိပါ။")
