@@ -286,6 +286,33 @@ def validate_sections(sections) -> list:
     return out
 
 
+def _remove_exact_duplicate_script_sentences(sections):
+    """Drop exact repeated Burmese narration lines across AI-generated sections, preserving first occurrence/order.
+
+    Section-level generation is resumable; providers can repeat a line at a section boundary after a retry.
+    Keep the earliest occurrence and retain section metadata. Empty sections are removed.
+    """
+    seen = set()
+    cleaned = []
+    removed = 0
+    for section in sections:
+        kept = []
+        for item in section.get("items", []):
+            text = re.sub(r"\\s+", " ", str(item.get("my", "")).strip())
+            if not text:
+                continue
+            if text in seen:
+                removed += 1
+                continue
+            seen.add(text)
+            kept.append(item)
+        if kept:
+            updated = dict(section)
+            updated["items"] = kept
+            cleaned.append(updated)
+    return cleaned, removed
+
+
 def stage_script(ctx: Ctx):
     analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
     source_minutes = float((analysis.get("video") or {}).get("duration", 0) or 0) / 60.0
@@ -321,6 +348,9 @@ def stage_script(ctx: Ctx):
     except Exception as e:
         raise StageError(f"Script generation failed: {e}", recoverable=_is_network(e))
     ctx.check_cancel()
+    sections, duplicate_count = _remove_exact_duplicate_script_sentences(sections)
+    if duplicate_count:
+        ctx.log(f"Removed {duplicate_count} exact duplicate Burmese narration sentence(s) across resumed/generated sections before QC", "warn")
     q = qcx.check_script(sections, ctx.platform)
     if not q["ok"]:
         raise StageError("Script QC failed: " + "; ".join(q["issues"]), recoverable=True)
