@@ -104,8 +104,17 @@ def key_fingerprint(provider: str) -> str:
 def key_status(provider: str) -> dict:
     """Masked per-slot status; values are never returned."""
     variables = {name: resilience.key_status((name,))["variables"][name] for name in CATALOG[provider]["env"]}
-    present = [name for name, state in variables.items() if state["state"] == "present"]
-    return {"state": "present" if present else "missing", "variables": variables, "configured_slots": len(present)}
+    states = [state["state"] for state in variables.values()]
+    present = sum(state == "present" for state in states)
+    if present:
+        overall = "present"
+    elif "malformed" in states:
+        overall = "malformed"
+    elif "empty" in states:
+        overall = "empty"
+    else:
+        overall = "missing"
+    return {"state": overall, "variables": variables, "configured_slots": present}
 
 
 def _redact(text: str, provider: str = "") -> str:
