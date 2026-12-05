@@ -37,6 +37,19 @@ def make_src(title, cat, country, genres=("Animation",), plot_len=7000, catalog=
             "url": "https://example.org/" + title, "sources": [catalog, "Wikipedia"]}
 
 
+class FeatureLengthSourceTargetTests(unittest.TestCase):
+    def test_28_minute_source_can_support_25_minute_recap(self):
+        source_minutes = 28 + 14 / 60
+        target = pipeline._source_target_minutes(source_minutes, 25)
+        self.assertEqual(target, 25.0)
+        self.assertGreaterEqual(source_minutes * 1.05, target)
+        self.assertGreaterEqual(pipeline._source_voice_cap(source_minutes, 25), target)
+
+    def test_short_source_still_caps_narration_without_looping(self):
+        source_minutes = 3.6
+        self.assertAlmostEqual(pipeline._source_target_minutes(source_minutes, 25), 3.42)
+        self.assertAlmostEqual(pipeline._source_voice_cap(source_minutes, 25), 3.528)
+
 class SourceValidationTests(unittest.TestCase):
     def test_tiktok_duration_buffer_respects_short_source_derived_targets(self):
         self.assertAlmostEqual(script_mod.effective_target_minutes("tiktok", 0.9, source_limited=True), 0.9)
