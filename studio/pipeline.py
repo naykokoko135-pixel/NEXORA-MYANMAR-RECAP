@@ -298,7 +298,7 @@ def _remove_exact_duplicate_script_sentences(sections):
     for section in sections:
         kept = []
         for item in section.get("items", []):
-            text = re.sub(r"\\s+", " ", str(item.get("my", "")).strip())
+            text = re.sub(r"\s+", " ", str(item.get("my", "")).strip())
             if not text:
                 continue
             if text in seen:
