@@ -330,7 +330,8 @@ def _source_voice_cap(source_minutes: float, platform_max: float) -> float:
 def _voice_duration_limits(source_minutes: float, requested_minutes: float, platform_min: float, platform_max: float) -> tuple[float, float]:
     """Allow a small synthesis tolerance while keeping narration close to the source's full duration."""
     source_cap = _source_voice_cap(source_minutes, platform_max)
-    minimum = max(0.5, source_cap * 0.97)
+    # Allow at most 30 seconds of shortfall for long sources, or 10% for very short clips.
+    minimum = max(0.5, source_cap - min(0.5, source_cap * 0.10))
     return minimum, source_cap
 
 
