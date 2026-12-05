@@ -316,7 +316,7 @@ def _remove_exact_duplicate_script_sentences(sections):
 def stage_script(ctx: Ctx):
     analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
     source_minutes = float((analysis.get("video") or {}).get("duration", 0) or 0) / 60.0
-    source_target = max(0.5, source_minutes * 0.65) if source_minutes else float(ctx.cfg["target_min"])
+    source_target = min(float(ctx.cfg["target_min"]), max(0.5, source_minutes * 0.95)) if source_minutes else float(ctx.cfg["target_min"])
     source_limited = bool(source_minutes and source_target < float(ctx.cfg["target_min"]))
     target_min = min(float(ctx.cfg["target_min"]), source_target)
     doc = script_doc(ctx.pid)
@@ -384,7 +384,7 @@ def stage_voice(ctx: Ctx):
     analysis = store.read_json_file(ctx.pid, "video_analysis") or {}
     source_minutes = float((analysis.get("video") or {}).get("duration", 0) or 0) / 60.0
     if source_minutes:
-        source_cap = max(0.5, source_minutes * 0.8)
+        source_cap = max(0.5, source_minutes * 0.98)
         P["max"] = min(float(P["max"]), source_cap)
         P["min"] = min(float(P["min"]), max(0.5, source_cap * 0.75))
         P["output_min"] = min(float(P.get("output_min", P["min"])), P["min"])
