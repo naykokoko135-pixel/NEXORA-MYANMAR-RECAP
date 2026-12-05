@@ -525,6 +525,18 @@ def build_scenes(pid: int) -> dict:
         sc["section"] = sc.pop("sec", 0)
         sc["label"] = titles[sc["section"]] if sc["section"] < len(titles) else ""
         expected_time = (sc["start"] / total_narration) * source_duration
+        # Bring original spoken dialogue into the visual-match query as well as the narration cue.
+        # This lets the selector prefer footage whose observed dialogue/action fits what is being discussed.
+        transcript = analysis.get("audio_transcript") or []
+        dialogue_window = max(10.0, min(24.0, (sc["end"] - sc["start"]) * 2.0))
+        matching_utterances = [
+            u for u in transcript
+            if isinstance(u, dict)
+            and abs(((float(u.get("start", expected_time)) + float(u.get("end", u.get("start", expected_time)))) / 2) - expected_time) <= dialogue_window
+            and str(u.get("text", "")).strip()
+            and "[inaudible]" not in str(u.get("text", "")).lower()
+        ]
+        sc["source_dialogue"] = " ".join(str(u.get("text", "")).strip() for u in matching_utterances)[:500]
         chosen = video_recap.choose_frame(sc, analysis["frames"], expected_time=expected_time, after_time=last_video_time, remaining_scenes=len(scenes) - i - 1)
         last_video_time = float(chosen["time"])
         sc["asset_id"] = 1
