@@ -306,7 +306,22 @@ def llm_factcheck(items, facts):
 Check BOTH the Burmese narration and its English subtitle. Mark an index unsupported if either language describes an event, character action, relationship, location, cause, emotion presented as fact, or plot detail that is absent from SOURCE, contradicts its chronological order, or is generic filler unrelated to this exact story. A Burmese line must actually explain the observed story, not merely sound fluent. Do not reject faithful paraphrases. Opinion/mood lines are acceptable only when clearly framed as opinion. Return JSON {{"unsupported": [indexes]}}. If all pairs faithfully match SOURCE, return {{"unsupported": []}}."""
 
     try:
-        bad = set(parse_json(llm(prompt)).get("unsupported", []))
+        result = parse_json(llm(prompt))
+        # Providers sometimes wrap the requested object in a one-element JSON array.
+        # Accept only explicit supported shapes; never treat an arbitrary list as "no issues".
+        if isinstance(result, list):
+            if len(result) == 1 and isinstance(result[0], dict):
+                result = result[0]
+            elif all(isinstance(value, int) and not isinstance(value, bool) for value in result):
+                result = {"unsupported": result}
+            else:
+                raise ValueError("Fact-check response must be an object or a list of unsupported indexes")
+        if not isinstance(result, dict):
+            raise ValueError("Fact-check response must be a JSON object")
+        indexes = result.get("unsupported", [])
+        if not isinstance(indexes, list) or not all(isinstance(value, int) and not isinstance(value, bool) for value in indexes):
+            raise ValueError("Fact-check unsupported field must be an array of integer indexes")
+        bad = set(indexes)
     except Exception as e:
         # Fail closed: a failed fact-check must never silently approve potentially invented narration.
         if type(e).__name__ in ("QuotaPause",) or getattr(e, "kind", "") == "quota_wait":
