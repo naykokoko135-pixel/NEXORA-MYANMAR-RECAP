@@ -26,7 +26,7 @@ def respond(prompt: str, system: str = "", json_mode: bool = True) -> str:
     chars = int(int(m.group(1)) * 0.55) if m else 330  # compact placeholder text keeps the offline run short
     seed = int(hashlib.sha1(prompt.encode("utf-8")).hexdigest()[:6], 16) % 900 + 100
     items, total, i = [], 0, 0
-    while total < chars and i < 400:
+    # The upload E2E has an eight-sentence QC floor. Keep mock-only output above that floor\n    # without weakening production QC or fabricating publishable narration.\n    while (total < chars or len(items) < 8) and i < 400:
         en = sents[i % len(sents)][:84].rstrip(" ,;:")
         my = f"စမ်းသပ်ရန် ဇာတ်လမ်းအပိုင်း {str(seed + i).translate(_DIG)} ကို အနှစ်ချုပ်၍ ပြောပြပါမည်။"
         items.append({"my": my, "en": en})
