@@ -171,7 +171,7 @@ def _format_audio_transcript(transcript, limit=300, max_chars=12000):
 def plan(src, platform):
     """Build recap sections strictly from chronological, timestamped observations of the supplied video."""
     ctx = f'{src["title"]} ({src.get("year") or "year unknown"}, {src.get("category") or "category unknown"}; video recap style: {src.get("recap_style", "mixed")})'
-    frames = src.get("video_story_sequence") or src.get("frames") or []
+    frames = src.get("video_frames") or src.get("frames") or []
     if not isinstance(frames, list):
         frames = []
     rows = []
