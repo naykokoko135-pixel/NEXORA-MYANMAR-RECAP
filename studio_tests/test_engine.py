@@ -127,27 +127,27 @@ class SourceValidationTests(unittest.TestCase):
 
 
 class VideoNarrationPlanTests(unittest.TestCase):
-    def test_full_video_notes_and_ending_drive_script_plan(self):
+    def test_full_video_timestamped_observations_drive_chronological_script_plan(self):
         src = make_src("Test Film", "International Movies", "US", genres=["Drama"], plot_len=1200)
-        src.update({"video_story_notes": "VIDEO_OPENING " + ("observed action " * 500) + " VIDEO_ENDING",
+        src.update({"video_frames": [
+                        {"time": 0, "end": 12, "description": "VIDEO_OPENING", "actions": ["Lead enters the forest"], "dialogue": "ORIGINAL_DIALOGUE"},
+                        {"time": 1600, "end": 1612, "description": "VIDEO_ENDING", "actions": ["Lead reaches the cabin"]}],
                     "catalog_plot": "CATALOG_CONTEXT", "video_summary": "VIDEO_SUMMARY",
-                    "video_audio_notes": "ORIGINAL_DIALOGUE", "recap_style": "horror",
-                    "video_characters": [{"label": "Lead", "role": "protagonist", "motivation": "protects their family", "evidence": "repeatedly shields a child"}],
-                    "video_story_sequence": ["The lead discovers the threat", "The lead protects the child"]})
+                    "recap_style": "horror"})
         ctx, sections = script_mod.plan(src, "youtube")
         story = " ".join(facts for _, facts, kind in sections if kind == "story")
-        ending = next(facts for _, facts, kind in sections if kind == "analysis")
         self.assertIn("VIDEO_OPENING", story)
         self.assertIn("VIDEO_ENDING", story)
-        self.assertIn("CATALOG_CONTEXT", story)
-        self.assertIn("VIDEO_ENDING", ending)
-        self.assertIn("VIDEO_SUMMARY", sections[0][1])
-        self.assertTrue(any("ORIGINAL_DIALOGUE" in facts for _, facts, _ in sections))
-        character_section = next(facts for _, facts, kind in sections if kind == "extra" and "Lead" in facts)
-        self.assertIn("protagonist", character_section)
-        self.assertIn("protects their family", character_section)
-        self.assertTrue(any("discovers the threat" in facts for _, facts, kind in sections if kind == "story"))
+        self.assertIn("ORIGINAL_DIALOGUE", story)
+        self.assertNotIn("CATALOG_CONTEXT", story)
+        self.assertNotIn("VIDEO_SUMMARY", story)
+        self.assertEqual([kind for _, _, kind in sections], ["story", "story"])
         self.assertIn("video recap style: horror", ctx)
+
+    def test_planner_fails_closed_without_video_observations(self):
+        src = make_src("No Video", "International Movies", "US", genres=["Drama"], plot_len=1200)
+        with self.assertRaisesRegex(ValueError, "No chronological video observations"):
+            script_mod.plan(src, "youtube")
 
 
 class LicenseAndSecurityTests(unittest.TestCase):
