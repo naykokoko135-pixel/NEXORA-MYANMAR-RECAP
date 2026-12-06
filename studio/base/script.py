@@ -366,11 +366,24 @@ def _factcheck_unsupported_indexes(result, items):
 def llm_factcheck(items, facts):
     numbered = "\n".join(f"{i}: MY={x['my']} | EN={x['en']}" for i, x in enumerate(items))
     prompt = f"""SOURCE VIDEO OBSERVATIONS (primary evidence, chronological):\n{facts}\n\nBURMESE NARRATION + ENGLISH SUBTITLE PAIRS:\n{numbered}\n
-Check BOTH the Burmese narration and its English subtitle. Mark an index unsupported if either language describes an event, character action, relationship, location, cause, emotion presented as fact, or plot detail that is absent from SOURCE, contradicts its chronological order, or is generic filler unrelated to this exact story. A Burmese line must actually explain the observed story, not merely sound fluent. Do not reject faithful paraphrases. Opinion/mood lines are acceptable only when clearly framed as opinion. Return exactly one JSON object: {{"unsupported": [indexes]}}. Do not return a list of per-line objects. If all pairs faithfully match SOURCE, return {{"unsupported": []}}."""
+Check BOTH the Burmese narration and its English subtitle. Mark an index unsupported if either language describes an event, character action, relationship, location, cause, emotion presented as fact, or plot detail that is absent from SOURCE, contradicts its chronological order, or is generic filler unrelated to this exact story. A Burmese line must actually explain the observed story, not merely sound fluent. Do not reject faithful paraphrases. Opinion/mood lines are acceptable only when clearly framed as opinion. Return exactly one JSON object: {{"unsupported": [indexes]}}. Do not return narration, a rewritten script, or per-line objects. If all pairs faithfully match SOURCE, return {{"unsupported": []}}."""
 
     try:
-        result = parse_json(llm(prompt))
-        bad = _factcheck_unsupported_indexes(result, items)
+        raw = llm(prompt)
+        try:
+            result = parse_json(raw)
+            bad = _factcheck_unsupported_indexes(result, items)
+        except ValueError as first_error:
+            # Some models answer with another MY/EN narration array instead of verdicts.
+            # Ask once more in a constrained, verdict-only format; never approve the malformed answer.
+            retry_prompt = f"""Your previous response did not follow the required fact-check schema.
+Do NOT write or repeat narration. Do NOT return MY/EN pairs.
+Evaluate the numbered narration pairs against the source observations below.
+Return exactly this JSON shape and nothing else: {{"unsupported": [0, 2]}}.
+Use zero-based indexes only. If no pair is unsupported, return exactly {{"unsupported": []}}.
+SOURCE OBSERVATIONS:\n{facts}\nNUMBERED PAIRS:\n{numbered}"""
+            retry_result = parse_json(llm(retry_prompt))
+            bad = _factcheck_unsupported_indexes(retry_result, items)
     except Exception as e:
         # Fail closed: a failed fact-check must never silently approve potentially invented narration.
         if type(e).__name__ in ("QuotaPause",) or getattr(e, "kind", "") == "quota_wait":
