@@ -310,21 +310,28 @@ def _factcheck_unsupported_indexes(result, item_count):
         elif result and all(isinstance(row, dict) for row in result):
             indexes = set()
             seen = set()
-            for row in result:
-                index = next((row[k] for k in ("index", "item_index", "sentence_index") if k in row), None)
-                if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < item_count or index in seen:
+            for position, row in enumerate(result):
+                raw_index = next((row[k] for k in ("index", "item_index", "sentence_index", "line_index", "item", "line") if k in row), None)
+                if raw_index is None and len(result) == item_count:
+                    index = position  # one verdict per input pair, in the same order
+                else:
+                    try:
+                        index = int(raw_index)
+                    except (TypeError, ValueError, OverflowError):
+                        raise ValueError("Fact-check verdict rows need unique in-range integer indexes")
+                if isinstance(raw_index, bool) or not 0 <= index < item_count or index in seen:
                     raise ValueError("Fact-check verdict rows need unique in-range integer indexes")
                 seen.add(index)
                 if "unsupported" in row and isinstance(row["unsupported"], bool):
                     unsupported = row["unsupported"]
                 else:
-                    verdict = next((row[k] for k in ("supported", "is_supported", "valid", "grounded") if k in row), None)
+                    verdict = next((row[k] for k in ("supported", "is_supported", "valid", "grounded", "verdict", "status", "assessment", "result") if k in row), None)
                     if isinstance(verdict, bool):
                         unsupported = not verdict
-                    elif isinstance(verdict, str) and verdict.strip().lower() in {"supported", "unsupported"}:
-                        unsupported = verdict.strip().lower() == "unsupported"
+                    elif isinstance(verdict, str) and verdict.strip().lower() in {"supported", "unsupported", "pass", "fail", "true", "false"}:
+                        unsupported = verdict.strip().lower() in {"unsupported", "fail", "false"}
                     else:
-                        raise ValueError("Fact-check verdict rows need an explicit supported/unsupported boolean")
+                        raise ValueError("Fact-check verdict rows need an explicit supported/unsupported verdict")
                 if unsupported:
                     indexes.add(index)
             return indexes
@@ -332,13 +339,12 @@ def _factcheck_unsupported_indexes(result, item_count):
             raise ValueError("Fact-check response must be an object or explicit verdict list")
     if not isinstance(result, dict):
         raise ValueError("Fact-check response must be a JSON object")
-    indexes = result.get("unsupported", [])
+    indexes = result.get("unsupported", result.get("unsupported_indexes", []))
     if not isinstance(indexes, list) or not all(isinstance(value, int) and not isinstance(value, bool) for value in indexes):
         raise ValueError("Fact-check unsupported field must be an array of integer indexes")
     if any(index < 0 or index >= item_count for index in indexes):
         raise ValueError("Fact-check unsupported index is outside the narration item range")
     return set(indexes)
-
 
 def llm_factcheck(items, facts):
     numbered = "\n".join(f"{i}: MY={x['my']} | EN={x['en']}" for i, x in enumerate(items))
