@@ -121,11 +121,13 @@ class SectionCacheTests(unittest.TestCase):
     def test_resume_after_quota_pause_never_regenerates_saved_sections(self):
         pid, calls = self.p["id"], []
         st = pipeline._SectionStore(pid)
-        real = script.write_section
+        raised = False
 
         def flaky(*a, **k):
+            nonlocal raised
             calls.append(a[1])
-            if len(calls) == 4:
+            if len(calls) == 4 and not raised:
+                raised = True
                 raise providers.QuotaPause(time.time() + 3600, "test")
             return [dict(my=f"စမ်းသပ်ရန် ဇာတ်လမ်း {len(calls)} ကို ပြောပြပါမည်။", en="Fixture line.")] * 3
         # Ten distinct chronological sections ensure the simulated fourth-call quota pause is reached.
