@@ -56,7 +56,7 @@ async def run(a):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from aiohttp import FormData, web
     from aiohttp.test_utils import TestClient, TestServer
-    from studio import api, core, db, settings, worker
+    from studio import api, core, db, settings, worker, store
 
     core.configure(data_dir=root / "data", work_dir=root / "work" / "studio")
     db.migrate()
@@ -102,7 +102,29 @@ async def run(a):
             mp4 = out / f"{a.platform}_recap_e2e.mp4"
             mp4.write_bytes(data)
             report["mp4"] = str(mp4)
-        report["log_tail"] = [f"[{l.get('stage')}] {l.get('msg')}"[:260] for l in detail.get("logs", [])[-20:]]
+        report["log_tail"] = [f"[{l.get('stage')}] {l.get('msg')}"[:260] for l in detail.get("logs", [])[-80:]]
+        # Export the actual content artifacts so acceptance reviews story, voice and captions,
+        # not just the MP4 container and successful pipeline status.
+        artifact_map = {
+            "narration_mp3": ("audio_mp3", "narration.mp3"),
+            "subtitles_burmese": ("srt_my", "subtitles_my.srt"),
+            "subtitles_english": ("srt_en", "subtitles_en.srt"),
+            "video_analysis": ("video_analysis", "video_analysis.json"),
+            "script": ("script", "script.json"),
+            "script_text": ("script_txt", "script.txt"),
+            "voice_cues": ("cues", "voice_cues.json"),
+            "qc_report": ("qc", "qc_report.json"),
+        }
+        report["content_artifacts"] = {}
+        for label, (kind, filename) in artifact_map.items():
+            source_file = store.file_path(pid, kind)
+            if source_file and Path(source_file).is_file():
+                dest = out / filename
+                dest.write_bytes(Path(source_file).read_bytes())
+                report["content_artifacts"][label] = {"file": filename, "size": dest.stat().st_size}
+        cues_doc = store.read_json_file(pid, "cues") or {}
+        report["voice"] = {k: cues_doc.get(k) for k in ("engine", "quality", "voice", "duration", "notes")}
+        report["content_qc_required"] = True
     finally:
         await client.close()
         worker.engine.stop()
