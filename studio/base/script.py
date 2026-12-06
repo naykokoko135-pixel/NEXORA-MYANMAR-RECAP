@@ -303,7 +303,7 @@ def _is_brand(w):  # words the narration is allowed to say on its own (channel /
 def _factcheck_unsupported_indexes(result, items):
     """Normalize explicit fact-check verdicts; ambiguous model output must fail closed."""
     if isinstance(result, list):
-        if len(result) == 1 and isinstance(result[0], dict) and ("unsupported" in result[0] or "unsupported_indexes" in result[0]):
+        if len(result) == 1 and isinstance(result[0], dict) and (isinstance(result[0].get("unsupported"), list) or isinstance(result[0].get("unsupported_indexes"), list)):
             result = result[0]
         elif all(isinstance(value, int) and not isinstance(value, bool) for value in result):
             result = {"unsupported": result}
