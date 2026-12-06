@@ -128,15 +128,22 @@ class SectionCacheTests(unittest.TestCase):
             if len(calls) == 4:
                 raise providers.QuotaPause(time.time() + 3600, "test")
             return [dict(my=f"စမ်းသပ်ရန် ဇာတ်လမ်း {len(calls)} ကို ပြောပြပါမည်။", en="Fixture line.")] * 3
+        # Ten distinct chronological sections ensure the simulated fourth-call quota pause is reached.
+        src = dict(fx.SRC)
+        src["video_frames"] = [
+            dict(fx.SRC["video_frames"][i % len(fx.SRC["video_frames"])],
+                 time=float(i * 60), end=float(i * 60 + 30))
+            for i in range(10)
+        ]
         with mock.patch.object(script, "write_section", flaky), mock.patch.object(script, "factcheck", lambda items, facts: items), \
                 mock.patch.object(script, "llm", lambda *a, **k: ""):
             with self.assertRaises(providers.QuotaPause):
-                script.generate(fx.SRC, "youtube", 49, lambda *_: None, store=st)
+                script.generate(src, "youtube", 49, lambda *_: None, store=st)
             saved = store.script_sections_count(pid)
             self.assertEqual(saved, 3)
             first = list(calls)
             calls.clear()
-            script.generate(fx.SRC, "youtube", 49, lambda *_: None, store=st)
+            script.generate(src, "youtube", 49, lambda *_: None, store=st)
         self.assertNotIn(first[0], calls)  # the first saved section was not asked for again
 
     def test_sections_are_scoped_to_content(self):
