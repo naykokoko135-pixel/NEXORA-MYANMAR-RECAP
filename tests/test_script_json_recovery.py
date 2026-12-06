@@ -1,5 +1,7 @@
+import json
 import unittest
 
+from studio import mock_ai
 from studio.base.script import parse_json
 
 
@@ -23,6 +25,17 @@ class ParseNarrationJsonTests(unittest.TestCase):
     def test_rejects_non_data_response(self):
         with self.assertRaises(ValueError):
             parse_json("I cannot produce a script.")
+
+
+class MockFactcheckContractTests(unittest.TestCase):
+    def test_factcheck_prompt_returns_verdict_object_not_narration_rows(self):
+        prompt = """SOURCE VIDEO OBSERVATIONS (primary evidence, chronological):
+        [{"time":"0-10s","description":"A character enters."}]
+        BURMESE NARRATION + ENGLISH SUBTITLE PAIRS:
+        0: MY=သူဝင်လာသည်။ | EN=The character enters.
+        Return exactly one JSON object: {"unsupported": []}"""
+        result = json.loads(mock_ai.respond(prompt, json_mode=True))
+        self.assertEqual(result, {"unsupported": []})
 
 
 if __name__ == "__main__":
