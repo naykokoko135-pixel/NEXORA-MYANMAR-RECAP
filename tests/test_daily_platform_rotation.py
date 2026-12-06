@@ -42,8 +42,8 @@ class DailyPlatformRotationTests(unittest.TestCase):
 
     def test_daily_briefs_keep_platform_duration_contracts(self):
         expected = {
-            "youtube": ("၄၆–၆၀ မိနစ်", "၃ ပိုင်းတိတိ"),
-            "facebook": ("၄၆–၆၀ မိနစ်", "၃ ပိုင်းတိတိ"),
+            "youtube": ("၂၅ မိနစ် ရည်မှန်းချက်", "မူရင်းအရှည်အတိုင်း"),
+            "facebook": ("၂၅ မိနစ် ရည်မှန်းချက်", "မူရင်းအရှည်အတိုင်း"),
             "tiktok": ("၄–၇ မိနစ်", "တစ်ပုဒ်တည်း"),
         }
         for platform, (duration, structure) in expected.items():
