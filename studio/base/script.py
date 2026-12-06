@@ -300,10 +300,10 @@ def _is_brand(w):  # words the narration is allowed to say on its own (channel /
     return w.lower() in {"youtube", "facebook", "tiktok", "subscribe", "follow", "like", "share", "comment", "channel", "page", "recap", "ze"}
 
 
-def _factcheck_unsupported_indexes(result, item_count):
+def _factcheck_unsupported_indexes(result, items):
     """Normalize explicit fact-check verdicts; ambiguous model output must fail closed."""
     if isinstance(result, list):
-        if len(result) == 1 and isinstance(result[0], dict) and "unsupported" in result[0]:
+        if len(result) == 1 and isinstance(result[0], dict) and ("unsupported" in result[0] or "unsupported_indexes" in result[0]):
             result = result[0]
         elif all(isinstance(value, int) and not isinstance(value, bool) for value in result):
             result = {"unsupported": result}
@@ -311,25 +311,42 @@ def _factcheck_unsupported_indexes(result, item_count):
             indexes = set()
             seen = set()
             for position, row in enumerate(result):
-                raw_index = next((row[k] for k in ("index", "item_index", "sentence_index", "line_index", "item", "line") if k in row), None)
-                if raw_index is None and len(result) == item_count:
-                    index = position  # one verdict per input pair, in the same order
+                index_key = next((k for k in ("index", "item_index", "sentence_index", "line_index", "item", "line", "line_number", "number", "id", "position") if k in row), None)
+                raw_index = row.get(index_key) if index_key else None
+                if raw_index is None:
+                    statement = next((row[k] for k in ("sentence", "text", "claim", "line_text", "statement") if isinstance(row.get(k), str)), None)
+                    if statement:
+                        normalized = " ".join(statement.casefold().split()).strip()
+                        matches = [i for i, item in enumerate(items) if normalized in {
+                            " ".join(str(item.get("my", "")).casefold().split()).strip(),
+                            " ".join(str(item.get("en", "")).casefold().split()).strip(),
+                        }]
+                        index = matches[0] if len(matches) == 1 else None
+                    elif len(result) == len(items):
+                        index = position
+                    else:
+                        index = None
                 else:
                     try:
                         index = int(raw_index)
                     except (TypeError, ValueError, OverflowError):
-                        raise ValueError("Fact-check verdict rows need unique in-range integer indexes")
-                if isinstance(raw_index, bool) or not 0 <= index < item_count or index in seen:
-                    raise ValueError("Fact-check verdict rows need unique in-range integer indexes")
+                        index = None
+                    if index is not None and index_key in {"line", "line_number", "number"}:
+                        index -= 1  # these fields conventionally count from one
+                if index is None or not 0 <= index < len(items) or index in seen:
+                    keys = sorted({str(k) for candidate in result for k in candidate})
+                    raise ValueError(f"Fact-check verdict rows need unique in-range indexes (rows={len(result)}, items={len(items)}, keys={keys[:16]})")
                 seen.add(index)
-                if "unsupported" in row and isinstance(row["unsupported"], bool):
+                if isinstance(row.get("unsupported"), bool):
                     unsupported = row["unsupported"]
+                elif isinstance(row.get("is_unsupported"), bool):
+                    unsupported = row["is_unsupported"]
                 else:
-                    verdict = next((row[k] for k in ("supported", "is_supported", "valid", "grounded", "verdict", "status", "assessment", "result") if k in row), None)
+                    verdict = next((row[k] for k in ("supported", "is_supported", "valid", "is_valid", "grounded", "factually_supported", "verdict", "status", "assessment", "result", "classification") if k in row), None)
                     if isinstance(verdict, bool):
                         unsupported = not verdict
-                    elif isinstance(verdict, str) and verdict.strip().lower() in {"supported", "unsupported", "pass", "fail", "true", "false"}:
-                        unsupported = verdict.strip().lower() in {"unsupported", "fail", "false"}
+                    elif isinstance(verdict, str) and verdict.strip().lower() in {"supported", "unsupported", "pass", "fail", "true", "false", "valid", "invalid", "yes", "no"}:
+                        unsupported = verdict.strip().lower() in {"unsupported", "fail", "false", "invalid", "no"}
                     else:
                         raise ValueError("Fact-check verdict rows need an explicit supported/unsupported verdict")
                 if unsupported:
@@ -342,7 +359,7 @@ def _factcheck_unsupported_indexes(result, item_count):
     indexes = result.get("unsupported", result.get("unsupported_indexes", []))
     if not isinstance(indexes, list) or not all(isinstance(value, int) and not isinstance(value, bool) for value in indexes):
         raise ValueError("Fact-check unsupported field must be an array of integer indexes")
-    if any(index < 0 or index >= item_count for index in indexes):
+    if any(index < 0 or index >= len(items) for index in indexes):
         raise ValueError("Fact-check unsupported index is outside the narration item range")
     return set(indexes)
 
@@ -353,7 +370,7 @@ Check BOTH the Burmese narration and its English subtitle. Mark an index unsuppo
 
     try:
         result = parse_json(llm(prompt))
-        bad = _factcheck_unsupported_indexes(result, len(items))
+        bad = _factcheck_unsupported_indexes(result, items)
     except Exception as e:
         # Fail closed: a failed fact-check must never silently approve potentially invented narration.
         if type(e).__name__ in ("QuotaPause",) or getattr(e, "kind", "") == "quota_wait":
