@@ -169,43 +169,43 @@ def _format_audio_transcript(transcript, limit=300, max_chars=12000):
 
 
 def plan(src, platform):
-    """Build narration from the full chronological video observations, with public plot as secondary context."""
-    ctx = f'{src["title"]} ({src["year"]}, {src["category"]}; video recap style: {src.get("recap_style", "mixed")})'
-    video_notes = str(src.get("video_story_notes") or "").strip()
-    public_plot = str(src.get("catalog_plot") or src.get("plot") or "").strip()[:3500]
-    video_summary = str(src.get("video_summary") or "").strip()[:2500]
-    audio_notes = str(src.get("video_audio_notes") or "").strip()[:1200]
-    intro_facts = "\n\n".join(x for x in (video_summary, str(src.get("intro") or "")[:2000]) if x)
-    secs = [("Hook and introduction", intro_facts[:4000], "intro")]
-    if audio_notes:
-        secs.append(("Original audio, dialogue and sound cues", audio_notes, "extra"))
-    transcript_context = _format_audio_transcript(src.get("video_audio_transcript", []))
-    if transcript_context:
-        secs.append(("Original spoken dialogue transcript (timestamped; primary evidence)", transcript_context, "extra"))
-    character_profiles = json.dumps(src.get("video_characters", []), ensure_ascii=False)[:4500]
-    if character_profiles not in ("[]", "null", ""):
-        secs.append(("Character profiles, relationships and motivations observed in the video", character_profiles, "extra"))
-    story_arc = json.dumps(src.get("video_story_sequence", []), ensure_ascii=False)[:4500]
-    if story_arc not in ("[]", "null", ""):
-        secs.append(("Chronological story arc and key turning points", story_arc, "story"))
-    story_material = video_notes or public_plot
-    if video_notes and public_plot:
-        story_material += "\n\nSECONDARY PUBLIC TITLE CONTEXT (not a substitute for the observed video):\n" + public_plot
-    n_story = 3 if platform == "tiktok" else max(8, min(len(story_material) // 600, 16))
-    for i, ch in enumerate(chunk_text(story_material, n_story), 1):
-        secs.append((f"Story part {i}/{n_story}, in chronological order", ch, "story"))
-    if platform != "tiktok":
-        topics = {"characters": "Characters and cast", "cast": "Characters and cast", "voice cast": "Cast",
-                  "production": "Behind the production", "development": "How it was developed",
-                  "reception": "Audience and critic reception", "critical reception": "Critical reception",
-                  "release": "Release", "themes": "Themes and meaning", "music": "Music", "legacy": "Legacy"}
-        for k, v in src["extras"].items():
-            secs.append((topics.get(k, k.title()), v[:3500], "extra"))
-        ending_source = video_notes or public_plot
-        secs.append(("Ending explained and what the story means (analysis only, no new events)", ending_source[-2500:], "analysis"))
-    secs.append(("Closing and call to action", "", "outro"))
+    """Build recap sections strictly from chronological, timestamped observations of the supplied video."""
+    ctx = f'{src["title"]} ({src.get("year") or "year unknown"}, {src.get("category") or "category unknown"}; video recap style: {src.get("recap_style", "mixed")})'
+    frames = src.get("video_story_sequence") or src.get("frames") or []
+    if not isinstance(frames, list):
+        frames = []
+    rows = []
+    for frame in frames:
+        if not isinstance(frame, dict):
+            continue
+        try:
+            t0 = float(frame.get("time", frame.get("start", 0)) or 0)
+            t1 = float(frame.get("end", t0) or t0)
+        except (TypeError, ValueError):
+            t0, t1 = 0.0, 0.0
+        description = str(frame.get("description") or frame.get("summary") or "").strip()
+        actions = frame.get("actions") or []
+        dialogue = str(frame.get("dialogue") or "").strip()
+        characters = frame.get("characters") or []
+        setting = str(frame.get("setting") or "").strip()
+        if description or actions or dialogue:
+            rows.append({"time": f"{max(0.0,t0):.1f}-{max(t0,t1):.1f}s", "description": description,
+                         "actions": actions if isinstance(actions,list) else [str(actions)], "dialogue": dialogue,
+                         "characters": characters if isinstance(characters,list) else [str(characters)], "setting": setting})
+    if not rows:
+        notes = str(src.get("video_story_notes") or src.get("video_summary") or "").strip()
+        if notes:
+            rows = [{"time":"video order","description":notes,"actions":[],"dialogue":"","characters":[],"setting":""}]
+    if not rows:
+        raise ValueError("No chronological video observations are available; refusing to invent a recap.")
+    n_story = 3 if platform == "tiktok" else 10
+    group_size = max(1, math.ceil(len(rows) / n_story))
+    secs = []
+    for i in range(0, len(rows), group_size):
+        group = rows[i:i + group_size]
+        facts = json.dumps(group, ensure_ascii=False)
+        secs.append((f"Chronological story scenes {len(secs)+1}", facts, "story"))
     return ctx, secs
-
 
 def section_key(ctx, focus, facts, kind, chars, platform):
     raw = f"v3|{platform}|{ctx}|{focus}|{kind}|{chars}|{hashlib.sha1(facts.encode('utf-8')).hexdigest()}"
@@ -217,9 +217,9 @@ def cta_section(platform):
 
 
 def write_section(ctx, focus, facts, kind, chars, prev, platform):
-    sys = ("You are an off-camera Burmese recap host explaining the actual video while its scenes play. Write natural, vivid spoken Burmese (Myanmar Unicode), like a skilled narrator sitting beside the viewer. Describe which visible character acts, what happens in the scene, how it changes the story, and connect each scene naturally. Explain character relationships and likely intentions only when supported by the SOURCE. "
-           "STRICT: use ONLY facts in SOURCE. Never invent characters, names, places, events or dates. "
-           "Interpretation and mood are allowed only if clearly marked as opinion ('ကျွန်တော့်အမြင်အရ'). Paraphrase short dialogue when SOURCE provides it; never invent dialogue or unseen motivations. Treat low-certainty video observations as uncertain and omit them unless corroborated. Keep the narration synced to the chronological video observations.")
+    sys = ("You are a professional Burmese story-recap narrator. Narrate ONLY the exact chronological scenes described in SOURCE. Every sentence must explain a visible action, a confirmed spoken line, or its direct consequence. Use natural spoken Myanmar Unicode, not metadata, headings, generic suspense filler, or commentary about analysis. "
+           "STRICT SOURCE BOUNDARY: SOURCE contains only the current time range. Do not mention later events, predict what happens next, or add scenes not listed. Never invent names, dialogue, motives, locations, objects, or actions. If SOURCE lacks enough detail, return fewer sentences or an empty JSON array rather than guessing. "
+           "Keep character names and event order exact. Paraphrase dialogue only when SOURCE contains it. Do not repeat the previous section; use it only for a natural transition.")
     style = ctx.lower().rsplit("video recap style:", 1)[-1]
     if "mystery" in style or "thriller" in style:
         style_note = "Build suspense, explain clues in the order they appear, and reveal answers only when the video does."
@@ -239,13 +239,13 @@ def write_section(ctx, focus, facts, kind, chars, prev, platform):
           if platform == "tiktok" else " This is a long-form video: build the story calmly, scene by scene, with natural transitions.")
     prompt = f"""WORK: {ctx}
 SECTION: {focus}
-SOURCE:
+SOURCE (ONLY plot evidence for this section; timestamps are chronological):
 {facts}
 
 Previous section ended with: "{prev}"
-Write about {chars} Burmese characters of narration for this section.{tk}\nDETECTED VIDEO STYLE GUIDANCE: {style_note}
-Return JSON array. Each item: {{"my": "one Burmese sentence ending with ။", "en": "natural English subtitle, max 84 chars"}}.
-Keep names exactly as in SOURCE (English spelling) inside Burmese text."""
+Write about {chars} Burmese characters, but never pad with unrelated filler. Every Burmese line and its English subtitle must describe the SAME specific event from SOURCE. Do not add an intro about original audio, character profiles, or generic phrases such as "what happens next". Do not describe scenes outside these timestamps.{tk}\nDETECTED VIDEO STYLE GUIDANCE: {style_note}
+Return JSON array. Each item: {{"my": "one natural spoken Burmese sentence ending with ။", "en": "faithful English translation of that exact sentence, max 110 chars"}}.
+Keep names exactly as in SOURCE (English spelling). If there are not enough supported facts, return [] rather than fabricate."""
     items = parse_json(llm(prompt, sys))
     if isinstance(items, dict):
         items = next((v for v in items.values() if isinstance(v, list)), [])
@@ -308,9 +308,10 @@ Check BOTH the Burmese narration and its English subtitle. Mark an index unsuppo
     try:
         bad = set(parse_json(llm(prompt)).get("unsupported", []))
     except Exception as e:
+        # Fail closed: a failed fact-check must never silently approve potentially invented narration.
         if type(e).__name__ in ("QuotaPause",) or getattr(e, "kind", "") == "quota_wait":
-            raise  # never silently skip the check because the quota ran out
-        return items
+            raise
+        raise RuntimeError(f"AI story fact-check unavailable; refusing unverified narration: {str(e)[:180]}") from e
     return [x for i, x in enumerate(items) if i not in bad]
 
 
