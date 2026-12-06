@@ -76,3 +76,26 @@ def test_factcheck_accepts_numeric_string_indexes(monkeypatch):
     )
 
     assert script.llm_factcheck(items, "Source evidence") == [items[0]]
+
+
+
+def test_factcheck_retries_narration_array_with_verdict_only_prompt(monkeypatch):
+    items = [
+        {"my": "ပထမစာကြောင်း။", "en": "First line."},
+        {"my": "ဒုတိယစာကြောင်း။", "en": "Second line."},
+    ]
+    replies = iter([
+        '[{"my":"ပထမစာကြောင်း။","en":"First line."}]',
+        '{"unsupported":[1]}',
+    ])
+    prompts = []
+
+    def fake_llm(prompt, *_args, **_kwargs):
+        prompts.append(prompt)
+        return next(replies)
+
+    monkeypatch.setattr(script, "llm", fake_llm)
+
+    assert script.llm_factcheck(items, "Source evidence") == [items[0]]
+    assert len(prompts) == 2
+    assert "Do NOT write or repeat narration" in prompts[1]
