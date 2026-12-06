@@ -228,6 +228,8 @@ def stage_research(ctx: Ctx):
     src["source_video_url"] = source_meta.get("source_url", "")
     src["video_characters"] = analysis.get("characters", [])
     src["video_story_sequence"] = analysis.get("story_sequence", [])
+    # Keep the timestamped scene objects as the primary script evidence; story_sequence strings are only summaries.
+    src["video_frames"] = analysis.get("scenes", [])
     if not src.get("intro"):
         src["intro"] = analysis.get("overall_summary", "")
     existing_sources = src.get("sources") if isinstance(src.get("sources"), list) else []
