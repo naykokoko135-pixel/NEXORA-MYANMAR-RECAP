@@ -75,7 +75,7 @@ def ladder(voice_key: str, profile: dict | None) -> list[str]:
     if voice_key == settings.OFFLINE_PRESET:
         return ["espeak"]
     env = [e.strip() for e in os.getenv("NEXORA_TTS_ENGINES", "").split(",") if e.strip()]
-    order = env or ["clone", "edge", "gtts", "espeak"]
+    order = env or (["clone", "edge", "gtts", "espeak"] if os.getenv("NEXORA_ALLOW_LOW_QUALITY_TTS_FALLBACK") == "1" else ["clone", "edge"])
     out = []
     for e in order:
         if e == "clone" and not (profile and clone_configured()):
