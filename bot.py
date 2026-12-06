@@ -767,21 +767,55 @@ async def licensedownload_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE
             "narration_audio": None,
             "subtitles": None,
         }
+        # Hand the downloaded moving-video source directly to Studio's real AI recap worker.
+        # The output remains a draft until the operator reviews rights/attribution.
+        from studio import core as studio_core, db as studio_db, store as studio_store, worker as studio_worker, settings as studio_settings, video_recap
+        from studio.base import research as studio_research
+        platform = context.user_data.get("platform", "youtube")
+        studio_core.configure()
+        studio_db.migrate()
+        research = await asyncio.to_thread(studio_research.resolve_title, query, platform)
+        category = str(research.get("category") or "")
+        country = str(research.get("country") or "")
+        if not category or category not in studio_core.CATEGORIES or not country:
+            raise RuntimeError("ခေါင်းစဉ်၏ Category / မူရင်းနိုင်ငံကို အတည်မပြုနိုင်ပါ။ Video ကို download လုပ်ထားသော်လည်း AI recap ကို မစတင်ထားပါ။")
+        if country.strip().casefold() == "india" or country.strip().upper() in {"IN", "IND"}:
+            raise RuntimeError("Indian-origin titles are excluded from NEXORA recap.")
+        project = await asyncio.to_thread(
+            studio_store.create_project, platform, query, category=category, year=research.get("year"),
+            country=country, origin="telegram_auto_video", config=studio_settings.platforms()[platform], research=research
+        )
+        pid = int(project["id"])
+        project_dir = studio_store.project_path(pid)
+        final_path = project_dir / ("source_video" + output.suffix.lower())
+        shutil.copy2(output, final_path)
+        probe = video_recap.probe(final_path)
+        source_record = {
+            "path": str(final_path), "filename": final_path.name, "title": query,
+            "license": str(source.get("license") or ""), "attribution": attribution[:300],
+            "source_url": str(source.get("source_page") or ""), "attribution_required": str(source.get("license") or "").upper().startswith("CC BY"),
+            "rights_declaration": False, "rights_basis": "operator_review_required",
+            "license_metadata_verified": False, "rights_verified": False,
+            "source_provider": provider, **probe,
+        }
+        await asyncio.to_thread(studio_store.write_json_file, pid, "source_video", "source_video.json", source_record, probe["duration"])
+        await asyncio.to_thread(studio_store.save_file, pid, "source_video_media", final_path, probe["duration"])
+        if not studio_worker.engine.status().get("running"):
+            await asyncio.to_thread(studio_worker.engine.start)
+        job = await asyncio.to_thread(studio_worker.enqueue_from_stage, pid, "research", "telegram_auto_video", False)
         archive_warning = (
-            "\n\nသတိပြုရန်: Internet Archive လိုင်စင်အချက်အလက်သည် uploader ထည့်ထားသော metadata ဖြစ်သည်။ "
-            "မထုတ်ဝေမီ မူရင်းအခွင့်အရေး/Attribution ကို ထပ်မံစစ်ဆေးပါ။"
+            "\\nInternet Archive uploader metadata ကို မူရင်းအခွင့်အရေးပိုင်ရှင်ထံမှ ထပ်မံအတည်ပြုပါ။"
             if provider.startswith("Internet Archive") else ""
         )
         await update.message.reply_text(
-            f"Server-side Download အောင်မြင်ပါပြီ။\nProvider: {provider}\n"
-            f"ခေါင်းစဉ်: {source.get('title', '')}\n"
-            f"လိုင်စင်: {source.get('license', '')}\n"
-            f"ဖန်တီးသူ: {artist[:160]}\n"
-            f"Attribution: {attribution[:300]}\n"
-            f"Source: {source.get('source_page', '')}\n\n"
-            "ဒီဖိုင်ကို Telegram မှ ပြန်ပို့စရာမလိုပါ။ မြန်မာ Narration MP3 နှင့် UTF-8 SRT ကို ပို့ပြီး "
-            "/sourcevideo finish လုပ်ပါ။" + archive_warning +
-            "\n\nမှတ်ချက်: Render Free ရဲ့ /tmp ဖိုင်တွေဟာ restart/deploy လုပ်ရင် ပျောက်နိုင်ပါတယ်။ Persistent Disk မချိတ်ရသေးပါ။"
+            f"🎬 Video ကို Studio ထဲသို့ ချိတ်ပြီး AI Recap ကို အလိုအလျောက် စတင်လိုက်ပါပြီ။\\n"
+            f"Project: #{pid} | Job: #{job['id']}\\nPlatform: {platform.upper()}\\n"
+            f"Source ကြာချိန်: {probe['duration'] / 60:.2f} မိနစ်\\n"
+            f"Provider: {provider}\\nလိုင်စင်: {source_record['license']}\\n"
+            f"Attribution: {attribution[:240]}\\nSource: {source_record['source_url']}\\n"
+            "အဆင့်များ: မူရင်း Video AI နားလည်မှု → မြန်မာ Recap Script → Neural TTS → SRT → Moving-video MP4 → QC.\\n"
+            "ကြာချိန်ကို Source ရှိသလောက်အတိုင်း အသုံးပြုပါမယ်။ မထုတ်ဝေမီ rights/attribution ကို ပြန်စစ်ရပါမယ်။"
+            + archive_warning
         )
     except Exception as exc:
         from licensed_source_router import LicensedSourceRouterError
