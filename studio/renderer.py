@@ -361,14 +361,14 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
             b = base.ensure_bgm(wd / "bgm.mp3")
             ain += ["-stream_loop", "-1", "-i", str(b)]
             bi = len([x for x in ain if x == "-i"]) - 1
-            parts += [f"[{bi}:a]volume=0.3[bg]", f"[bg][key{ki}]sidechaincompress=threshold=0.04:ratio=10:attack=20:release=400[duck]"]
+            parts += [f"[{bi}:a]volume=0.08[bg]", f"[bg][key{ki}]sidechaincompress=threshold=0.04:ratio=10:attack=20:release=400[duck]"]
             mix_in.append("[duck]")
             ki += 1
         if orig:
             ain += ["-i", str(orig)]
             oi = len([x for x in ain if x == "-i"]) - 1
             # the film's own audio stays audible in pauses and drops under the narration
-            parts += [f"[{oi}:a]volume=0.5[oa]", f"[oa][key{ki}]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=350[origduck]"]
+            parts += [f"[{oi}:a]volume=0.12[oa]", f"[oa][key{ki}]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=350[origduck]"]
             mix_in.append("[origduck]")
         if ev:
             w = editing.ensure_whoosh(wd / "whoosh.wav")
@@ -377,7 +377,7 @@ def render(scenes, audio, srt_en, out_mp4, *, title, channel, W, H, workdir, bur
             parts.append(f"[{wi}:a]asplit={len(ev)}" + "".join(f"[w{k}]" for k in range(len(ev))) if len(ev) > 1 else f"[{wi}:a]anull[w0]")
             for k, t in enumerate(ev):
                 ms = int(t * 1000)
-                parts.append(f"[w{k}]adelay={ms}|{ms},volume=0.45[x{k}]")
+                parts.append(f"[w{k}]adelay={ms}|{ms},volume=0.15[x{k}]")
                 mix_in.append(f"[x{k}]")
         parts.append("".join(mix_in) + f"amix=inputs={len(mix_in)}:duration=first:normalize=0,alimiter=limit=0.95,loudnorm=I=-16:TP=-1.5:LRA=11[a]")
         fc = ";".join(parts)
