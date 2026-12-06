@@ -16,6 +16,12 @@ SRC = {
     "plot": ("A large, gentle rabbit lives in a peaceful meadow. Three rodents named Frank, Rinky and Gamera bully him and harm a butterfly he befriended. "
              "The rabbit then prepares slapstick traps built from natural objects to take his revenge. " * 4),
     "extras": {"production": "The film was the second open movie of the Blender Foundation, after Elephants Dream, and was followed by Sintel. " * 5},
+    # Chronological fixture observations let script-planner tests exercise the same strict evidence contract as live video.
+    "video_frames": [
+        {"time": 0.0, "end": 30.0, "description": "A large rabbit rests in a peaceful meadow.", "actions": ["The rabbit wakes up"], "dialogue": ""},
+        {"time": 240.0, "end": 270.0, "description": "Three rodents approach and bully the rabbit.", "actions": ["The rodents tease the rabbit"], "dialogue": ""},
+        {"time": 540.0, "end": 570.0, "description": "The rabbit prepares traps using objects from the meadow.", "actions": ["The rabbit sets traps"], "dialogue": ""},
+    ],
 }
 
 S = [
