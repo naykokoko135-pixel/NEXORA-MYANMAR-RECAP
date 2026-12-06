@@ -382,9 +382,9 @@ def _auto_discover_project(platform: str) -> dict:
                         raise ValueError(f"licensed source exceeds the {video_recap.source_limit_mb()} MB source-video limit")
                     if source_path.suffix.lower() not in {".mp4", ".webm", ".mov", ".avi", ".mpg"}:
                         raise ValueError("licensed source container is not supported")
+                    # Do not reject a valid short source because it cannot meet the
+                    # platform's preferred target. Export the actual available duration.
                     probe = video_recap.probe(source_path)
-                    if probe["duration"] < 180:
-                        raise ValueError("source is a short clip, not a usable feature/story video")
                     project = store.create_project(
                         platform, verified["title"], category=category, year=verified.get("year"),
                         country=str(verified.get("country") or country), origin="auto", research=verified,
