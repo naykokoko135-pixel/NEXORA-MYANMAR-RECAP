@@ -45,9 +45,9 @@ def attach_project_source(project_id: int) -> dict:
             raise RuntimeError("No usable moving-video source was found")
         if source_path.suffix.lower() not in {".mp4", ".webm", ".mov", ".avi", ".mpg"}:
             raise RuntimeError("The discovered source uses an unsupported video format")
+        # Keep any technically valid moving-video source. The recap must follow the
+        # actual available source duration; platform target duration is not a minimum.
         probe = video_recap.probe(source_path)
-        if probe.get("duration", 0) < 180:
-            raise RuntimeError("The discovered source is too short for a full recap")
 
         project_dir = store.project_path(project_id)
         final_path = project_dir / ("source_video" + source_path.suffix.lower())
