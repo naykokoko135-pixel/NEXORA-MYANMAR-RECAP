@@ -1,0 +1,49 @@
+"""Regression tests for strict, provider-tolerant story fact-check parsing."""
+import pytest
+
+from studio.base import script
+
+
+def test_factcheck_accepts_explicit_array_of_indexed_verdicts(monkeypatch):
+    items = [
+        {"my": "ဇာတ်ကောင်က တံခါးဖွင့်သည်။", "en": "The character opens the door."},
+        {"my": "ဇာတ်ကောင်က မြို့ကို ဖျက်ဆီးသည်။", "en": "The character destroys the city."},
+    ]
+    monkeypatch.setattr(
+        script,
+        "llm",
+        lambda *_args, **_kwargs: (
+            '[{"index":0,"supported":true},{"index":1,"supported":false}]'
+        ),
+    )
+
+    assert script.llm_factcheck(items, "The character opens the door.") == [items[0]]
+
+
+def test_factcheck_accepts_unsupported_boolean_rows(monkeypatch):
+    items = [{"my": "စာကြောင်း။", "en": "A sentence."}]
+    monkeypatch.setattr(
+        script, "llm", lambda *_args, **_kwargs: '[{"index":0,"unsupported":true}]'
+    )
+
+    assert script.llm_factcheck(items, "Source evidence") == []
+
+
+def test_factcheck_rejects_ambiguous_verdict_rows(monkeypatch):
+    items = [{"my": "စာကြောင်း။", "en": "A sentence."}]
+    monkeypatch.setattr(
+        script, "llm", lambda *_args, **_kwargs: '[{"sentence":"A sentence."}]'
+    )
+
+    with pytest.raises(RuntimeError, match="refusing unverified narration"):
+        script.llm_factcheck(items, "Source evidence")
+
+
+def test_factcheck_rejects_out_of_range_indexes(monkeypatch):
+    items = [{"my": "စာကြောင်း။", "en": "A sentence."}]
+    monkeypatch.setattr(
+        script, "llm", lambda *_args, **_kwargs: '{"unsupported":[2]}'
+    )
+
+    with pytest.raises(RuntimeError, match="outside the narration item range"):
+        script.llm_factcheck(items, "Source evidence")
