@@ -17,7 +17,7 @@ def _src(prompt: str) -> str:
 
 
 def respond(prompt: str, system: str = "", json_mode: bool = True) -> str:
-    if "unsupported" in prompt and "SUBTITLE LINES" in prompt:
+    if "unsupported" in prompt and "SOURCE VIDEO OBSERVATIONS" in prompt:
         return json.dumps({"unsupported": []})
     if not json_mode:
         return "ok"
