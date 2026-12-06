@@ -7,9 +7,23 @@ on:
         default: tiktok
         type: choice
         options: [tiktok, youtube, facebook]
+  pull_request:
+    branches: [main]
+    paths:
+      - "studio/live_smoke.py"
+      - "studio/voice.py"
+      - "studio/providers.py"
+      - "studio/base/tts.py"
+      - "studio/base/script.py"
+      - ".github/workflows/studio-live-acceptance.yml"
   push:
     branches: [main]
     paths:
+      - "studio/live_smoke.py"
+      - "studio/voice.py"
+      - "studio/providers.py"
+      - "studio/base/tts.py"
+      - "studio/base/script.py"
       - ".github/workflows/studio-live-acceptance.yml"
 
 permissions:
@@ -32,10 +46,25 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: python -m pip install -r requirements.txt
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install production dependencies
+        run: python -m pip install -r requirements.txt
       - name: Test live AI fallback and Burmese neural TTS
         run: python -m studio.live_smoke --report "$RUNNER_TEMP/live-smoke.json" --audio "$RUNNER_TEMP/burmese-tts.mp3"
+      - name: Verify the live acceptance report is genuinely complete
+        run: |
+          python - "$RUNNER_TEMP/live-smoke.json" <<'PY'
+          import json, pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          d = json.loads(p.read_text(encoding="utf-8"))
+          assert d.get("ai_ok") is True, "Live AI did not return Burmese + English JSON"
+          assert d.get("tts_ok") is True, "Real Burmese neural TTS did not produce audio"
+          assert d.get("passed") is True, "Live AI/TTS acceptance did not pass"
+          assert d.get("audio", {}).get("duration_s", 0) > 0.2, "TTS audio duration is invalid"
+          assert pathlib.Path(sys.argv[1]).with_name("burmese-tts.mp3").stat().st_size > 1000, "TTS MP3 is missing or empty"
+          print("LIVE_AI_AND_BURMESE_TTS_ACCEPTANCE=PASS")
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -43,3 +72,5 @@ jobs:
           path: |
             ${{ runner.temp }}/live-smoke.json
             ${{ runner.temp }}/burmese-tts.mp3
+          if-no-files-found: warn
+          retention-days: 3
