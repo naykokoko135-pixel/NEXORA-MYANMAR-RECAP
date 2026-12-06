@@ -47,3 +47,32 @@ def test_factcheck_rejects_out_of_range_indexes(monkeypatch):
 
     with pytest.raises(RuntimeError, match="outside the narration item range"):
         script.llm_factcheck(items, "Source evidence")
+
+
+
+def test_factcheck_accepts_ordered_verdicts_without_indexes(monkeypatch):
+    items = [
+        {"my": "အတည်ပြုနိုင်သည်။", "en": "This is supported."},
+        {"my": "မထောက်ခံနိုင်ပါ။", "en": "This is unsupported."},
+    ]
+    monkeypatch.setattr(
+        script,
+        "llm",
+        lambda *_args, **_kwargs: '[{"verdict":"supported"},{"verdict":"unsupported"}]',
+    )
+
+    assert script.llm_factcheck(items, "Source evidence") == [items[0]]
+
+
+def test_factcheck_accepts_numeric_string_indexes(monkeypatch):
+    items = [
+        {"my": "ပထမစာကြောင်း။", "en": "First line."},
+        {"my": "ဒုတိယစာကြောင်း။", "en": "Second line."},
+    ]
+    monkeypatch.setattr(
+        script,
+        "llm",
+        lambda *_args, **_kwargs: '[{"index":"1","verdict":"unsupported"}]',
+    )
+
+    assert script.llm_factcheck(items, "Source evidence") == [items[0]]
