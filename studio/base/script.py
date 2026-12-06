@@ -301,10 +301,10 @@ def _is_brand(w):  # words the narration is allowed to say on its own (channel /
 
 
 def llm_factcheck(items, facts):
-    numbered = "\n".join(f"{i}: {x['en']}" for i, x in enumerate(items))
-    prompt = f"""SOURCE:\n{facts}\n\nSUBTITLE LINES:\n{numbered}\n
-Return JSON {{"unsupported": [indexes]}} listing lines that state concrete facts (names, events, places, numbers)
-NOT supported by SOURCE. Opinion/mood lines are fine. If all fine return {{"unsupported": []}}."""
+    numbered = "\n".join(f"{i}: MY={x['my']} | EN={x['en']}" for i, x in enumerate(items))
+    prompt = f"""SOURCE VIDEO OBSERVATIONS (primary evidence, chronological):\n{facts}\n\nBURMESE NARRATION + ENGLISH SUBTITLE PAIRS:\n{numbered}\n
+Check BOTH the Burmese narration and its English subtitle. Mark an index unsupported if either language describes an event, character action, relationship, location, cause, emotion presented as fact, or plot detail that is absent from SOURCE, contradicts its chronological order, or is generic filler unrelated to this exact story. A Burmese line must actually explain the observed story, not merely sound fluent. Do not reject faithful paraphrases. Opinion/mood lines are acceptable only when clearly framed as opinion. Return JSON {{"unsupported": [indexes]}}. If all pairs faithfully match SOURCE, return {{"unsupported": []}}."""
+
     try:
         bad = set(parse_json(llm(prompt)).get("unsupported", []))
     except Exception as e:
@@ -316,7 +316,7 @@ NOT supported by SOURCE. Opinion/mood lines are fine. If all fine return {{"unsu
 
 def factcheck(items, facts):
     items = local_check(items, facts)
-    if os.getenv("NEXORA_LLM_FACTCHECK") == "1" and items:  # opt-in: costs one extra request per section
+    if os.getenv("NEXORA_LLM_FACTCHECK", "1") == "1" and items:  # opt-in: costs one extra request per section
         items = llm_factcheck(items, facts)
     return items
 
