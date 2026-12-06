@@ -300,35 +300,60 @@ def _is_brand(w):  # words the narration is allowed to say on its own (channel /
     return w.lower() in {"youtube", "facebook", "tiktok", "subscribe", "follow", "like", "share", "comment", "channel", "page", "recap", "ze"}
 
 
+def _factcheck_unsupported_indexes(result, item_count):
+    """Normalize explicit fact-check verdicts; ambiguous model output must fail closed."""
+    if isinstance(result, list):
+        if len(result) == 1 and isinstance(result[0], dict) and "unsupported" in result[0]:
+            result = result[0]
+        elif all(isinstance(value, int) and not isinstance(value, bool) for value in result):
+            result = {"unsupported": result}
+        elif result and all(isinstance(row, dict) for row in result):
+            indexes = set()
+            seen = set()
+            for row in result:
+                index = next((row[k] for k in ("index", "item_index", "sentence_index") if k in row), None)
+                if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < item_count or index in seen:
+                    raise ValueError("Fact-check verdict rows need unique in-range integer indexes")
+                seen.add(index)
+                if "unsupported" in row and isinstance(row["unsupported"], bool):
+                    unsupported = row["unsupported"]
+                else:
+                    verdict = next((row[k] for k in ("supported", "is_supported", "valid", "grounded") if k in row), None)
+                    if isinstance(verdict, bool):
+                        unsupported = not verdict
+                    elif isinstance(verdict, str) and verdict.strip().lower() in {"supported", "unsupported"}:
+                        unsupported = verdict.strip().lower() == "unsupported"
+                    else:
+                        raise ValueError("Fact-check verdict rows need an explicit supported/unsupported boolean")
+                if unsupported:
+                    indexes.add(index)
+            return indexes
+        else:
+            raise ValueError("Fact-check response must be an object or explicit verdict list")
+    if not isinstance(result, dict):
+        raise ValueError("Fact-check response must be a JSON object")
+    indexes = result.get("unsupported", [])
+    if not isinstance(indexes, list) or not all(isinstance(value, int) and not isinstance(value, bool) for value in indexes):
+        raise ValueError("Fact-check unsupported field must be an array of integer indexes")
+    if any(index < 0 or index >= item_count for index in indexes):
+        raise ValueError("Fact-check unsupported index is outside the narration item range")
+    return set(indexes)
+
+
 def llm_factcheck(items, facts):
     numbered = "\n".join(f"{i}: MY={x['my']} | EN={x['en']}" for i, x in enumerate(items))
     prompt = f"""SOURCE VIDEO OBSERVATIONS (primary evidence, chronological):\n{facts}\n\nBURMESE NARRATION + ENGLISH SUBTITLE PAIRS:\n{numbered}\n
-Check BOTH the Burmese narration and its English subtitle. Mark an index unsupported if either language describes an event, character action, relationship, location, cause, emotion presented as fact, or plot detail that is absent from SOURCE, contradicts its chronological order, or is generic filler unrelated to this exact story. A Burmese line must actually explain the observed story, not merely sound fluent. Do not reject faithful paraphrases. Opinion/mood lines are acceptable only when clearly framed as opinion. Return JSON {{"unsupported": [indexes]}}. If all pairs faithfully match SOURCE, return {{"unsupported": []}}."""
+Check BOTH the Burmese narration and its English subtitle. Mark an index unsupported if either language describes an event, character action, relationship, location, cause, emotion presented as fact, or plot detail that is absent from SOURCE, contradicts its chronological order, or is generic filler unrelated to this exact story. A Burmese line must actually explain the observed story, not merely sound fluent. Do not reject faithful paraphrases. Opinion/mood lines are acceptable only when clearly framed as opinion. Return exactly one JSON object: {{"unsupported": [indexes]}}. Do not return a list of per-line objects. If all pairs faithfully match SOURCE, return {{"unsupported": []}}."""
 
     try:
         result = parse_json(llm(prompt))
-        # Providers sometimes wrap the requested object in a one-element JSON array.
-        # Accept only explicit supported shapes; never treat an arbitrary list as "no issues".
-        if isinstance(result, list):
-            if len(result) == 1 and isinstance(result[0], dict):
-                result = result[0]
-            elif all(isinstance(value, int) and not isinstance(value, bool) for value in result):
-                result = {"unsupported": result}
-            else:
-                raise ValueError("Fact-check response must be an object or a list of unsupported indexes")
-        if not isinstance(result, dict):
-            raise ValueError("Fact-check response must be a JSON object")
-        indexes = result.get("unsupported", [])
-        if not isinstance(indexes, list) or not all(isinstance(value, int) and not isinstance(value, bool) for value in indexes):
-            raise ValueError("Fact-check unsupported field must be an array of integer indexes")
-        bad = set(indexes)
+        bad = _factcheck_unsupported_indexes(result, len(items))
     except Exception as e:
         # Fail closed: a failed fact-check must never silently approve potentially invented narration.
         if type(e).__name__ in ("QuotaPause",) or getattr(e, "kind", "") == "quota_wait":
             raise
         raise RuntimeError(f"AI story fact-check unavailable; refusing unverified narration: {str(e)[:180]}") from e
     return [x for i, x in enumerate(items) if i not in bad]
-
 
 def factcheck(items, facts):
     items = local_check(items, facts)
