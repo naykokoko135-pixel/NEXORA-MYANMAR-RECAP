@@ -228,12 +228,10 @@ def build_daily_message(movie_title: str, research_text: str, metadata_text: str
         f"နိုင်ငံ/ဒေသ: {region_for_title(movie_title)}\n"
         f"မီဒီယာပုံစံ: {format_for_title(movie_title)}\n"
         f"ခေါင်းစဉ်: {movie_title}\n\n"
-        "YOUTUBE — စုစုပေါင်း ၄၆–၆၀ မိနစ်၊ ၃ ပိုင်းတိတိ၊ တစ်ပိုင်း ၁၅–၂၀ မိနစ်။\n"
-        "Part 1: မိတ်ဆက်၊ နောက်ခံ၊ ဇာတ်ကောင်များနှင့် အစပြုဖြစ်ရပ်။\n"
-        "Part 2: အဓိကပြဿနာ၊ turning points နှင့် ဇာတ်ကောင်ဆုံးဖြတ်ချက်များ။\n"
-        "Part 3: Climax၊ သတ်မှတ်ထားသော season/film အဆုံးသတ်နှင့် သုံးသပ်ချက်။\n\n"
-        "FACEBOOK — စုစုပေါင်း ၄၆–၆၀ မိနစ်၊ ၃ ပိုင်းတိတိ၊ တစ်ပိုင်း ၁၅–၂၀ မိနစ်။\n"
-        "Part 1: Hook + နောက်ခံ။ Part 2: ပဋိပက္ခ + အလှည့်အပြောင်း။ Part 3: ရလဒ် + သုံးသပ်ချက်။\n\n"
+        "YOUTUBE — ရည်မှန်းချိန် ၂၅ မိနစ်။ မူရင်းဗီဒီယိုအရှည်နှင့် အတည်ပြုနိုင်သော ဇာတ်လမ်းအကြောင်းအရာအလိုက် အမှန်တကယ်ရရှိသည့်အရှည်ကို ထုတ်ပါ။\n"
+        "ဇာတ်လမ်းအစမှ အဆုံးအထိ အစဉ်လိုက် အပိုင်းလိုက်ခွဲ၍ မူရင်းဗီဒီယိုကလစ်နှင့် ကိုက်ညီသော Narration ထည့်ပါ။\n\n"
+        "FACEBOOK — ရည်မှန်းချိန် ၂၅ မိနစ်။ မူရင်းဗီဒီယိုအရှည်နှင့် အတည်ပြုနိုင်သော ဇာတ်လမ်းအကြောင်းအရာအလိုက် အမှန်တကယ်ရရှိသည့်အရှည်ကို ထုတ်ပါ။\n"
+        "ဇာတ်လမ်းအစမှ အဆုံးအထိ အစဉ်လိုက်၊ မူရင်းဗီဒီယိုကလစ်နှင့် Narration ကိုက်ညီစွာ တည်းဖြတ်ပါ။\n\n"
         "TIKTOK — စုစုပေါင်း ၄–၇ မိနစ်၊ ဗီဒီယိုတစ်ပုဒ်တည်း။ Hook → အတည်ပြုထားသော အချက်များ → CTA။\n\n"
         "မှတ်ချက်: ဤစာသည် research lead နှင့် planning worksheet သာဖြစ်ပြီး ဇာတ်ညွှန်းအပြည့် သို့မဟုတ် ဗီဒီယိုမဟုတ်ပါ။ "
         "နေ့စဉ်စာရင်းသည် Anime၊ 3D Animation၊ Cartoon၊ Donghua နှင့် International Movies အမျိုးအစား ၅ မျိုးပါ curated international title rotation ဖြစ်ပြီး live trending/view-count ranking မဟုတ်ပါ။ Live-action ဇာတ်ကားများကို 3D Animation နှင့် မရောပါ။ အိန္ဒိယခေါင်းစဉ်များကို မထည့်ထားပါ။ "
@@ -327,8 +325,8 @@ def build_platform_daily_message(platform: str, item: dict, research_text: str,
     """Build a platform-specific daily production brief with a distinct title/category."""
     platform = str(platform or "").strip().lower()
     labels = {
-        "youtube": ("YOUTUBE", "Long-form Recap", "၄၆–၆၀ မိနစ်", "၃ ပိုင်းတိတိ၊ တစ်ပိုင်း ၁၅–၂၀ မိနစ်"),
-        "facebook": ("FACEBOOK", "Long-form Recap", "၄၆–၆၀ မိနစ်", "၃ ပိုင်းတိတိ၊ တစ်ပိုင်း ၁၅–၂၀ မိနစ်"),
+        "youtube": ("YOUTUBE", "Long-form Recap", "၂၅ မိနစ် ရည်မှန်းချက် (မူရင်းအရှည်အတိုင်း)", "ဇာတ်လမ်းအစမှအဆုံး အစဉ်လိုက်၊ မူရင်းဗီဒီယိုကလစ်နှင့် Narration ကိုက်ညီစွာ"),
+        "facebook": ("FACEBOOK", "Long-form Recap", "၂၅ မိနစ် ရည်မှန်းချက် (မူရင်းအရှည်အတိုင်း)", "ဇာတ်လမ်းအစမှအဆုံး အစဉ်လိုက်၊ မူရင်းဗီဒီယိုကလစ်နှင့် Narration ကိုက်ညီစွာ"),
         "tiktok": ("TIKTOK", "Mid-length Recap", "၄–၇ မိနစ်", "တစ်ပုဒ်တည်း၊ Hook → အတည်ပြုထားသော အချက် → CTA"),
     }
     if platform not in labels:
