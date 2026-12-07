@@ -12,6 +12,17 @@ on:
       - "studio/base/tts.py"
       - "studio/providers.py"
       - ".github/workflows/studio-live-video-acceptance.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "studio/e2e_upload_acceptance.py"
+      - "studio/base/script.py"
+      - "studio/pipeline.py"
+      - "studio/analysis.py"
+      - "studio/video_recap.py"
+      - "studio/base/tts.py"
+      - "studio/providers.py"
+      - ".github/workflows/studio-live-video-acceptance.yml"
   workflow_dispatch:
     inputs:
       platform:
