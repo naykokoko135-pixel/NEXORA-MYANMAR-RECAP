@@ -223,6 +223,29 @@ def _analyse_entire_video(path, title, meta):
     raise last_error or VideoSourceError("No configured Gemini video-analysis key succeeded")
 
 
+
+def _parse_gemini_video_analysis(payload):
+    """Parse Gemini's structured video response and reject incomplete scene reports."""
+    if not isinstance(payload, dict):
+        raise ValueError("Gemini response is not an object")
+    candidates = payload.get("candidates") or []
+    if not candidates or not isinstance(candidates[0], dict):
+        raise ValueError("Gemini returned no candidate")
+    candidate = candidates[0]
+    parts = (candidate.get("content") or {}).get("parts") or []
+    raw = "".join(part.get("text", "") for part in parts if isinstance(part, dict)).strip()
+    if raw.startswith("```"):
+        raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
+        if raw.endswith("```"):
+            raw = raw[:-3]
+        raw = raw.strip()
+    data = json.loads(raw)
+    scenes = data.get("scenes", []) if isinstance(data, dict) else []
+    if not isinstance(data, dict) or not isinstance(scenes, list) or len(scenes) < 5:
+        raise ValueError("Gemini returned fewer than five chronological scenes")
+    return data
+
+
 def _analyse_entire_video_with_key(path, title, meta, key, *, ignore_quota_pause=False):
     """Upload, analyse and clean up the complete source video using one consistent Gemini key."""
     model = vision_model()
@@ -310,20 +333,7 @@ Use source timestamps in seconds. Include as many meaningful scenes as possible 
 
         def parse_analysis(response):
             try:
-                payload = response.json()
-                candidates = payload.get("candidates") or []
-                candidate = candidates[0] if candidates else {}
-                parts = candidate.get("content", {}).get("parts", [])
-                raw = "".join(x.get("text", "") for x in parts if isinstance(x, dict))
-                raw = raw.strip()
-                if raw.startswith("```"):
-                    raw = re.sub(r"^\\`\\`\\`(?:json)?\\s*", "", raw, flags=re.I)
-                    raw = re.sub(r"\\s*\\`\\`\\`$", "", raw)
-                data = json.loads(raw)
-                scenes = data.get("scenes", []) if isinstance(data, dict) else []
-                if not isinstance(data, dict) or not isinstance(scenes, list) or len(scenes) < 5:
-                    raise ValueError("not enough scene observations")
-                return data
+                return _parse_gemini_video_analysis(response.json())
             except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
                 finish = ""
                 try:
