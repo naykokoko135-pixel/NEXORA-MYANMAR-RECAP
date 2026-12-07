@@ -16,7 +16,7 @@ def test_gemini_503_retries_even_if_breaker_opens_mid_request():
         patch("studio.video_recap.resilience.state", return_value=None),
         patch("studio.video_recap.resilience.record_failure", return_value={"kind": "server"}),
         patch("studio.video_recap.resilience.sleep"),
-        patch("studio.video_recap.quota.get_pause", return_value=None),
+        patch("studio.quota.get_pause", return_value=None),
         patch("studio.video_recap.providers._classify", return_value="server"),
         patch("studio.video_recap.providers._redact", return_value="temporary server overload"),
         patch("studio.video_recap.requests.request", return_value=Response()) as request,
