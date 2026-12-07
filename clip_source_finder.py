@@ -1,5 +1,4 @@
-"""Find publicly accessible moving-video files on Wikimedia Commons.
-Rights metadata is retained for operator review and does not gate discovery."""
+"""Find moving-video files on Wikimedia Commons with an explicit reuse-license gate."""
 from __future__ import annotations
 
 import json
