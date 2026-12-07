@@ -478,23 +478,39 @@ def _verified_audio_utterances(meta, transcript, audio_notes, speech_status, moc
     return valid
 
 
+def _analysis_chunk_ranges(duration, chunk_seconds=4 * 60, min_tail_seconds=120):
+    """Partition the entire source into bounded analysis windows, merging only a tiny final tail."""
+    duration = float(duration)
+    chunk_seconds = max(30, int(chunk_seconds))
+    min_tail_seconds = max(0, int(min_tail_seconds))
+    if duration <= 0:
+        raise ValueError("Video duration must be positive")
+    ranges = []
+    start = 0.0
+    while start < duration:
+        end = min(duration, start + chunk_seconds)
+        ranges.append((round(start, 3), round(end - start, 3)))
+        start = end
+    if len(ranges) > 1 and ranges[-1][1] < min_tail_seconds:
+        prev_start, prev_length = ranges[-2]
+        tail_length = ranges[-1][1]
+        ranges[-2:] = [(prev_start, round(prev_length + tail_length, 3))]
+    return ranges
+
+
 def analyse(path, title, workdir):
     meta = probe(path)
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
-    # Split feature-length uploads into 50-minute pieces, analyse every piece, then restore global timestamps.
-    chunk_seconds = 50 * 60
+    # Analyse feature-length videos in short overlapping-context windows. A single
+    # 28-minute Gemini request is prone to timing out; 4-minute segments keep each
+    # multimodal request bounded while preserving full source coverage and timestamps.
     chunks = []
-    if meta["duration"] <= chunk_seconds:
-        chunks = [(Path(path), 0.0, 0.0, meta["duration"], meta)]
-    else:
-        offset, part = 0.0, 0
-        suffix = ".webm" if Path(path).suffix.lower() == ".webm" else ".mp4"
-        while offset < meta["duration"]:
-            remaining = meta["duration"] - offset
-            length = min(chunk_seconds, remaining)
-            if remaining > chunk_seconds and remaining - chunk_seconds < 5 * 60:
-                length = remaining  # merge a short tail so every AI segment has enough story context
+    ranges = _analysis_chunk_ranges(meta["duration"], chunk_seconds=4 * 60, min_tail_seconds=120)
+    offset, part = 0.0, 0
+    suffix = ".webm" if Path(path).suffix.lower() == ".webm" else ".mp4"
+    for offset, length in ranges:
+        remaining = meta["duration"] - offset
             actual_start = _previous_keyframe_time(path, offset)
             if actual_start > offset + 0.05:
                 raise VideoSourceError(f"The seek keyframe starts after the requested timestamp {offset:.1f}s; refusing to shift scene times")
