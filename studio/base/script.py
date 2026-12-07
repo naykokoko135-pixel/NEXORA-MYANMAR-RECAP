@@ -246,12 +246,45 @@ Previous section ended with: "{prev}"
 Write about {chars} Burmese characters, but never pad with unrelated filler. Every Burmese line and its English subtitle must describe the SAME specific event from SOURCE. Do not add an intro about original audio, character profiles, or generic phrases such as "what happens next". Do not describe scenes outside these timestamps.{tk}\nDETECTED VIDEO STYLE GUIDANCE: {style_note}
 Return JSON array. Each item: {{"my": "one natural spoken Burmese sentence ending with ။", "en": "faithful English translation of that exact sentence, max 110 chars"}}.
 Keep names exactly as in SOURCE (English spelling). If there are not enough supported facts, return [] rather than fabricate."""
-    items = parse_json(llm(prompt, sys))
+    raw = llm(prompt, sys)
+    try:
+        items = parse_json(raw)
+    except ValueError as first_error:
+        # A full-length section can exceed a provider's practical JSON output
+        # budget even when the request asks for JSON mode. Retry the SAME source
+        # range with a shorter, strict schema; never infer missing narration.
+        retry_prompt = f"""The previous response was not valid JSON. Rewrite ONLY this section.
+Return a compact JSON array and nothing else, with at most 18 objects.
+Each object must contain exactly two string fields: "my" (one Burmese sentence) and "en" (its faithful English translation).
+Do not use Markdown fences, commentary, headings, or trailing commas.
+Use only the timestamped SOURCE observations below, in chronological order.
+If evidence is insufficient, return [].
+WORK: {ctx}
+SECTION: {focus}
+SOURCE OBSERVATIONS:
+{facts}
+PREVIOUS SECTION ENDING: {prev}
+Write concise spoken Burmese narration. Do not invent events, dialogue, motives, names, or actions.
+"""
+        try:
+            items = parse_json(llm(retry_prompt, sys))
+        except ValueError as retry_error:
+            raise ValueError(
+                "Narration JSON was invalid on both the initial request and the compact retry"
+            ) from retry_error
     if isinstance(items, dict):
-        items = next((v for v in items.values() if isinstance(v, list)), [])
+        items = next((v for v in items.values() if isinstance(v, list)), None)
     if not isinstance(items, list):
         raise ValueError("Narration response must be a JSON array")
-    return [dict(my=i["my"].strip(), en=i["en"].strip()) for i in items if isinstance(i, dict) and i.get("my") and i.get("en")]
+    clean = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        my = str(item.get("my") or "").strip()
+        en = str(item.get("en") or "").strip()
+        if my and en:
+            clean.append({"my": my, "en": en})
+    return clean
 
 
 # ---- fact check: local and free by default
