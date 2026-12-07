@@ -22,14 +22,19 @@ for _family in ("by", "by-sa"):
 
 
 def _license_is_allowed(short_name: str, license_url: str) -> bool:
+    """Require an exact allowlisted license URI and a matching Commons label."""
     short = " ".join(str(short_name or "").split()).casefold()
     url = str(license_url or "").strip().rstrip("/") + ("/" if license_url else "")
-    if url in ALLOWED_LICENSE_URLS:
-        return True
-    # Some Commons public-domain records expose a short name but no LicenseUrl.
-    if short in {"public domain", "cc0"}:
-        return True
-    return bool(LICENSE_PATTERN.fullmatch(str(short_name or "").strip()))
+    if url not in ALLOWED_LICENSE_URLS:
+        return False
+    if "/publicdomain/zero/" in url:
+        return short in {"cc0", "cc0 1.0"}
+    if "/publicdomain/mark/" in url:
+        return short == "public domain"
+    parts = url.rstrip("/").split("/")
+    family, version = parts[-2:]
+    expected = f"cc by{'-sa' if family == 'by-sa' else ''} {version}"
+    return short == expected
 
 
 class ClipSourceError(ValueError):
