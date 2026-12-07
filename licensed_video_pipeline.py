@@ -74,10 +74,19 @@ def choose_matching_source(query: str, sources: list[dict], alternate_titles: li
 
 
 def render_licensed_preview(source: dict, output_path: str | Path, platform: str = "youtube") -> Path:
-    """Fetch only Commons upload-host media and render a short, attributed preview."""
+    """Fetch only Commons upload-host media with an explicitly verified reuse license."""
     from urllib.request import Request, HTTPRedirectHandler, build_opener
     import imageio_ffmpeg
 
+    license_url = str(source.get("license_url") or "").strip()
+    if (
+        license_url not in ALLOWED_COMMONS_LICENSE_URLS
+        or source.get("license_verified") is not True
+        or source.get("download_enabled") is not True
+    ):
+        raise LicensedClipError(
+            "Commons Preview ကို ခွင့်ပြုထားသော License URL နှင့် အတည်ပြုထားသော metadata ပါမှသာ ခွင့်ပြုပါတယ်။"
+        )
     url = str(source.get("url", ""))
     parsed = urlparse(url)
     if parsed.scheme != "https" or parsed.hostname not in ALLOWED_PREVIEW_HOSTS or parsed.username or parsed.password:
