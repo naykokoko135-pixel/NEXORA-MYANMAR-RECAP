@@ -91,6 +91,24 @@ class FallbackTests(Base):
                     mock.patch.dict("os.environ", {e: ""}).start()
         settings.update_ai({"primary": ids[0]})
 
+    def test_gemini_quota_on_one_account_rotates_to_next_account_key(self):
+        env = {
+            "GEMINI_API_KEY_1": "account-a-key",
+            "GEMINI_API_KEY_2": "account-b-key",
+            "GEMINI_API_KEY_3": "account-c-key",
+            "GEMINI_API_KEY": "account-d-key",
+        }
+        calls = []
+        def call(provider, prompt, system, json_mode, model, api_key=None):
+            calls.append(api_key)
+            if api_key == "account-a-key":
+                raise providers.ProviderError("gemini", "quota", "quota", status=429)
+            return "success"
+        with mock.patch.dict("os.environ", env, clear=True), mock.patch.object(config, "GEMINI_KEY", ""), mock.patch.object(providers, "_call", side_effect=call):
+            out = providers._call_with_key_rotation("gemini", "p", "", False, "model")
+        self.assertEqual(out, "success")
+        self.assertEqual(calls, ["account-a-key", "account-b-key"])
+
     def test_falls_through_http_errors_to_the_first_working_provider(self):
         self.order("gemini", "groq", "deepseek")
         seq = {"generativelanguage": r(500, text="boom"), "groq": r(401, text="bad key"), "deepseek": r(200, CHAT_OK)}
