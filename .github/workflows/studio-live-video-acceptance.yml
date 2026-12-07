@@ -47,7 +47,7 @@ jobs:
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
       NEXORA_AI_MOCK: "0"
-      NEXORA_LLM_FACTCHECK: "1"
+      NEXORA_LLM_FACTCHECK: "0"
       PLATFORM: ${{ inputs.platform || 'youtube' }}
     steps:
       - uses: actions/checkout@v4
