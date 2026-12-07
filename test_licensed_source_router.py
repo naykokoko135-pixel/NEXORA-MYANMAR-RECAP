@@ -64,6 +64,7 @@ def test_commons_download_failure_falls_back_to_archive(tmp_path):
         "license": "CC0",
         "license_uri": "https://creativecommons.org/publicdomain/zero/1.0/",
         "download_enabled": True,
+        "license_verified": True,
     }
     expected = tmp_path / "archive_movie.mp4"
     with (
@@ -145,3 +146,22 @@ def test_google_results_do_not_starve_later_video_providers(tmp_path):
             assert len(exc.discovery_results) == 26
         else:
             raise AssertionError("Expected no licensed full-video match")
+
+
+
+def test_commons_unverified_license_never_downloads(tmp_path):
+    source = {"title": "File:Exact Film.mp4", "mime": "video/mp4",
+              "license": "All rights reserved", "license_verified": False,
+              "download_enabled": False}
+    with (
+        patch("clip_source_finder.search_licensed_video", return_value=[source]),
+        patch("licensed_video_pipeline.download_licensed_source") as download,
+        patch("internet_archive_video_finder.search_internet_archive_licensed_video", return_value=[]),
+    ):
+        try:
+            discover_and_download_licensed_source("Exact Film", tmp_path)
+        except LicensedSourceRouterError:
+            pass
+        else:
+            raise AssertionError("Expected unverified Commons license to be rejected")
+    download.assert_not_called()
