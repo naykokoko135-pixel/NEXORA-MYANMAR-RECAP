@@ -27,7 +27,7 @@ def respond(prompt: str, system: str = "", json_mode: bool = True) -> str:
     seed = int(hashlib.sha1(prompt.encode("utf-8")).hexdigest()[:6], 16) % 900 + 100
     items, total, i = [], 0, 0
     # Script QC requires at least eight distinct narration rows, even for short fixtures.
-    while (total < chars or len(items) < 8) and i < 400:
+    while (total < chars or len(items) < 20) and i < 400:
         en = sents[i % len(sents)][:84].rstrip(" ,;:")
         my = f"စမ်းသပ်ရန် ဇာတ်လမ်းအပိုင်း {str(seed + i).translate(_DIG)} ကို အနှစ်ချုပ်၍ ပြောပြပါမည်။"
         items.append({"my": my, "en": en})
