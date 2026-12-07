@@ -8,6 +8,8 @@ on:
       - "studio/base/script.py"
       - "studio/pipeline.py"
       - "studio/analysis.py"
+      - "studio/video_recap.py"
+      - "studio/base/tts.py"
       - "studio/providers.py"
       - ".github/workflows/studio-live-video-acceptance.yml"
   workflow_dispatch:
@@ -35,6 +37,7 @@ jobs:
       TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
       NEXORA_AI_MOCK: "0"
       NEXORA_LLM_FACTCHECK: "1"
+      PLATFORM: ${{ inputs.platform || 'youtube' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -65,7 +68,7 @@ jobs:
         run: |
           python -m studio.e2e_upload_acceptance \
             --live-ai \
-            --platform "${{ inputs.platform || 'youtube' }}" \
+            --platform "$PLATFORM" \
             --title "Spooky Month - The Wacky Wicked Woods" \
             --category "Cartoon" \
             --country "US" \
@@ -75,11 +78,36 @@ jobs:
       - name: Verify live MP4 audio, video, duration and complete decode
         if: always()
         run: |
-          MP4="$RUNNER_TEMP/nexora-live-video/output/${{ inputs.platform || 'tiktok' }}_recap_e2e.mp4"
-          if test -s "$MP4"; then
-            ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_type,codec_name,width,height -of json "$MP4" | tee "$RUNNER_TEMP/nexora-live-video/output/final_ffprobe.json"
-            ffmpeg -v error -i "$MP4" -f null -
-          fi
+          OUT="$RUNNER_TEMP/nexora-live-video/output"
+          MP4="$OUT/${PLATFORM}_recap_e2e.mp4"
+          REPORT="$OUT/${PLATFORM}_e2e_report.json"
+          test -s "$MP4"
+          test -s "$OUT/narration.mp3"
+          test -s "$OUT/subtitles_my.srt"
+          test -s "$OUT/video_analysis.json"
+          test -s "$OUT/script.json"
+          python - "$REPORT" "$OUT" <<'PY'
+          import json, pathlib, sys
+          report = json.loads(pathlib.Path(sys.argv[1]).read_text("utf-8"))
+          out = pathlib.Path(sys.argv[2])
+          assert report.get("live_ai") is True, "acceptance report is not live-AI mode"
+          voice = report.get("voice") or {}
+          assert voice.get("engine") and voice.get("engine") != "mock", f"real Burmese TTS not proven: {voice}"
+          for name in ("narration.mp3", "subtitles_my.srt", "video_analysis.json", "script.json"):
+              p = out / name
+              assert p.is_file() and p.stat().st_size > 100, f"missing/empty {name}"
+          srt = (out / "subtitles_my.srt").read_text("utf-8")
+          assert "-->" in srt and any("\\u1000" <= ch <= "\\u109f" for ch in srt), "Burmese SRT missing cues or Myanmar Unicode"
+          analysis = json.loads((out / "video_analysis.json").read_text("utf-8"))
+          assert len(analysis.get("scenes") or analysis.get("frames") or []) >= 5, "full-video scene analysis missing"
+          script = json.loads((out / "script.json").read_text("utf-8"))
+          sections = script.get("sections", []) if isinstance(script, dict) else []
+          rows = [row for section in sections for row in section.get("items", [])]
+          assert len(rows) >= 8 and any(row.get("my") for row in rows), "Burmese recap script missing"
+          print(f"PASS: live AI, real TTS ({voice.get('engine')}), Burmese SRT, {len(analysis.get('scenes') or analysis.get('frames') or [])} scenes, {len(rows)} script rows")
+          PY
+          ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_type,codec_name,width,height -of json "$MP4" | tee "$OUT/final_ffprobe.json"
+          ffmpeg -v error -i "$MP4" -f null -
       - uses: actions/upload-artifact@v4
         if: always()
         with:
