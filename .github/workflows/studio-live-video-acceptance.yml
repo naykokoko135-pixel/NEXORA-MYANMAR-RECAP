@@ -97,7 +97,7 @@ jobs:
               p = out / name
               assert p.is_file() and p.stat().st_size > 100, f"missing/empty {name}"
           srt = (out / "subtitles_my.srt").read_text("utf-8")
-          assert "-->" in srt and any("\\u1000" <= ch <= "\\u109f" for ch in srt), "Burmese SRT missing cues or Myanmar Unicode"
+          assert "-->" in srt and any("\u1000" <= ch <= "\u109f" for ch in srt), "Burmese SRT missing cues or Myanmar Unicode"
           analysis = json.loads((out / "video_analysis.json").read_text("utf-8"))
           assert len(analysis.get("scenes") or analysis.get("frames") or []) >= 5, "full-video scene analysis missing"
           script = json.loads((out / "script.json").read_text("utf-8"))
