@@ -165,3 +165,5 @@ def test_commons_unverified_license_never_downloads(tmp_path):
         else:
             raise AssertionError("Expected unverified Commons license to be rejected")
     download.assert_not_called()
+
+
