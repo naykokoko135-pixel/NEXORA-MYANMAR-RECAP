@@ -1,9 +1,8 @@
-"""Route title-matched publicly accessible video downloads.
+"""Route title-matched video downloads only when an explicitly allowed license is verified.
 
-NEXORA does not gate source discovery or downloads by license metadata. The operator
-reviews rights before publication. DRM, paywalls, login walls and access-control
-bypass are not used. Only direct media endpoints with strict host/file validation
-are downloaded; discovery-only providers remain links for manual review.
+DRM, paywalls, login walls and access-control bypass are never used.
+Internet Archive auto-download is restricted to CC0/PDM; Commons permits
+CC0, Public Domain, CC BY and CC BY-SA. Other records remain discovery-only.
 """
 from __future__ import annotations
 
@@ -58,7 +57,7 @@ def _add_leads(target: list[dict], seen: set[str], items, provider: str, limit: 
 
 
 def discover_and_download_public_source(query: str, output_dir: str | Path, alternate_titles: list[str] | None = None) -> tuple[Path, dict, str]:
-    """Search public catalogues and download accessible direct-media files without rights filtering."""
+    """Search public catalogues; download only exact-title sources with an allowed verified license."""
     from clip_source_finder import ClipSourceError, search_licensed_video
     from licensed_video_pipeline import LicensedClipError, choose_matching_source, download_licensed_source
 
@@ -96,12 +95,16 @@ def discover_and_download_public_source(query: str, output_dir: str | Path, alte
 
         archive_sources = search_internet_archive_licensed_video(clean_query, 8, alternate_titles=aliases)
         _add_leads(discovery_results, seen_urls, archive_sources, "Internet Archive")
-        source = next((item for item in archive_sources if item.get("files")), None)
+        source = next((
+            item for item in archive_sources
+            if item.get("files") and item.get("download_enabled") is True
+            and item.get("license_verified") is True
+        ), None)
         if source:
             path = download_internet_archive_source(source, target_dir)
             source["discovery_results"] = discovery_results
-            return path, source, "Internet Archive (public source; rights review required)"
-        failures.append("Internet Archive: Download လုပ်နိုင်သော Public Video ဖိုင် မတွေ့ပါ။")
+            return path, source, "Internet Archive (CC0/Public Domain Mark metadata)"
+        failures.append("Internet Archive: CC0/Public Domain Mark လိုင်စင်အတည်ပြုထားသော Video မတွေ့ပါ။")
     except Exception as exc:
         failures.append("Internet Archive: " + type(exc).__name__)
 
@@ -109,14 +112,18 @@ def discover_and_download_public_source(query: str, output_dir: str | Path, alte
     try:
         sources = search_licensed_video(clean_query, 10, alternate_queries=aliases)
         _add_leads(discovery_results, seen_urls, sources, "Wikimedia Commons")
-        source = choose_matching_source(clean_query, sources, alternate_titles=aliases)
+        eligible_sources = [
+            item for item in sources
+            if item.get("download_enabled") is True and item.get("license_verified") is True
+        ]
+        source = choose_matching_source(clean_query, eligible_sources, alternate_titles=aliases)
         if source:
             suffix = ".webm" if str(source.get("mime", "")).lower() == "video/webm" else ".mp4"
             target = target_dir / ("licensed_source" + suffix)
             path = download_licensed_source(source, target)
             source["discovery_results"] = discovery_results
             return path, source, "Wikimedia Commons"
-        failures.append("Commons: ခေါင်းစဉ်ကိုက်ညီသော တိုက်ရိုက်ရယူနိုင်သည့် Video ဖိုင် မတွေ့ပါ။")
+        failures.append("Commons: ခေါင်းစဉ်ကိုက်ညီပြီး CC0/Public Domain/CC BY/CC BY-SA လိုင်စင်အတည်ပြုထားသော Video မတွေ့ပါ။")
     except (ClipSourceError, LicensedClipError) as exc:
         failures.append("Commons: " + str(exc))
     except Exception as exc:
