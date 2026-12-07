@@ -139,3 +139,20 @@ def test_direct_commons_downloader_rejects_unverified_license_before_network(mon
             tmp_path / "blocked.webm",
             max_bytes=1024,
         )
+
+
+
+def test_commons_preview_rejects_unverified_license_before_network(monkeypatch, tmp_path):
+    import urllib.request
+    import pytest
+    from licensed_video_pipeline import LicensedClipError, render_licensed_preview
+
+    def unexpected_network(*args, **kwargs):
+        raise AssertionError("network must not be reached for an unverified license")
+
+    monkeypatch.setattr(urllib.request, "build_opener", unexpected_network)
+    with pytest.raises(LicensedClipError, match="License URL"):
+        render_licensed_preview(
+            {"license": "CC BY 4.0", "url": "https://upload.wikimedia.org/example.webm"},
+            tmp_path / "blocked.mp4",
+        )
