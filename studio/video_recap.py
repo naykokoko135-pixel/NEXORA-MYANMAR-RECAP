@@ -293,24 +293,80 @@ Return strict JSON only with this schema:
 "audio_notes":"music, effects, spoken language, dialogue audibility and notable audio cues",
 "audio_speech_status":"speech_present|no_intelligible_speech|uncertain"}}
 Use source timestamps in seconds. Include as many meaningful scenes as possible (target 20-40 for this analysis segment), merge only repetitive shots, and cover the full beginning, middle and ending. importance must be integer 1-5."""
-        response = _gemini_request("POST", f"{GEMINI_FILES}/v1beta/models/{model}:generateContent", key, model, what="Full-video understanding", ignore_quota_pause=ignore_quota_pause,
-                                   headers={"x-goog-api-key": key},
-                                   json={"contents": [{"role": "user", "parts": [
-                                       {"text": prompt},
-                                       {"file_data": {"mime_type": mime, "file_uri": file_uri}},
-                                   ]}], "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json", "maxOutputTokens": 8192}},
-                                   timeout=600)
+        def request_analysis(text_prompt, max_tokens):
+            return _gemini_request(
+                "POST", f"{GEMINI_FILES}/v1beta/models/{model}:generateContent", key, model,
+                what="Full-video understanding", ignore_quota_pause=ignore_quota_pause,
+                headers={"x-goog-api-key": key},
+                json={"contents": [{"role": "user", "parts": [
+                    {"text": text_prompt},
+                    {"file_data": {"mime_type": mime, "file_uri": file_uri}},
+                ]}], "generationConfig": {
+                    "temperature": 0.2, "responseMimeType": "application/json",
+                    "maxOutputTokens": max_tokens,
+                }},
+                timeout=600,
+            )
+
+        def parse_analysis(response):
+            try:
+                payload = response.json()
+                candidates = payload.get("candidates") or []
+                candidate = candidates[0] if candidates else {}
+                parts = candidate.get("content", {}).get("parts", [])
+                raw = "".join(x.get("text", "") for x in parts if isinstance(x, dict))
+                raw = raw.strip()
+                if raw.startswith("```"):
+                    raw = re.sub(r"^\\`\\`\\`(?:json)?\\s*", "", raw, flags=re.I)
+                    raw = re.sub(r"\\s*\\`\\`\\`$", "", raw)
+                data = json.loads(raw)
+                scenes = data.get("scenes", []) if isinstance(data, dict) else []
+                if not isinstance(data, dict) or not isinstance(scenes, list) or len(scenes) < 5:
+                    raise ValueError("not enough scene observations")
+                return data
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+                finish = ""
+                try:
+                    finish = str((payload.get("candidates") or [{}])[0].get("finishReason") or "")
+                except Exception:
+                    pass
+                raise VideoSourceError(
+                    f"Gemini scene JSON was empty, truncated or invalid (finish={finish or 'unknown'}); "
+                    "the compact full-video retry is required."
+                ) from exc
+
         try:
-            payload = response.json()
-            candidates = payload.get("candidates") or []
-            parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
-            raw = "".join(x.get("text", "") for x in parts if isinstance(x, dict))
-            data = json.loads(raw)
-        except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
-            raise VideoSourceError("Gemini returned an empty, incomplete or invalid JSON scene analysis; retry the video analysis.") from exc
-        scenes = data.get("scenes", []) if isinstance(data, dict) else []
-        if not isinstance(scenes, list) or len(scenes) < 5:
-            raise VideoSourceError("AI did not return enough chronological scene observations from the full video")
+            response = request_analysis(prompt, 8192)
+            data = parse_analysis(response)
+        except VideoSourceError as first_error:
+            # A long 28-minute source can exceed the first structured response budget.
+            # Reuse the already-uploaded video and ask for a compact but still chronological
+            # scene + original-audio report instead of failing the entire recap job.
+            compact_prompt = f"""Re-analyse the COMPLETE uploaded video for a factual Burmese recap of: {title}.
+Use only visible and audible evidence from this video. Cover beginning, middle and ending in chronological order.
+Identify recurring characters by consistent visible descriptions; never guess names or events.
+Listen to original audio. Include intelligible dialogue with timestamps; mark unclear words [inaudible].
+Return valid JSON only, with exactly these keys:
+{{"title_match":"yes|no|uncertain","title_evidence":"short evidence",
+"overall_summary":"concise chronological summary",
+"characters":[{{"label":"visible identity","role":"supported role","evidence":"visual/audio evidence"}}],
+"scenes":[{{"start":0.0,"end":20.0,"description":"one concise factual sentence","characters":["..."],"actions":["..."],"dialogue":"short paraphrase or empty","setting":"...","mood":"...","importance":1,"certainty":"high|medium|low"}}],
+"audio_transcript":[{{"start":1.2,"end":3.8,"speaker":"known label or unknown","language":"language or unknown","text":"short exact intelligible utterance","kind":"character_dialogue|narration|background_voice","confidence":"high|medium|low"}}],
+"story_sequence":["event 1","event 2"],"recap_style":"action|mystery|romance|drama|horror|comedy|adventure|mixed",
+"visual_medium":"live_action|anime|2d_cartoon|3d_animation|mixed|unknown",
+"audio_notes":"brief notes on speech, music and effects",
+"audio_speech_status":"speech_present|no_intelligible_speech|uncertain"}}
+Provide 12-18 meaningful scenes distributed across the full source, with short descriptions. Do not write long paragraphs.
+Return up to 20 important dialogue utterances only; if no intelligible speech exists, use an empty transcript and explicitly state that in audio_notes.
+All timestamps are source seconds. Never invent missing facts."""
+            try:
+                response = request_analysis(compact_prompt, 16384)
+                data = parse_analysis(response)
+            except VideoSourceError as retry_error:
+                raise VideoSourceError(
+                    "Gemini full-video analysis failed after the compact retry: "
+                    + str(retry_error)
+                ) from first_error
         return data, file_name
     finally:
         if file_name:
