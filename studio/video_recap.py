@@ -218,7 +218,7 @@ def _analyse_entire_video(path, title, meta):
                 raise
         except VideoSourceError as exc:
             last_error = exc
-            if index + 1 >= len(keys) or not any(code in str(exc) for code in ("HTTP 401", "HTTP 403")):
+            if index + 1 >= len(keys) or not any(code in str(exc) for code in ("HTTP 401", "HTTP 403", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504")):
                 raise
     raise last_error or VideoSourceError("No configured Gemini video-analysis key succeeded")
 
