@@ -122,7 +122,7 @@ def probe(path):
 
 
 GEMINI_FILES = "https://generativelanguage.googleapis.com"
-MAX_HTTP_ATTEMPTS = 3
+MAX_HTTP_ATTEMPTS = 5
 
 
 def vision_model() -> str:
@@ -173,7 +173,7 @@ def _gemini_request(method, url, key, model, *, what, ignore_quota_pause=False, 
                 raise providers.QuotaPause(paused["until"], detail[:120])
         last = VideoSourceError(detail)
         opened = resilience.record_failure("gemini", kind, status=status, key_fp=fp, model=model, detail=detail)
-        if kind not in resilience.TRANSIENT_KINDS or opened or attempt == MAX_HTTP_ATTEMPTS - 1:
+        if kind not in resilience.TRANSIENT_KINDS or attempt == MAX_HTTP_ATTEMPTS - 1:
             hint = {"auth": " Check GEMINI_API_KEY (invalid, expired or lacks permission).", "model_missing": " Check NEXORA_VISION_MODEL / the configured Gemini model id."}.get(kind, "")
             raise VideoSourceError(detail + hint)
         resilience.sleep(resilience.backoff_delay(attempt, retry_after))
