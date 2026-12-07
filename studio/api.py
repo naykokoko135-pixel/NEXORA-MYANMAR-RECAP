@@ -338,7 +338,7 @@ async def r_verify(req):
 def _auto_discover_project(platform: str) -> dict:
     """Find a verified non-Indian title and an explicitly reusable full video, then queue its recap.
 
-    Publicly accessible source files are discovered without automated license filtering. The operator reviews rights before publishing. DRM, paywalls, login walls and access-control bypass are never used.
+    Only exact-title source videos with an explicitly allowlisted, verified license are downloaded. Other links remain discovery-only. DRM, paywalls, login walls and access-control bypass are never used.
     """
     used = legacy_state.used_titles() | {legacy_state.norm(r["title"]) for r in db.query("SELECT title FROM projects")}
     from licensed_source_router import discover_and_download_public_source
@@ -402,8 +402,12 @@ def _auto_discover_project(platform: str) -> dict:
                         "license": str(source_meta.get("license") or "Unverified license")[:120],
                         "attribution": attribution, "source_url": source_url,
                         "attribution_required": str(source_meta.get("license") or "").upper().startswith("CC BY"),
-                        "rights_declaration": False, "rights_basis": "operator_review_required",
-                        "license_metadata_verified": False, "rights_verified": False,
+                        "license_url": str(source_meta.get("license_url") or ""),
+                        "license_verified": source_meta.get("license_verified") is True,
+                        "download_enabled": source_meta.get("download_enabled") is True,
+                        "rights_declaration": False, "rights_basis": "verified_license_operator_attribution_review",
+                        "license_metadata_verified": source_meta.get("license_verified") is True,
+                        "rights_verified": False,
                         "source_provider": provider, **probe,
                     }
                     store.write_json_file(pid, "source_video", "source_video.json", record, probe["duration"])
@@ -1038,7 +1042,13 @@ async def p_video_source(req):
         return jr({"ready": False, "durable_storage": object_storage.configured(), "message": "Upload a source video to begin."})
     path = Path(meta.get("path", ""))
     analysis = await th(store.read_json_file, pid, "video_analysis")
+    source_file = store.get_file_by_kind(pid, "source_video_media")
+    download_url = f"/api/files/{source_file['id']}/download" if source_file else None
     return jr({"ready": bool(path.is_file() and core.is_within(path, core.DATA_DIR)),
+               "download_url": download_url, "license_url": meta.get("license_url"),
+               "license_verified": meta.get("license_verified") is True,
+               "license_metadata_verified": meta.get("license_metadata_verified") is True,
+               "source_provider": meta.get("source_provider"), "source_url": meta.get("source_url"),
                "title": meta.get("title"), "filename": meta.get("filename"), "duration": meta.get("duration"),
                "width": meta.get("width"), "height": meta.get("height"), "size": meta.get("size"),
                "license": meta.get("license"), "durable_storage": object_storage.configured(), "analysis_ready": bool(analysis), "recap_style": (analysis or {}).get("recap_style"), "scene_count": len((analysis or {}).get("frames", []))})
