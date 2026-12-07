@@ -2,6 +2,7 @@
 
 Archive metadata is uploader supplied and is not an independent copyright
 warranty. Unknown and other licenses remain discovery-only.
+"""
 from __future__ import annotations
 
 import json
