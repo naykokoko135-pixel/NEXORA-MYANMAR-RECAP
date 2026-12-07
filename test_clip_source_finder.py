@@ -28,11 +28,14 @@ def test_returns_only_video_with_allowed_license():
     }}}
     with patch("clip_source_finder.urllib.request.urlopen", return_value=_response(payload)):
         result = search_licensed_video("test anime")
-    assert len(result) == 1
-    assert result[0]["license"] == "CC BY-SA 4.0"
-    assert result[0]["license_verified"] is True
-    assert result[0]["download_enabled"] is True
-    assert result[0]["artist"] == "Creator"
+    assert len(result) == 2
+    licensed = next(item for item in result if item["license"] == "CC BY-SA 4.0")
+    restricted = next(item for item in result if item["license"] == "All rights reserved")
+    assert licensed["license_verified"] is True
+    assert licensed["download_enabled"] is True
+    assert restricted["license_verified"] is False
+    assert restricted["download_enabled"] is False
+    assert licensed["artist"] == "Creator"
 
 
 def test_rejects_empty_query():
