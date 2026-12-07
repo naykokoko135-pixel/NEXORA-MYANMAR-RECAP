@@ -38,6 +38,30 @@ class Base(unittest.TestCase):
 
 
 class CatalogTests(Base):
+    def test_gemini_four_key_slots_are_loaded_and_deduplicated(self):
+        env = {
+            "GEMINI_API_KEY_1": "account-a-key",
+            "GEMINI_API_KEY_2": "account-b-key",
+            "GEMINI_API_KEY_3": "account-c-key",
+            "GEMINI_API_KEY": "account-d-key",
+        }
+        with mock.patch.dict("os.environ", env, clear=True), mock.patch.object(config, "GEMINI_KEY", ""):
+            self.assertEqual(
+                providers._provider_keys("gemini"),
+                ["account-a-key", "account-b-key", "account-c-key", "account-d-key"],
+            )
+            self.assertEqual(providers.key_status("gemini")["configured_slots"], 4)
+
+    def test_duplicate_gemini_slots_are_used_only_once(self):
+        env = {
+            "GEMINI_API_KEY_1": "same-key",
+            "GEMINI_API_KEY_2": "same-key",
+            "GEMINI_API_KEY_3": "third-key",
+            "GEMINI_API_KEY": "same-key",
+        }
+        with mock.patch.dict("os.environ", env, clear=True), mock.patch.object(config, "GEMINI_KEY", ""):
+            self.assertEqual(providers._provider_keys("gemini"), ["same-key", "third-key"])
+
     def test_all_six_requested_providers_exist_and_need_keys(self):
         for p in ("gemini", "groq", "cloudflare", "openrouter", "deepseek", "cohere"):
             self.assertIn(p, providers.CATALOG)
