@@ -108,7 +108,7 @@ def discover_and_download_public_source(query: str, output_dir: str | Path, alte
     except Exception as exc:
         failures.append("Internet Archive: " + type(exc).__name__)
 
-    # Commons: retain exact-title matching and strict upload-host validation; do not filter by license metadata.
+    # Commons: retain exact-title matching and require verified allowed-license metadata before download.
     try:
         sources = search_licensed_video(clean_query, 10, alternate_queries=aliases)
         _add_leads(discovery_results, seen_urls, sources, "Wikimedia Commons")
