@@ -20,7 +20,8 @@ def test_returns_only_video_with_allowed_license():
         "1": {"title": "File:licensed.webm", "canonicalurl": "https://commons.wikimedia.org/wiki/File:licensed.webm",
               "imageinfo": [{"mime": "video/webm", "url": "https://upload.wikimedia.org/licensed.webm",
                              "size": 123, "extmetadata": {"LicenseShortName": {"value": "CC BY-SA 4.0"},
-                             "UsageTerms": {"value": "Attribution required"}, "Artist": {"value": "Creator"}}}]},
+                             "UsageTerms": {"value": "Attribution required"}, "Artist": {"value": "Creator"},
+                             "LicenseUrl": {"value": "https://creativecommons.org/licenses/by-sa/4.0/"}}}]},
         "2": {"title": "File:restricted.mp4", "imageinfo": [{"mime": "video/mp4", "url": "https://example.com/x",
                              "extmetadata": {"LicenseShortName": {"value": "All rights reserved"}}}]},
         "3": {"title": "File:still.jpg", "imageinfo": [{"mime": "image/jpeg", "url": "https://example.com/y",
@@ -65,7 +66,8 @@ def test_searches_verified_alternate_title_when_primary_has_no_result():
               "imageinfo": [{"mime": "video/webm",
                              "url": "https://upload.wikimedia.org/alias.webm",
                              "size": 456,
-                             "extmetadata": {"LicenseShortName": {"value": "CC BY 4.0"}}}]}
+                             "extmetadata": {"LicenseShortName": {"value": "CC BY 4.0"},
+                                             "LicenseUrl": {"value": "https://creativecommons.org/licenses/by/4.0/"}}}]}
     }}})
     with patch("clip_source_finder.urllib.request.urlopen", side_effect=[primary, alias]) as mocked:
         result = search_licensed_video("Frieren: Beyond Journey's End", alternate_queries=["Sousou no Frieren"])
@@ -84,6 +86,8 @@ def test_nc_nd_unknown_and_missing_license_are_never_download_enabled():
         ("GNU Free Documentation License", "https://www.gnu.org/licenses/fdl-1.3.html"),
         ("All rights reserved", ""),
         ("", ""),
+        ("CC BY 4.0", ""),
+        ("CC BY-SA 4.0", "https://creativecommons.org/licenses/by/4.0/"),
     ):
         payload = {"query": {"pages": {
             "1": {"title": "File:restricted.webm",
