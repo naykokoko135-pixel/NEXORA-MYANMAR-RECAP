@@ -33,3 +33,43 @@ def test_pipeline_does_not_replace_missing_timestamps_with_summary_text():
         "scenes": [],
         "story_notes": "A long prose summary must not become fake timestamped scenes.",
     }) == []
+
+
+def test_write_section_retries_malformed_json_with_compact_prompt(monkeypatch):
+    responses = iter([
+        "This is not JSON at all",
+        '[{"my":"သူက အိမ်ထဲသို့ ဝင်လာသည်။","en":"He enters the house."}]',
+    ])
+    prompts = []
+
+    def fake_llm(prompt, system="", json_mode=True):
+        prompts.append(prompt)
+        return next(responses)
+
+    monkeypatch.setattr(script, "LLM_HOOK", fake_llm)
+    rows = script.write_section(
+        "Test animation", "Opening scene",
+        '[{"time":"0-10s","description":"A person enters a house"}]',
+        "story", 500, "", "youtube",
+    )
+    assert len(prompts) == 2
+    assert "compact JSON array" in prompts[1]
+    assert rows == [{"my": "သူက အိမ်ထဲသို့ ဝင်လာသည်။", "en": "He enters the house."}]
+
+
+def test_write_section_fails_closed_after_two_invalid_json_responses(monkeypatch):
+    calls = []
+
+    def fake_llm(prompt, system="", json_mode=True):
+        calls.append(prompt)
+        return "not json"
+
+    monkeypatch.setattr(script, "LLM_HOOK", fake_llm)
+    import pytest
+    with pytest.raises(ValueError, match="invalid on both"):
+        script.write_section(
+            "Test animation", "Opening scene",
+            '[{"time":"0-10s","description":"A person enters a house"}]',
+            "story", 500, "", "youtube",
+        )
+    assert len(calls) == 2
