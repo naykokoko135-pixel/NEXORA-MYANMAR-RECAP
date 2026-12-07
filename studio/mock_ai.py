@@ -12,7 +12,7 @@ _DIG = str.maketrans("0123456789", "၀၁၂၃၄၅၆၇၈၉")
 
 
 def _src(prompt: str) -> str:
-    m = re.search(r"SOURCE:\n(.*?)(?:\n\s*\nPrevious section|\n\s*\nWrite about|\Z)", prompt, re.S)
+    m = re.search(r"SOURCE(?:[^\\n]*)?:\\n(.*?)(?:\\n\\s*\\nPrevious section|\\n\\s*\\nWrite about|\\Z)", prompt, re.S)
     return m.group(1) if m else prompt
 
 
