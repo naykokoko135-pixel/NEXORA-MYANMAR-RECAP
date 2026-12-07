@@ -10,16 +10,35 @@ import re
 API = "https://commons.wikimedia.org/w/api.php"
 LICENSE_PATTERN = re.compile(r"^(?:CC0(?:\s|$)|CC BY(?:-SA)?(?:\s|$)|Public domain$)", re.IGNORECASE)
 
+ALLOWED_LICENSE_URLS = {
+    "https://creativecommons.org/publicdomain/zero/1.0/",
+    "http://creativecommons.org/publicdomain/zero/1.0/",
+    "https://creativecommons.org/publicdomain/mark/1.0/",
+    "http://creativecommons.org/publicdomain/mark/1.0/",
+}
+for _family in ("by", "by-sa"):
+    for _version in ("1.0", "2.0", "2.5", "3.0", "4.0"):
+        ALLOWED_LICENSE_URLS.add(f"https://creativecommons.org/licenses/{_family}/{_version}/")
+        ALLOWED_LICENSE_URLS.add(f"http://creativecommons.org/licenses/{_family}/{_version}/")
+
+
+def _license_is_allowed(short_name: str, license_url: str) -> bool:
+    short = " ".join(str(short_name or "").split()).casefold()
+    url = str(license_url or "").strip().rstrip("/") + ("/" if license_url else "")
+    if url in ALLOWED_LICENSE_URLS:
+        return True
+    # Some Commons public-domain records expose a short name but no LicenseUrl.
+    if short in {"public domain", "cc0"}:
+        return True
+    return bool(LICENSE_PATTERN.fullmatch(str(short_name or "").strip()))
+
 
 class ClipSourceError(ValueError):
     """Raised when licensed clip discovery fails."""
 
 
 def search_licensed_video(query: str, limit: int = 8, alternate_queries: list[str] | None = None) -> list[dict]:
-    """Search Commons using the requested title and verified metadata aliases.
-
-    Rights metadata is retained for operator review and does not filter discovery.
-    """
+    """Search Commons and mark only explicitly permitted licenses download-enabled."""
     queries = []
     for raw in [query, *(alternate_queries or [])]:
         clean = " ".join(str(raw or "").split())
@@ -67,6 +86,8 @@ def search_licensed_video(query: str, limit: int = 8, alternate_queries: list[st
             meta = info.get("extmetadata") or {}
             license_name = str((meta.get("LicenseShortName") or {}).get("value", "")).strip()
             usage_terms = str((meta.get("UsageTerms") or {}).get("value", "")).strip()
+            license_url = str((meta.get("LicenseUrl") or {}).get("value", "")).strip()
+            license_verified = _license_is_allowed(license_name, license_url)
             results_by_title[title] = {
                 "title": title,
                 "url": info.get("url", ""),
@@ -75,6 +96,9 @@ def search_licensed_video(query: str, limit: int = 8, alternate_queries: list[st
                     urllib.parse.quote(title.replace(" ", "_"))
                 ),
                 "license": license_name,
+                "license_url": license_url,
+                "license_verified": license_verified,
+                "download_enabled": license_verified,
                 "usage_terms": usage_terms,
                 "artist": str((meta.get("Artist") or {}).get("value", "Unknown")).strip(),
                 "attribution": str((meta.get("Attribution") or {}).get("value", "")).strip(),
