@@ -25,6 +25,8 @@ class InternetArchivePipelineTests(unittest.TestCase):
             source = {
                 "identifier": "../not-safe",
                 "license_uri": "https://creativecommons.org/publicdomain/mark/1.0/",
+                "license_verified": True,
+                "download_enabled": True,
                 "files": [{"name": "open-film.mp4", "size": 1000}],
             }
             with self.assertRaises(InternetArchiveRenderError):
@@ -67,3 +69,14 @@ class InternetArchivePipelineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_rejects_cc0_uri_without_explicit_gate_flags(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = {
+                "identifier": "open-film-123",
+                "license_uri": "https://creativecommons.org/publicdomain/zero/1.0/",
+                "files": [{"name": "open-film.mp4", "size": 1000}],
+            }
+            with self.assertRaises(InternetArchiveRenderError):
+                download_internet_archive_source(source, temp)
