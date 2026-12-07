@@ -50,6 +50,8 @@ class InternetArchivePipelineTests(unittest.TestCase):
             source = {
                 "identifier": "open-film-123",
                 "license_uri": "https://creativecommons.org/publicdomain/mark/1.0/",
+                "license_verified": True,
+                "download_enabled": True,
                 "files": [{"name": r"..\\escape.mp4", "size": 1000}],
             }
             with self.assertRaises(InternetArchiveRenderError):
