@@ -66,7 +66,7 @@ class SourceUploadTests(ApiBase):
         st = await (await self.client.get(f"/api/projects/{self.pid}/video-source")).json()
         self.assertTrue(st["ready"])
         self.assertTrue(st["download_url"])
-        downloaded = await self.client.get("/api" + st["download_url"])
+        downloaded = await self.client.get(st["download_url"])
         self.assertEqual(downloaded.status, 200)
         self.assertEqual(await downloaded.read(), self.good)
 
