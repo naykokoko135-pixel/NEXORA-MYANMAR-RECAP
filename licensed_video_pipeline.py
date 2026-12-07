@@ -16,6 +16,19 @@ ALLOWED_PREVIEW_HOSTS = {ALLOWED_HOST, "raw.githubusercontent.com"}
 MAX_DOWNLOAD_ATTEMPTS = 8
 MAX_RETRY_WAIT_SECONDS = 600
 
+# Mirrors the exact Commons license URI allowlist used by clip_source_finder.
+ALLOWED_COMMONS_LICENSE_URLS = {
+    f"{scheme}://creativecommons.org/publicdomain/{family}/1.0/"
+    for scheme in ("http", "https")
+    for family in ("zero", "mark")
+}
+for _scheme in ("http", "https"):
+    for _family in ("by", "by-sa"):
+        for _version in ("1.0", "2.0", "2.5", "3.0", "4.0"):
+            ALLOWED_COMMONS_LICENSE_URLS.add(
+                f"{_scheme}://creativecommons.org/licenses/{_family}/{_version}/"
+            )
+
 
 def retry_delay_seconds(attempt: int, retry_after: str | None = None) -> float:
     """Exponential retry delay, honoring numeric or HTTP-date Retry-After values."""
@@ -127,6 +140,15 @@ def download_licensed_source(source: dict, output_path: str | Path, max_bytes: i
     from urllib.request import Request, HTTPRedirectHandler, build_opener
     import time
 
+    license_url = str(source.get("license_url") or "").strip()
+    if (
+        license_url not in ALLOWED_COMMONS_LICENSE_URLS
+        or source.get("license_verified") is not True
+        or source.get("download_enabled") is not True
+    ):
+        raise LicensedClipError(
+            "Commons Auto-download ကို ခွင့်ပြုထားသော License URL နှင့် အတည်ပြုထားသော metadata ပါမှသာ ခွင့်ပြုပါတယ်။"
+        )
     parsed = urlparse(str(source.get("url", "")))
     if parsed.scheme != "https" or parsed.hostname != ALLOWED_HOST or parsed.username or parsed.password:
         raise LicensedClipError("Wikimedia Commons တရားဝင် upload host မဟုတ်ပါ။")
