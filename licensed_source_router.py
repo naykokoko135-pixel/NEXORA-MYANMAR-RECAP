@@ -88,7 +88,7 @@ def discover_and_download_public_source(query: str, output_dir: str | Path, alte
     except Exception as exc:
         failures.append("Google Search: " + type(exc).__name__)
 
-    # Internet Archive / Prelinger: download accessible direct media regardless of license metadata.
+    # Internet Archive: only CC0/Public Domain Mark metadata grants automatic download.
     try:
         from internet_archive_video_finder import search_internet_archive_licensed_video
         from internet_archive_pipeline import download_internet_archive_source
