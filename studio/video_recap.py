@@ -136,7 +136,7 @@ def _gemini_key() -> str:
     return providers.key_for("gemini")
 
 
-def _gemini_request(method, url, key, model, *, what, **kw):
+def _gemini_request(method, url, key, model, *, what, ignore_quota_pause=False, **kw):
     """One Gemini HTTP call with the same rules as the text router: breaker check, bounded jittered retries, quota pause, no secrets in errors."""
     from . import providers, quota
     fp = resilience.fingerprint(key)
@@ -145,7 +145,7 @@ def _gemini_request(method, url, key, model, *, what, **kw):
         raise VideoSourceError(f"Gemini is suspended ({c['kind']}: {c.get('reason', '')[:120]}); no request was sent. "
                                + ("Replace the rejected GEMINI_API_KEY." if c["kind"] == "auth" else "Check NEXORA_VISION_MODEL." if c["kind"] == "model_missing" else "Retry later."))
     p = quota.get_pause("gemini")
-    if p:
+    if p and not ignore_quota_pause:
         raise providers.QuotaPause(p["until"], "Video analysis; no request was sent.")
     last = None
     for attempt in range(MAX_HTTP_ATTEMPTS):
@@ -198,12 +198,33 @@ def _mock_analysis(meta, title):
 
 
 def _analyse_entire_video(path, title, meta):
-    """Upload the complete source video to Gemini Files and ask a multimodal model to inspect its visuals and audio."""
+    """Try configured Gemini video keys in order; a quota-limited key must not block the next configured key."""
     if os.getenv("NEXORA_AI_MOCK") == "1" and not os.getenv("RENDER"):
         return _mock_analysis(meta, title), "mock"
-    key = _gemini_key()
-    if not key:
+    from . import providers
+
+    keys = providers._provider_keys("gemini")
+    if not keys:
         raise VideoSourceError("Full-video analysis needs GEMINI_API_KEY; add it in Render environment settings")
+    last_error = None
+    for index, key in enumerate(keys):
+        try:
+            return _analyse_entire_video_with_key(
+                path, title, meta, key, ignore_quota_pause=(index > 0)
+            )
+        except providers.QuotaPause as exc:
+            last_error = exc
+            if index + 1 >= len(keys):
+                raise
+        except VideoSourceError as exc:
+            last_error = exc
+            if index + 1 >= len(keys) or not any(code in str(exc) for code in ("HTTP 401", "HTTP 403")):
+                raise
+    raise last_error or VideoSourceError("No configured Gemini video-analysis key succeeded")
+
+
+def _analyse_entire_video_with_key(path, title, meta, key, *, ignore_quota_pause=False):
+    """Upload, analyse and clean up the complete source video using one consistent Gemini key."""
     model = vision_model()
     p = Path(path)
     file_name, deleted = None, False
@@ -220,13 +241,13 @@ def _analyse_entire_video(path, title, meta):
         "Content-Type": "application/json",
     }
     try:
-        start = _gemini_request("POST", f"{GEMINI_FILES}/upload/v1beta/files", key, model, what="Gemini video upload initialisation",
+        start = _gemini_request("POST", f"{GEMINI_FILES}/upload/v1beta/files", key, model, what="Gemini video upload initialisation", ignore_quota_pause=ignore_quota_pause,
                                 headers=headers, json={"file": {"display_name": f"NEXORA-{title[:60]}"}}, timeout=60)
         upload_url = start.headers.get("X-Goog-Upload-URL")
         if not upload_url:
             raise VideoSourceError("Gemini did not return a resumable upload URL")
         with p.open("rb") as stream:
-            uploaded = _gemini_request("POST", upload_url, key, model, what="Gemini video upload",
+            uploaded = _gemini_request("POST", upload_url, key, model, what="Gemini video upload", ignore_quota_pause=ignore_quota_pause,
                                        headers={"X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize"}, data=stream, timeout=(30, 1200))
         try:
             payload_u = uploaded.json()
@@ -239,7 +260,7 @@ def _analyse_entire_video(path, title, meta):
         # Gemini processes uploaded video asynchronously before it can be used as model input.
         active = False
         for _ in range(180):
-            status = _gemini_request("GET", f"{GEMINI_FILES}/v1beta/{file_name}", key, model, what="Gemini video processing status",
+            status = _gemini_request("GET", f"{GEMINI_FILES}/v1beta/{file_name}", key, model, what="Gemini video processing status", ignore_quota_pause=ignore_quota_pause,
                                      headers={"x-goog-api-key": key}, timeout=30)
             try:
                 state = status.json().get("state", "")
@@ -272,7 +293,7 @@ Return strict JSON only with this schema:
 "audio_notes":"music, effects, spoken language, dialogue audibility and notable audio cues",
 "audio_speech_status":"speech_present|no_intelligible_speech|uncertain"}}
 Use source timestamps in seconds. Include as many meaningful scenes as possible (target 20-40 for this analysis segment), merge only repetitive shots, and cover the full beginning, middle and ending. importance must be integer 1-5."""
-        response = _gemini_request("POST", f"{GEMINI_FILES}/v1beta/models/{model}:generateContent", key, model, what="Full-video understanding",
+        response = _gemini_request("POST", f"{GEMINI_FILES}/v1beta/models/{model}:generateContent", key, model, what="Full-video understanding", ignore_quota_pause=ignore_quota_pause,
                                    headers={"x-goog-api-key": key},
                                    json={"contents": [{"role": "user", "parts": [
                                        {"text": prompt},
