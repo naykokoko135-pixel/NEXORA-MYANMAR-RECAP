@@ -1,9 +1,7 @@
-"""Discover Internet Archive moving footage with public source discovery without automated license filtering.
+"""Discover Internet Archive footage; auto-download only explicit CC0/PDM records.
 
 Archive metadata is uploader supplied and is not an independent copyright
-warranty. Only exact-title CC0/Public Domain Mark files are download-enabled;
-CC BY/CC BY-SA remain metadata leads for human rights review.
-"""
+warranty. Unknown and other licenses remain discovery-only.
 from __future__ import annotations
 
 import json
@@ -17,14 +15,6 @@ METADATA_URL = "https://archive.org/metadata/"
 MAX_FILE_BYTES = 1024 * 1024 * 1024
 
 ALLOWED_LICENSES = {
-    f"https://creativecommons.org/licenses/{family}/{version}/"
-    for family in ("by", "by-sa")
-    for version in ("1.0", "2.0", "2.5", "3.0", "4.0")
-} | {
-    f"http://creativecommons.org/licenses/{family}/{version}/"
-    for family in ("by", "by-sa")
-    for version in ("1.0", "2.0", "2.5", "3.0", "4.0")
-} | {
     "https://creativecommons.org/publicdomain/zero/1.0/",
     "http://creativecommons.org/publicdomain/zero/1.0/",
     "https://creativecommons.org/publicdomain/mark/1.0/",
@@ -47,8 +37,13 @@ def _license_label(uri: str) -> str:
         return "CC0"
     if "publicdomain/mark" in uri:
         return "Public Domain Mark"
-    family, version = uri.rstrip("/").split("/")[-2:]
-    return f"CC BY{'-SA' if family == 'by-sa' else ''} {version}"
+    if "creativecommons.org/licenses/" in uri:
+        parts = uri.rstrip("/").split("/")
+        if len(parts) >= 2:
+            family, version = parts[-2:]
+            if family in {"by", "by-sa"}:
+                return f"CC BY{'-SA' if family == 'by-sa' else ''} {version}"
+    return "Unknown / unverified"
 
 
 def _duration_seconds(value) -> float | None:
@@ -193,18 +188,14 @@ def search_internet_archive_licensed_video(query: str, limit: int = 6, alternate
             "year": str(metadata.get("year") or metadata.get("date") or ""),
             "runtime_seconds": _duration_seconds(metadata.get("runtime")),
             "files": files[:3],
-            "download_enabled": True,  # operator reviews rights; no automated license gate
-            "legacy_download_enabled": license_uri in {
-                "https://creativecommons.org/publicdomain/mark/1.0/",
-                "http://creativecommons.org/publicdomain/mark/1.0/",
-                "https://creativecommons.org/publicdomain/zero/1.0/",
-                "http://creativecommons.org/publicdomain/zero/1.0/",
-            },
+            "license_verified": license_uri in ALLOWED_LICENSES,
+            "download_enabled": license_uri in ALLOWED_LICENSES,
             "reuse_ready": False,
             "rights_review_required": True,
             "notice": (
                 "လိုင်စင်သည် uploader ထည့်သွင်းထားသော metadata ဖြစ်ပြီး Internet Archive က "
-                "copyright အခြေအနေကို အာမမခံပါ။ Original uploader/rights ကို လူကိုယ်တိုင်စစ်ဆေးပြီးမှသာ အသုံးပြုပါ။"
+                "copyright အခြေအနေကို အာမမခံပါ။ CC0/PDM metadata သာ auto-download ခွင့်ရှိပြီး၊ "
+                "အခြား/မသိရသော လိုင်စင်များကို discovery-only အဖြစ်ထားပါ။"
             ),
         })
     return results
