@@ -402,7 +402,7 @@ def _auto_discover_project(platform: str) -> dict:
                         "license": str(source_meta.get("license") or "Unverified license")[:120],
                         "attribution": attribution, "source_url": source_url,
                         "attribution_required": str(source_meta.get("license") or "").upper().startswith("CC BY"),
-                        "license_url": str(source_meta.get("license_url") or ""),
+                        "license_url": str(source_meta.get("license_url") or source_meta.get("license_uri") or ""),
                         "license_verified": source_meta.get("license_verified") is True,
                         "download_enabled": source_meta.get("download_enabled") is True,
                         "rights_declaration": False, "rights_basis": "verified_license_operator_attribution_review",
