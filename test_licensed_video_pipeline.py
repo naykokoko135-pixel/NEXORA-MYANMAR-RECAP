@@ -34,7 +34,7 @@ def test_narrated_renderer_rejects_non_reusable_license_before_network():
 
     with pytest.raises(LicensedClipError):
         render_licensed_narrated_preview(
-            {"license": "CC BY-NC 4.0", "url": "https://upload.wikimedia.org/example.webm"},
+            {"license": "CC BY-NC 4.0", "license_url": "https://creativecommons.org/licenses/by-nc/4.0/", "license_verified": False, "download_enabled": False, "url": "https://upload.wikimedia.org/example.webm"},
             b"fake-mp3",
             "1\\n00:00:00,000 --> 00:00:01,000\\nမင်္ဂလာပါ\\n",
             "unused.mp4",
@@ -48,7 +48,7 @@ def test_narrated_renderer_rejects_invalid_srt_before_network():
 
     with pytest.raises(LicensedClipError):
         render_licensed_narrated_preview(
-            {"license": "CC BY 4.0", "url": "https://upload.wikimedia.org/example.webm"},
+            {"license": "CC BY 4.0", "license_url": "https://creativecommons.org/licenses/by/4.0/", "license_verified": True, "download_enabled": True, "url": "https://upload.wikimedia.org/example.webm"},
             b"fake-mp3",
             "caption without timestamps",
             "unused.mp4",
