@@ -17,8 +17,8 @@ def test_gemini_503_retries_even_if_breaker_opens_mid_request():
         patch("studio.video_recap.resilience.record_failure", return_value={"kind": "server"}),
         patch("studio.video_recap.resilience.sleep"),
         patch("studio.quota.get_pause", return_value=None),
-        patch("studio.video_recap.providers._classify", return_value="server"),
-        patch("studio.video_recap.providers._redact", return_value="temporary server overload"),
+        patch("studio.providers._classify", return_value="server"),
+        patch("studio.providers._redact", return_value="temporary server overload"),
         patch("studio.video_recap.requests.request", return_value=Response()) as request,
     ):
         with pytest.raises(VideoSourceError, match="HTTP 503"):
@@ -35,8 +35,6 @@ def test_gemini_503_retries_even_if_breaker_opens_mid_request():
 
 
 def test_gemini_503_uses_next_configured_key():
-    from unittest.mock import call
-
     with (
         patch("studio.providers._provider_keys", return_value=["key-one", "key-two"]),
         patch(
