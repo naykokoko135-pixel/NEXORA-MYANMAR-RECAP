@@ -149,6 +149,25 @@ def source_view(src: dict, platform: str, source_id: str = "") -> dict:
             "checks": checks, "source_id": source_id}
 
 
+def _analysis_story_scenes(analysis: dict) -> list[dict]:
+    """Return timestamped observations from either supported analysis schema.
+
+    video_recap.analyse() persists normalized observations under frames;
+    Gemini's raw response uses scenes. Accept both without falling back to
+    prose summaries when timestamped observations are available.
+    """
+    if not isinstance(analysis, dict):
+        return []
+    for key in ("frames", "scenes"):
+        value = analysis.get(key)
+        if isinstance(value, list):
+            rows = [row for row in value if isinstance(row, dict) and
+                    str(row.get("description") or row.get("summary") or row.get("dialogue") or "").strip()]
+            if rows:
+                return rows
+    return []
+
+
 def stage_research(ctx: Ctx):
     if video_recap.upload_in_progress(ctx.pid):
         raise StagePause(time.time() + 3, "Waiting for the source-video upload to finish", kind="wait")
@@ -229,7 +248,7 @@ def stage_research(ctx: Ctx):
     src["video_characters"] = analysis.get("characters", [])
     src["video_story_sequence"] = analysis.get("story_sequence", [])
     # Keep the timestamped scene objects as the primary script evidence; story_sequence strings are only summaries.
-    src["video_frames"] = analysis.get("scenes", [])
+    src["video_frames"] = _analysis_story_scenes(analysis)
     if not src.get("intro"):
         src["intro"] = analysis.get("overall_summary", "")
     existing_sources = src.get("sources") if isinstance(src.get("sources"), list) else []
@@ -242,7 +261,7 @@ def stage_research(ctx: Ctx):
     src["source_refs"] = view["sources"]
     store.set_research(ctx.pid, src)
     store.write_json_file(ctx.pid, "source", "source.json", {k: v for k, v in view.items()} | {"fetched": time.time()})
-    ctx.log(f"Verified from full video: {src['title']} ({src.get('year')}) [{src.get('category')}] — {len(analysis.get('frames', []))} timestamped scenes; style={src['recap_style']}")
+    ctx.log(f"Verified from full video: {src['title']} ({src.get('year')}) [{src.get('category')}] — {len(_analysis_story_scenes(analysis))} timestamped scenes; style={src['recap_style']}")
     ctx.progress(1.0, "full-video analysis verified")
 
 
