@@ -446,11 +446,24 @@ def stage_voice(ctx: Ctx):
                 break
             save_script(ctx.pid, sections, provider=doc.get("provider"), edited=doc.get("edited", False))
         else:
-            while dur > P["max"] * 60 and len(sections) > 3:
-                sections.pop(-2)
-                dur -= 60  # rough; real duration is re-measured on the next loop
+            # Trim narration rows, not only section objects: short-source E2E and
+            # compact scripts often contain a single section with many sentences.
+            total_items = sum(len(section.get("items", [])) for section in sections)
+            keep_items = max(8, int(total_items * (P["max"] * 60 / max(dur, 1.0)) * 0.92))
+            while total_items > keep_items:
+                candidates = [
+                    (len(section.get("items", [])), index)
+                    for index, section in enumerate(sections)
+                    if len(section.get("items", [])) > 1
+                ]
+                if not candidates:
+                    break
+                _, section_index = max(candidates)
+                items = sections[section_index]["items"]
+                items.pop(len(items) // 2)
+                total_items -= 1
             save_script(ctx.pid, sections, provider=doc.get("provider"), edited=doc.get("edited", False))
-            ctx.log("Narration longer than the platform maximum; trimmed middle sections and re-synthesizing")
+            ctx.log(f"Narration longer than the platform maximum; trimmed middle narration rows to {total_items} and re-synthesizing")
     output_min = P.get("output_min", P["min"])
     if not res or not (output_min * 60 <= res["duration"] <= P["max"] * 60):
         got = f"{res['duration'] / 60:.1f} min" if res else "none"
