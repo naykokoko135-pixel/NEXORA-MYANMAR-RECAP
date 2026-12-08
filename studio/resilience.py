@@ -154,7 +154,7 @@ def record_success(provider: str, model: str = "", key_fp: str = ""):
 
 
 def record_failure(provider: str, kind: str, status: int = 0, key_fp: str = "", model: str = "", detail: str = "",
-                   per_key: bool = False) -> dict | None:
+                   per_key: bool = False, trip: bool = False) -> dict | None:
     """Update breaker state after a failed request. Returns the open record when this failure opened the circuit."""
     if kind not in ("auth", "model_missing") and kind not in TRANSIENT_KINDS:
         return None  # quota has its own pause; bad_request is request-specific
@@ -173,8 +173,8 @@ def record_failure(provider: str, kind: str, status: int = 0, key_fp: str = "", 
             e["failures"] = int(e.get("failures", 0)) + 1
             e["reason"] = (detail or "")[:200]
             opened = None
-            if e["failures"] >= TRANSIENT_THRESHOLD:
-                secs = min(TRANSIENT_CAP_S, TRANSIENT_BASE_S * (2 ** int(e.get("trips", 0))))
+            if trip or e["failures"] >= TRANSIENT_THRESHOLD:  # trip: one failure that was too expensive to repeat
+                secs = TRANSIENT_CAP_S if trip else min(TRANSIENT_CAP_S, TRANSIENT_BASE_S * (2 ** int(e.get("trips", 0))))
                 opened = _open(d, model_slot, kind, secs, scope_fp, model, detail)
         _save(d)
         return opened

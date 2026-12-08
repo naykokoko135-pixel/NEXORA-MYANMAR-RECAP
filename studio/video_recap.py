@@ -187,6 +187,11 @@ def _quota_pause(fp: str, model: str) -> dict | None:
     return quota.pair_pause(fp, model)
 
 
+def _log():
+    from . import core
+    return core.log
+
+
 def _gemini_request(method, url, key, model, *, what, ignore_quota_pause=False, attempts=None, retry_timeouts=True, **kw):
     """One Gemini HTTP call with the same rules as the text router: breaker check, bounded jittered retries, quota pause, no secrets in errors."""
     from . import providers, quota
@@ -201,6 +206,7 @@ def _gemini_request(method, url, key, model, *, what, ignore_quota_pause=False, 
     last = None
     attempts = attempts or MAX_HTTP_ATTEMPTS
     for attempt in range(attempts):
+        started = time.monotonic()
         if attempt and hasattr(kw.get("data"), "seek"):
             kw["data"].seek(0)  # the failed attempt consumed the stream; without this the retry uploads 0 bytes
         try:
@@ -225,12 +231,16 @@ def _gemini_request(method, url, key, model, *, what, ignore_quota_pause=False, 
             except (TypeError, ValueError, AttributeError):
                 retry_after = None
             if kind == "quota":
+                _log().warning("%s: %s key %s quota (HTTP %s)", what, model, fp[:4], r.status_code)
                 paused = quota.pause_pair(fp, model, text, retry_after, models=vision_models(), key_wide=model == FILES_SCOPE,
                                           fps=[resilience.fingerprint(k) for k in providers._provider_keys("gemini")])
                 quota_id = re.search(r'"quotaId"\s*:\s*"([\w-]{1,100})"', r.text)
                 raise providers.QuotaPause(paused["until"], f"{detail[:120]} [{model}; {quota_id.group(1) if quota_id else 'quota id not reported'}]")
         last = VideoSourceError(detail)
-        opened = resilience.record_failure("gemini", kind, status=status, key_fp=fp, model=model, detail=detail, per_key=True)
+        _log().warning("%s: %s key %s %s (HTTP %s) after %.0fs, attempt %d/%d", what, model, fp[:4], kind, status or "-",
+                       time.monotonic() - started, attempt + 1, attempts)
+        resilience.record_failure("gemini", kind, status=status, key_fp=fp, model=model, detail=detail, per_key=True,
+                                  trip=kind == "timeout" and not retry_timeouts)
         if kind not in resilience.TRANSIENT_KINDS or attempt == attempts - 1 or (kind == "timeout" and not retry_timeouts):
             hint = {"auth": " Check GEMINI_API_KEY (invalid, expired or lacks permission).", "model_missing": " Check NEXORA_VISION_MODEL / the configured Gemini model id."}.get(kind, "")
             raise VideoSourceError(detail + hint)
@@ -674,6 +684,7 @@ def analyse(path, title, workdir):
     used_mock_analysis = False
     all_analysis_models = []
     remote_deleted = True
+    segment_media = []
     source_sha = _file_sha256(path)
     checkpoints = []
     for index, (chunk_path, nominal_start, actual_start, nominal_end, chunk_meta) in enumerate(chunks):
@@ -689,6 +700,8 @@ def analyse(path, title, workdir):
                 else:
                     _save_checkpoint(checkpoint, identity, data)
             remote_deleted = remote_deleted and data.get("remote_file_deleted", True) is not False
+            segment_media.append(_normalise_medium(data.get("visual_medium")))
+            _log().info("video segment %d/%d analysed by %s: medium=%s", index + 1, len(chunks), data.get("analysis_model", "?"), segment_media[-1])
             if data.get("analysis_model"):
                 all_analysis_models.append(str(data["analysis_model"]))
         finally:
@@ -813,7 +826,7 @@ def analyse(path, title, workdir):
             "title_match": str(data.get("title_match", "uncertain"))[:20],
             "title_evidence": str(data.get("title_evidence", ""))[:2000],
             "audio_notes": str(data.get("audio_notes", ""))[:2400], "audio_transcript": data.get("audio_transcript", [])[:500], "remote_file_deleted": remote_deleted,
-            "analysis_segments": len(chunks),
+            "analysis_segments": len(chunks), "segment_media": segment_media,
             "analysis_model": ", ".join(dict.fromkeys(all_analysis_models)) if all_analysis_models else ("mock" if used_mock_analysis else "unknown"),
             "analysis_method": "mock (not AI-verified)" if used_mock_analysis else "Gemini full-video multimodal visual and audio analysis"}
 

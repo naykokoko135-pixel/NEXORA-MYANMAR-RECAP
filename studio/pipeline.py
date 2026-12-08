@@ -111,7 +111,9 @@ def validate_source(src: dict, platform: str) -> list[dict]:
     if src.get("video_analysis_ready") and src.get("visual_medium") not in ("live_action", "anime", "2d_cartoon", "3d_animation"):
         checks.append({"name": "verified visual medium", "ok": False, "detail": src.get("visual_medium") or "AI could not classify the source video"})
     if src.get("visual_medium") == "mixed":
-        checks.append({"name": "single consistent visual medium", "ok": False, "detail": "the uploaded video mixes live-action and animation; choose a matching single-medium category"})
+        checks.append({"name": "single consistent visual medium", "ok": False, "detail": "parts of the video were classified as different media"
+                       + (f" (segments in order: {', '.join(src['segment_media'])})" if src.get("segment_media") else "")
+                       + "; choose a matching single-medium category"})
     if cat in ("3D Animation", "Cartoon", "Anime", "Donghua"):
         checks.append({"name": "animated work (not live-action)", "ok": animated, "detail": src.get("visual_medium") or ("genre/catalog says animation" if animated else "no animation evidence")})
     if cat == "3D Animation":
@@ -242,6 +244,7 @@ def stage_research(ctx: Ctx):
         ctx.log("The video title could not be independently identified; continuing based on your title", "warn")
     src["recap_style"] = analysis.get("recap_style", "mixed")
     src["visual_medium"] = analysis.get("visual_medium", "unknown")
+    src["segment_media"] = analysis.get("segment_media", [])
     src["video_summary"] = str(analysis.get("overall_summary", ""))[:2500]
     src["video_audio_notes"] = str(analysis.get("audio_notes", ""))[:2400]
     src["video_audio_transcript"] = analysis.get("audio_transcript", [])

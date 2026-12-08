@@ -315,3 +315,26 @@ class ReviewFindingTests(Base):
                 voice._synth_all("clone", [{"my": "မင်္ဂလာပါ"}], "v", {"sample_path": str(sample)}, "+0%", "+0Hz",
                                  core.work_dir(1), print, lambda f: None, lambda: None, 1)
         self.assertEqual(made, [b"first voice", b"second voice"])
+
+
+class SlowModelTests(Base):
+    def test_a_timed_out_model_is_not_waited_for_again_on_the_next_segment(self):
+        def generate(m, k):
+            if m == M38:
+                raise requests.Timeout()
+            return reply(200, GOOD)
+
+        self.generate = generate
+        self.assertEqual(self.analyse(), M37)
+        self.sent.clear()
+        self.assertEqual(self.analyse(), M37)
+        self.assertEqual(self.sent, ["init", "upload", M37])
+
+    def test_medium_rejection_names_each_segments_classification(self):
+        from studio import pipeline
+        src = {"video_analysis_ready": True, "visual_medium": "mixed", "segment_media": ["2d_cartoon", "3d_animation"],
+               "category": "Cartoon", "country": "US"}
+        view = pipeline.source_view(src, "youtube")
+        detail = " ".join(c["detail"] or "" for c in view["checks"] if not c["ok"])
+        self.assertIn("2d_cartoon, 3d_animation", detail)
+        self.assertIn("single consistent visual medium", [c["name"] for c in view["checks"] if not c["ok"]])
