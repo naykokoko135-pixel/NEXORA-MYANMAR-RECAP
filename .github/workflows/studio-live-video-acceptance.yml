@@ -65,6 +65,58 @@ jobs:
         run: timeout 12m bash -euo pipefail -c 'sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng fonts-noto-core fonts-noto-extra'
       - name: Install production dependencies
         run: python -m pip install -r requirements.txt
+      - name: Audit every configured Gemini key against video fallback models
+        run: |
+          python - <<'PY'
+          import json, os, sys, urllib.error, urllib.request
+
+          slots = ("GEMINI_API_KEY_1", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3", "GEMINI_API_KEY")
+          models = ("gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite")
+          any_success = False
+          configured = 0
+          for slot in slots:
+              key = os.environ.get(slot, "").strip().strip('"').strip("'")
+              if not key:
+                  print(f"{slot}: MISSING")
+                  continue
+              configured += 1
+              successes = []
+              for model in models:
+                  url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+                  body = json.dumps({
+                      "contents": [{"parts": [{"text": "Reply with exactly OK."}]}],
+                      "generationConfig": {"temperature": 0, "maxOutputTokens": 8},
+                  }).encode()
+                  req = urllib.request.Request(
+                      url, data=body, method="POST",
+                      headers={"Content-Type": "application/json", "x-goog-api-key": key},
+                  )
+                  try:
+                      with urllib.request.urlopen(req, timeout=35) as response:
+                          payload = json.loads(response.read().decode())
+                          answer = "".join(
+                              part.get("text", "")
+                              for candidate in payload.get("candidates", [])
+                              for part in (candidate.get("content") or {}).get("parts", [])
+                          ).strip()
+                          status = "PASS" if answer else "EMPTY"
+                  except urllib.error.HTTPError as exc:
+                      status = f"HTTP_{exc.code}"
+                  except Exception as exc:
+                      status = f"ERROR_{type(exc).__name__}"
+                  print(f"{slot} | {model} | {status}")
+                  if status == "PASS":
+                      successes.append(model)
+              any_success = any_success or bool(successes)
+              print(f"{slot} SUMMARY: {len(successes)}/{len(models)} model checks passed")
+          if not configured:
+              print("No Gemini API key secrets are configured.")
+              sys.exit(2)
+          if not any_success:
+              print("No configured Gemini key passed any small model request; skipping video upload.")
+              sys.exit(1)
+          print("PASS: at least one Gemini key/model pair is usable; continuing to licensed live-video acceptance.")
+          PY
       - name: Verify CC BY 3.0 metadata and download the complete 33m41s animated source
         run: |
           mkdir -p "$RUNNER_TEMP/nexora-live-video"
