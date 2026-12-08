@@ -173,7 +173,7 @@ class KeyAndQuotaTests(Base):
 
     def test_quota_during_video_analysis_pauses_the_job(self):
         ctx = mock.Mock(pid=1, platform="youtube", row={"title": "T"})
-        pause = providers.QuotaPause(time.time() + 600, "limit")
+        pause = providers.QuotaPause(time.time() + 600, "limit [gemini-3.8-flash; SomeQuotaId]")
         with mock.patch.object(video_recap, "upload_in_progress", return_value=False), \
              mock.patch.object(video_recap, "require_source", return_value=({}, Path(self.video))), \
              mock.patch.object(pipeline.store, "read_json_file", return_value=None), \
@@ -181,6 +181,7 @@ class KeyAndQuotaTests(Base):
             with self.assertRaises(pipeline.StagePause) as cm:
                 pipeline.stage_research(ctx)
         self.assertEqual(cm.exception.until, pause.until)
+        self.assertIn("[gemini-3.8-flash; SomeQuotaId]", str(cm.exception))
 
 
 if __name__ == "__main__":

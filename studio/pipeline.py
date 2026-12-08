@@ -196,7 +196,8 @@ def stage_research(ctx: Ctx):
         try:
             analysis = video_recap.analyse(source_path, ctx.row["title"], core.work_dir(ctx.pid) / "video_analysis")
         except providers.QuotaPause as e:
-            raise StagePause(e.until, f"AI quota reached during video analysis; resuming {core.fmt_bkk(e.until)}")
+            limit = re.search(r"\[[^\[\]]+\]$", str(e))  # "[model; quota id]" of the request that was refused
+            raise StagePause(e.until, f"AI quota reached during video analysis; resuming {core.fmt_bkk(e.until)}" + (f" {limit.group()}" if limit else ""))
         except video_recap.VideoSourceError as e:
             raise StageError(f"Original-video analysis failed: {e}", recoverable=_is_network(e))
         analysis["path_size"] = source_path.stat().st_size
