@@ -112,6 +112,52 @@ jobs:
           if not configured:
               print("No Gemini API key secrets are configured.")
               sys.exit(2)
+          # Also smoke-test configured text providers. These are useful for script/text
+          # generation, but they do not replace Gemini's full-video understanding path.
+          try:
+              from studio import providers
+              prompt = "Reply with exactly OK."
+              for provider_name, slots in (
+                  ("openai", ("OPENAI_API_KEY_1", "OPENAI_API_KEY_2", "OPENAI_API_KEY")),
+                  ("groq", ("GROQ_API_KEY",)),
+                  ("openrouter", ("OPENROUTER_API_KEY",)),
+                  ("deepseek", ("DEEPSEEK_API_KEY",)),
+              ):
+                  model = providers.CATALOG[provider_name]["models"][0]
+                  for slot in slots:
+                      key = os.environ.get(slot, "").strip().strip('"').strip("'")
+                      if not key:
+                          print(f"{slot} | {provider_name} | MISSING")
+                          continue
+                      try:
+                          answer = providers._call_chat(provider_name, prompt, "", model, timeout=35, api_key=key)
+                          status = "PASS" if answer.strip() else "EMPTY"
+                      except Exception as exc:
+                          code = getattr(exc, "status", None)
+                          status = f"HTTP_{code}" if code else f"ERROR_{type(exc).__name__}"
+                      print(f"{slot} | {provider_name} | {model} | {status}")
+              for provider_name, slot in (("cohere", "COHERE_API_KEY"), ("cloudflare", "CLOUDFLARE_API_TOKEN")):
+                  if not os.environ.get(slot, "").strip():
+                      print(f"{slot} | {provider_name} | MISSING")
+                      continue
+                  try:
+                      model = providers.CATALOG[provider_name]["models"][0]
+                      if provider_name == "cohere":
+                          answer = providers._call_cohere(prompt, "", model, timeout=35)
+                      else:
+                          if not os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip():
+                              print("CLOUDFLARE_ACCOUNT_ID | cloudflare | MISSING")
+                              continue
+                          answer = providers._call_cloudflare(prompt, "", model, timeout=35)
+                      status = "PASS" if answer.strip() else "EMPTY"
+                  except Exception as exc:
+                      code = getattr(exc, "status", None)
+                      status = f"HTTP_{code}" if code else f"ERROR_{type(exc).__name__}"
+                  print(f"{slot} | {provider_name} | {status}")
+          except Exception as exc:
+              # Do not hide the Gemini results if an optional text-provider audit fails to import.
+              print(f"TEXT_PROVIDER_AUDIT_ERROR: {type(exc).__name__}")
+
           if not any_success:
               print("No configured Gemini key passed any small model request; skipping video upload.")
               sys.exit(1)
