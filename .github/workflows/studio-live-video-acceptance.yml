@@ -65,21 +65,38 @@ jobs:
         run: timeout 12m bash -euo pipefail -c 'sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng fonts-noto-core fonts-noto-extra'
       - name: Install production dependencies
         run: python -m pip install -r requirements.txt
-      - name: Download the COMPLETE CC BY 4.0 source video (28m14s) without truncation
+      - name: Verify CC BY 3.0 metadata and download the complete 33m41s animated source
         run: |
           mkdir -p "$RUNNER_TEMP/nexora-live-video"
+          python - <<'PY'
+          import json, urllib.parse, urllib.request
+          title = "File:At the Mountains of Madness - Short Animation Movie.webm"
+          api = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode({
+              "action": "query", "format": "json", "prop": "imageinfo",
+              "iiprop": "extmetadata", "titles": title,
+          })
+          req = urllib.request.Request(api, headers={"User-Agent": "NEXORA-Recap-Acceptance/1.0"})
+          data = json.load(urllib.request.urlopen(req, timeout=30))
+          page = next(iter(data["query"]["pages"].values()))
+          meta = page["imageinfo"][0]["extmetadata"]
+          license_name = meta.get("LicenseShortName", {}).get("value", "").strip()
+          license_url = meta.get("LicenseUrl", {}).get("value", "").strip().rstrip("/") + "/"
+          assert license_name == "CC BY 3.0", f"Unexpected Commons license: {license_name!r}"
+          assert license_url == "https://creativecommons.org/licenses/by/3.0/", f"Unexpected license URL: {license_url!r}"
+          print(f"Verified Commons metadata: {license_name} — {license_url}")
+          PY
           curl --fail --location --retry 4 --retry-all-errors \
-            "https://upload.wikimedia.org/wikipedia/commons/7/7b/Spooky_Month_-_The_Wacky_Wicked_Woods.webm" \
+            "https://commons.wikimedia.org/wiki/Special:Redirect/file/At_the_Mountains_of_Madness_-_Short_Animation_Movie.webm" \
             -o "$RUNNER_TEMP/nexora-live-video/source.webm"
           ffmpeg -y -v error -i "$RUNNER_TEMP/nexora-live-video/source.webm" \
             -vf "scale=640:-2" -c:v libx264 -preset veryfast -crf 28 -pix_fmt yuv420p \
             -c:a aac -b:a 96k -movflags +faststart "$RUNNER_TEMP/nexora-live-video/source.mp4"
           ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_type,codec_name,width,height -of json "$RUNNER_TEMP/nexora-live-video/source.mp4"
           printf '%s\\n' \
-            "Title: Spooky Month - The Wacky Wicked Woods (complete 28m14s source)" \
-            "Creator: Sr Pelo" \
-            "Source: https://commons.wikimedia.org/wiki/File:Spooky_Month_-_The_Wacky_Wicked_Woods.webm" \
-            "License: CC BY 4.0 https://creativecommons.org/licenses/by/4.0/" \
+            "Title: At the Mountains of Madness - Short Animation Movie (complete 33m41s source)" \
+            "Creator: michele botticelli" \
+            "Source: https://commons.wikimedia.org/wiki/File:At_the_Mountains_of_Madness_-_Short_Animation_Movie.webm" \
+            "License: CC BY 3.0 https://creativecommons.org/licenses/by/3.0/" \
             "Changes: complete source retained; transcoded to 640px-wide H.264/AAC for analysis and recap rendering." \
             > "$RUNNER_TEMP/nexora-live-video/ATTRIBUTION.txt"
       - name: Run LIVE full-video AI analysis, Burmese script, real TTS, SRT and MP4 pipeline
@@ -87,7 +104,7 @@ jobs:
           python -m studio.e2e_upload_acceptance \
             --live-ai \
             --platform "$PLATFORM" \
-            --title "Spooky Month - The Wacky Wicked Woods" \
+            --title "At the Mountains of Madness - Short Animation Movie" \
             --category "Cartoon" \
             --country "US" \
             --source "$RUNNER_TEMP/nexora-live-video/source.mp4" \
