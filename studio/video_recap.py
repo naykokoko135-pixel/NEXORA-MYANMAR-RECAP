@@ -126,9 +126,31 @@ MAX_HTTP_ATTEMPTS = 5
 
 
 def vision_model() -> str:
-    """Model id from configuration (NEXORA_VISION_MODEL, else the repo's Gemini default). Retired ids are mapped, never sent."""
+    """Primary video model id. Retired ids are mapped before any request."""
     model = (os.getenv("NEXORA_VISION_MODEL") or config.GEMINI_DEFAULT_MODEL).strip()
     return config.GEMINI_RETIRED.get(model, model)
+
+
+def vision_models() -> list[str]:
+    """Primary + known video-capable Gemini fallbacks for transient model overloads.
+
+    A 503 from one model is not evidence that every Gemini video model is unavailable.
+    Keep the configured model first, then try current Flash video-understanding models.
+    """
+    configured = os.getenv("NEXORA_VISION_MODELS") or os.getenv("NEXORA_VISION_MODEL") or ""
+    requested = [x.strip() for x in configured.split(",") if x.strip()] if configured else [vision_model()]
+    candidates = requested + [
+        config.GEMINI_DEFAULT_MODEL,
+        "gemini-3.7-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash-lite",
+    ]
+    out = []
+    for name in candidates:
+        model = config.GEMINI_RETIRED.get(name, name)
+        if model and model not in out:
+            out.append(model)
+    return out[:4]
 
 
 def _gemini_key() -> str:
@@ -248,7 +270,8 @@ def _parse_gemini_video_analysis(payload):
 
 def _analyse_entire_video_with_key(path, title, meta, key, *, ignore_quota_pause=False):
     """Upload, analyse and clean up the complete source video using one consistent Gemini key."""
-    model = vision_model()
+    models = vision_models()
+    model = models[0]
     p = Path(path)
     file_name, deleted = None, False
     mime = {".mp4": "video/mp4", ".mov": "video/mov", ".webm": "video/webm", ".avi": "video/avi", ".mpg": "video/mpeg", ".mpeg": "video/mpeg"}.get(p.suffix.lower(), mimetypes.guess_type(p.name)[0] or "video/mp4")
@@ -316,9 +339,10 @@ Return strict JSON only with this schema:
 "audio_notes":"music, effects, spoken language, dialogue audibility and notable audio cues",
 "audio_speech_status":"speech_present|no_intelligible_speech|uncertain"}}
 Use source timestamps in seconds. Include as many meaningful scenes as possible (target 20-40 for this analysis segment), merge only repetitive shots, and cover the full beginning, middle and ending. importance must be integer 1-5."""
-        def request_analysis(text_prompt, max_tokens):
+        def request_analysis(text_prompt, max_tokens, request_model=None):
+            active_model = request_model or model
             return _gemini_request(
-                "POST", f"{GEMINI_FILES}/v1beta/models/{model}:generateContent", key, model,
+                "POST", f"{GEMINI_FILES}/v1beta/models/{active_model}:generateContent", key, active_model,
                 what="Full-video understanding", ignore_quota_pause=ignore_quota_pause,
                 headers={"x-goog-api-key": key},
                 json={"contents": [{"role": "user", "parts": [
@@ -345,14 +369,7 @@ Use source timestamps in seconds. Include as many meaningful scenes as possible 
                     "the compact full-video retry is required."
                 ) from exc
 
-        try:
-            response = request_analysis(prompt, 8192)
-            data = parse_analysis(response)
-        except VideoSourceError as first_error:
-            # A long 28-minute source can exceed the first structured response budget.
-            # Reuse the already-uploaded video and ask for a compact but still chronological
-            # scene + original-audio report instead of failing the entire recap job.
-            compact_prompt = f"""Re-analyse the COMPLETE uploaded video for a factual Burmese recap of: {title}.
+        compact_prompt = f"""Re-analyse the COMPLETE uploaded video for a factual Burmese recap of: {title}.
 Use only visible and audible evidence from this video. Cover beginning, middle and ending in chronological order.
 Identify recurring characters by consistent visible descriptions; never guess names or events.
 Listen to original audio. Include intelligible dialogue with timestamps; mark unclear words [inaudible].
@@ -369,14 +386,40 @@ Return valid JSON only, with exactly these keys:
 Provide 12-18 meaningful scenes distributed across the full source, with short descriptions. Do not write long paragraphs.
 Return up to 20 important dialogue utterances only; if no intelligible speech exists, use an empty transcript and explicitly state that in audio_notes.
 All timestamps are source seconds. Never invent missing facts."""
+        model_errors = []
+        data = None
+        selected_model = model
+        for candidate_model in models:
             try:
-                response = request_analysis(compact_prompt, 16384)
+                response = request_analysis(prompt, 8192, candidate_model)
                 data = parse_analysis(response)
-            except VideoSourceError as retry_error:
-                raise VideoSourceError(
-                    "Gemini full-video analysis failed after the compact retry: "
-                    + str(retry_error)
-                ) from first_error
+                selected_model = candidate_model
+                break
+            except VideoSourceError as first_error:
+                detail = str(first_error)
+                # Server overload, gateway failures, retired model IDs and request timeouts
+                # are model-specific; switch models without re-uploading the same source file.
+                transient_or_model_specific = any(
+                    marker in detail.lower()
+                    for marker in ("http 503", "http 502", "http 504", "http 404", "timed out", "timeout")
+                )
+                if transient_or_model_specific:
+                    model_errors.append(f"{candidate_model}: {detail[:180]}")
+                    continue
+                try:
+                    response = request_analysis(compact_prompt, 16384, candidate_model)
+                    data = parse_analysis(response)
+                    selected_model = candidate_model
+                    break
+                except VideoSourceError as compact_error:
+                    model_errors.append(f"{candidate_model}: {str(compact_error)[:180]}")
+                    continue
+        if data is None:
+            raise VideoSourceError(
+                "Gemini full-video analysis failed on all fallback models: "
+                + " | ".join(model_errors[:4])
+            )
+        model = selected_model
         return data, file_name
     finally:
         if file_name:
@@ -663,7 +706,8 @@ def analyse(path, title, workdir):
             "title_match": str(data.get("title_match", "uncertain"))[:20],
             "title_evidence": str(data.get("title_evidence", ""))[:2000],
             "audio_notes": str(data.get("audio_notes", ""))[:2400], "audio_transcript": data.get("audio_transcript", [])[:500], "remote_file_deleted": True,
-            "analysis_segments": len(chunks), "analysis_method": "mock (not AI-verified)" if used_mock_analysis else "Gemini full-video multimodal visual and audio analysis"}
+            "analysis_segments": len(chunks), "analysis_model": model,
+            "analysis_method": "mock (not AI-verified)" if used_mock_analysis else "Gemini full-video multimodal visual and audio analysis"}
 
 
 def choose_frame(scene, frames, expected_time=None, after_time=-1.0, remaining_scenes=1):
