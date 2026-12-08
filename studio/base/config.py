@@ -10,6 +10,7 @@ for _d in (DATA_DIR, WORK_DIR, OUT_DIR, STATE_DIR):
 
 GEMINI_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_DEFAULT_MODEL = "gemini-3.8-flash"  # same default as gemini_script_provider.py / render.yaml; 2.0/1.5/2.5 flash are retired (HTTP 404)
+GEMINI_FALLBACK_MODELS = ["gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]  # tried when the preferred model is overloaded or out of quota
 GEMINI_RETIRED = {"gemini-2.0-flash": GEMINI_DEFAULT_MODEL, "gemini-1.5-flash": GEMINI_DEFAULT_MODEL, "gemini-2.5-flash": GEMINI_DEFAULT_MODEL}
 GEMINI_MODELS = [m.strip() for m in (os.getenv("GEMINI_MODELS") or os.getenv("GEMINI_MODEL") or GEMINI_DEFAULT_MODEL).split(",") if m.strip()]
 LLM_DELAY = float(os.getenv("LLM_DELAY", "4.2"))  # free-tier rate limit

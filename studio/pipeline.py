@@ -111,7 +111,9 @@ def validate_source(src: dict, platform: str) -> list[dict]:
     if src.get("video_analysis_ready") and src.get("visual_medium") not in ("live_action", "anime", "2d_cartoon", "3d_animation"):
         checks.append({"name": "verified visual medium", "ok": False, "detail": src.get("visual_medium") or "AI could not classify the source video"})
     if src.get("visual_medium") == "mixed":
-        checks.append({"name": "single consistent visual medium", "ok": False, "detail": "the uploaded video mixes live-action and animation; choose a matching single-medium category"})
+        checks.append({"name": "single consistent visual medium", "ok": False, "detail": "parts of the video were classified as different media"
+                       + (f" (segments in order: {', '.join(src['segment_media'])})" if src.get("segment_media") else "")
+                       + "; choose a matching single-medium category"})
     if cat in ("3D Animation", "Cartoon", "Anime", "Donghua"):
         checks.append({"name": "animated work (not live-action)", "ok": animated, "detail": src.get("visual_medium") or ("genre/catalog says animation" if animated else "no animation evidence")})
     if cat == "3D Animation":
@@ -195,6 +197,9 @@ def stage_research(ctx: Ctx):
         ctx.log("Analysing the complete original video with multimodal AI (visual scenes and audible dialogue)")
         try:
             analysis = video_recap.analyse(source_path, ctx.row["title"], core.work_dir(ctx.pid) / "video_analysis")
+        except providers.QuotaPause as e:
+            limit = re.search(r"\[[^\[\]]+\]$", str(e))  # "[model; quota id]" of the request that was refused
+            raise StagePause(e.until, f"AI quota reached during video analysis; resuming {core.fmt_bkk(e.until)}" + (f" {limit.group()}" if limit else ""))
         except video_recap.VideoSourceError as e:
             raise StageError(f"Original-video analysis failed: {e}", recoverable=_is_network(e))
         analysis["path_size"] = source_path.stat().st_size
@@ -239,6 +244,7 @@ def stage_research(ctx: Ctx):
         ctx.log("The video title could not be independently identified; continuing based on your title", "warn")
     src["recap_style"] = analysis.get("recap_style", "mixed")
     src["visual_medium"] = analysis.get("visual_medium", "unknown")
+    src["segment_media"] = analysis.get("segment_media", [])
     src["video_summary"] = str(analysis.get("overall_summary", ""))[:2500]
     src["video_audio_notes"] = str(analysis.get("audio_notes", ""))[:2400]
     src["video_audio_transcript"] = analysis.get("audio_transcript", [])
@@ -440,7 +446,7 @@ def stage_voice(ctx: Ctx):
     # AI extensions can arrive in small sections; allow enough bounded passes to
     # reach the requested long-form target without ever exceeding the source cap.
     for attempt in range(12):
-        shutil.rmtree(wd, ignore_errors=True)
+        # wd is not cleared here: sentences finished before an interruption are reused (file names hash the text and voice settings)
         try:
             res = voice.build_narration(sections, ctx.cfg["voice"], profile, wd, out_mp3, out_wav, user_rate=vs["rate"], user_pitch=vs["pitch"],
                                         log=ctx.log, progress=lambda f: ctx.progress(0.9 * f, "synthesizing narration"), check_cancel=ctx.check_cancel)
@@ -838,4 +844,4 @@ STAGE_FUNCS = {"research": stage_research, "script": stage_script, "voice": stag
 
 def _is_network(e: Exception) -> bool:
     s = f"{type(e).__name__} {e}".lower()
-    return any(k in s for k in ("timeout", "connection", "temporarily", "502", "503", "504", "429", "reset", "network", "unreachable", "max retries", "proxy", "invalid json", "incomplete or invalid", "did not cover the beginning", "gap in the video", "fewer than five valid", "not enough chronological"))
+    return any(k in s for k in ("timeout", "timed out", "http 500", "request failed (", "gemini is suspended for every video model (server", "connection", "temporarily", "502", "503", "504", "429", "reset", "network", "unreachable", "max retries", "proxy", "invalid json", "incomplete or invalid", "did not cover the beginning", "gap in the video", "fewer than five valid", "not enough chronological"))

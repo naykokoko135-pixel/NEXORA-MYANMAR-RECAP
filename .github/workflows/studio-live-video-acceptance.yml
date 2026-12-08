@@ -11,6 +11,13 @@ on:
       - "studio/video_recap.py"
       - "studio/base/tts.py"
       - "studio/providers.py"
+      - "studio/quota.py"
+      - "studio/resilience.py"
+      - "studio/voice.py"
+      - "studio/subtitles_ass.py"
+      - "studio/base/subs.py"
+      - "studio/key_audit.py"
+      - "studio/output_checks.py"
       - ".github/workflows/studio-live-video-acceptance.yml"
   pull_request:
     branches: [main]
@@ -22,6 +29,13 @@ on:
       - "studio/video_recap.py"
       - "studio/base/tts.py"
       - "studio/providers.py"
+      - "studio/quota.py"
+      - "studio/resilience.py"
+      - "studio/voice.py"
+      - "studio/subtitles_ass.py"
+      - "studio/base/subs.py"
+      - "studio/key_audit.py"
+      - "studio/output_checks.py"
       - ".github/workflows/studio-live-video-acceptance.yml"
   workflow_dispatch:
     inputs:
@@ -35,6 +49,30 @@ permissions:
   contents: read
 
 jobs:
+  # Real Burmese neural TTS, SRT and MP4 on fixed sentences. Needs no AI key or quota, so it reports even when Gemini is exhausted.
+  burmese-tts-output:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ffmpeg and Burmese fonts
+        run: timeout 12m bash -euo pipefail -c 'sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-core'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m studio.output_checks tts "$RUNNER_TEMP/tts-smoke"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nexora-burmese-tts-output
+          path: |
+            ${{ runner.temp }}/tts-smoke/narration.mp3
+            ${{ runner.temp }}/tts-smoke/subtitles_my.srt
+            ${{ runner.temp }}/tts-smoke/tts_smoke.mp4
+          if-no-files-found: warn
+          retention-days: 7
+
   live-video-recap:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -65,6 +103,8 @@ jobs:
         run: timeout 12m bash -euo pipefail -c 'sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng fonts-noto-core fonts-noto-extra'
       - name: Install production dependencies
         run: python -m pip install -r requirements.txt
+      - name: Audit every configured Gemini key against video fallback models
+        run: python -m studio.key_audit
       - name: Verify CC BY 3.0 metadata and download the complete 33m41s animated source
         run: |
           mkdir -p "$RUNNER_TEMP/nexora-live-video"
@@ -121,26 +161,8 @@ jobs:
           test -s "$OUT/subtitles_my.srt"
           test -s "$OUT/video_analysis.json"
           test -s "$OUT/script.json"
-          python - "$REPORT" "$OUT" <<'PY'
-          import json, pathlib, sys
-          report = json.loads(pathlib.Path(sys.argv[1]).read_text("utf-8"))
-          out = pathlib.Path(sys.argv[2])
-          assert report.get("live_ai") is True, "acceptance report is not live-AI mode"
-          voice = report.get("voice") or {}
-          assert voice.get("engine") and voice.get("engine") != "mock", f"real Burmese TTS not proven: {voice}"
-          for name in ("narration.mp3", "subtitles_my.srt", "video_analysis.json", "script.json"):
-              p = out / name
-              assert p.is_file() and p.stat().st_size > 100, f"missing/empty {name}"
-          srt = (out / "subtitles_my.srt").read_text("utf-8")
-          assert "-->" in srt and any("\u1000" <= ch <= "\u109f" for ch in srt), "Burmese SRT missing cues or Myanmar Unicode"
-          analysis = json.loads((out / "video_analysis.json").read_text("utf-8"))
-          assert len(analysis.get("scenes") or analysis.get("frames") or []) >= 5, "full-video scene analysis missing"
-          script = json.loads((out / "script.json").read_text("utf-8"))
-          sections = script.get("sections", []) if isinstance(script, dict) else []
-          rows = [row for section in sections for row in section.get("items", [])]
-          assert len(rows) >= 8 and any(row.get("my") for row in rows), "Burmese recap script missing"
-          print(f"PASS: live AI, real TTS ({voice.get('engine')}), Burmese SRT, {len(analysis.get('scenes') or analysis.get('frames') or [])} scenes, {len(rows)} script rows")
-          PY
+          test -s "$OUT/voice_cues.json"
+          python -m studio.output_checks live "$REPORT" "$OUT"
           ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_type,codec_name,width,height -of json "$MP4" | tee "$OUT/final_ffprobe.json"
           ffmpeg -v error -i "$MP4" -f null -
       - uses: actions/upload-artifact@v4

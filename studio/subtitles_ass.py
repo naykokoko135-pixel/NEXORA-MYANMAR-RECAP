@@ -26,6 +26,8 @@ def _breaks(text: str) -> list[int]:
             out.append(i + 1)
         elif o in _BASE:
             nxt = ord(text[i + 1]) if i + 1 < len(text) else 0
+            if nxt == 0x1037 and i + 2 < len(text):  # dot-below may be typed before the asat that kills this consonant
+                nxt = ord(text[i + 2])
             if ord(text[i - 1]) != 0x1039 and nxt not in _STACK_OR_KILL:
                 out.append(i)
         elif not _MY.match(ch) and _MY.match(text[i - 1]):
