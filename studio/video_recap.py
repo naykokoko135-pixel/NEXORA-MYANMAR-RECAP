@@ -268,6 +268,33 @@ def _parse_gemini_video_analysis(payload):
     return data
 
 
+def _request_analysis_with_model_fallback(models, request_analysis, parse_analysis, prompt, compact_prompt):
+    """Retry one already-uploaded Gemini file across compatible models on overload/invalid output."""
+    errors = []
+    for candidate_model in models:
+        try:
+            response = request_analysis(prompt, 8192, candidate_model)
+            return parse_analysis(response), candidate_model
+        except VideoSourceError as first_error:
+            detail = str(first_error)
+            transient_or_model_specific = any(
+                marker in detail.lower()
+                for marker in ("http 503", "http 502", "http 504", "http 404", "timed out", "timeout")
+            )
+            if transient_or_model_specific:
+                errors.append(f"{candidate_model}: {detail[:180]}")
+                continue
+            try:
+                response = request_analysis(compact_prompt, 16384, candidate_model)
+                return parse_analysis(response), candidate_model
+            except VideoSourceError as compact_error:
+                errors.append(f"{candidate_model}: {str(compact_error)[:180]}")
+    raise VideoSourceError(
+        "Gemini full-video analysis failed on all fallback models: "
+        + " | ".join(errors[:4])
+    )
+
+
 def _analyse_entire_video_with_key(path, title, meta, key, *, ignore_quota_pause=False):
     """Upload, analyse and clean up the complete source video using one consistent Gemini key."""
     models = vision_models()
@@ -386,39 +413,9 @@ Return valid JSON only, with exactly these keys:
 Provide 12-18 meaningful scenes distributed across the full source, with short descriptions. Do not write long paragraphs.
 Return up to 20 important dialogue utterances only; if no intelligible speech exists, use an empty transcript and explicitly state that in audio_notes.
 All timestamps are source seconds. Never invent missing facts."""
-        model_errors = []
-        data = None
-        selected_model = model
-        for candidate_model in models:
-            try:
-                response = request_analysis(prompt, 8192, candidate_model)
-                data = parse_analysis(response)
-                selected_model = candidate_model
-                break
-            except VideoSourceError as first_error:
-                detail = str(first_error)
-                # Server overload, gateway failures, retired model IDs and request timeouts
-                # are model-specific; switch models without re-uploading the same source file.
-                transient_or_model_specific = any(
-                    marker in detail.lower()
-                    for marker in ("http 503", "http 502", "http 504", "http 404", "timed out", "timeout")
-                )
-                if transient_or_model_specific:
-                    model_errors.append(f"{candidate_model}: {detail[:180]}")
-                    continue
-                try:
-                    response = request_analysis(compact_prompt, 16384, candidate_model)
-                    data = parse_analysis(response)
-                    selected_model = candidate_model
-                    break
-                except VideoSourceError as compact_error:
-                    model_errors.append(f"{candidate_model}: {str(compact_error)[:180]}")
-                    continue
-        if data is None:
-            raise VideoSourceError(
-                "Gemini full-video analysis failed on all fallback models: "
-                + " | ".join(model_errors[:4])
-            )
+        data, selected_model = _request_analysis_with_model_fallback(
+            models, request_analysis, parse_analysis, prompt, compact_prompt
+        )
         model = selected_model
         return data, file_name
     finally:
@@ -549,7 +546,7 @@ def analyse(path, title, workdir):
     # 28-minute Gemini request is prone to timing out; 4-minute segments keep each
     # multimodal request bounded while preserving full source coverage and timestamps.
     chunks = []
-    ranges = _analysis_chunk_ranges(meta["duration"], chunk_seconds=4 * 60, min_tail_seconds=120)
+    ranges = _analysis_chunk_ranges(meta["duration"], chunk_seconds=8 * 60, min_tail_seconds=120)
     offset, part = 0.0, 0
     suffix = ".webm" if Path(path).suffix.lower() == ".webm" else ".mp4"
     for offset, length in ranges:
