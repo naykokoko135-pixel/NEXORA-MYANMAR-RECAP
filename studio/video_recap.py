@@ -417,6 +417,7 @@ All timestamps are source seconds. Never invent missing facts."""
             models, request_analysis, parse_analysis, prompt, compact_prompt
         )
         model = selected_model
+        data["analysis_model"] = model
         return data, file_name
     finally:
         if file_name:
@@ -580,10 +581,13 @@ def analyse(path, title, workdir):
         part += 1
     all_scenes, all_summaries, all_characters, all_story, all_audio, all_transcripts, all_styles, all_media, all_title_matches, all_title_evidence, all_audio_speech_status = [], [], [], [], [], [], [], [], [], [], []
     used_mock_analysis = False
+    all_analysis_models = []
     for index, (chunk_path, nominal_start, actual_start, nominal_end, chunk_meta) in enumerate(chunks):
         try:
             data, _remote_name = _analyse_entire_video(chunk_path, f"{title} (video segment {index + 1}/{len(chunks)})", chunk_meta)
             used_mock_analysis = used_mock_analysis or _remote_name == "mock"
+            if data.get("analysis_model"):
+                all_analysis_models.append(str(data["analysis_model"]))
         finally:
             if chunk_path != Path(path):
                 chunk_path.unlink(missing_ok=True)
@@ -703,7 +707,8 @@ def analyse(path, title, workdir):
             "title_match": str(data.get("title_match", "uncertain"))[:20],
             "title_evidence": str(data.get("title_evidence", ""))[:2000],
             "audio_notes": str(data.get("audio_notes", ""))[:2400], "audio_transcript": data.get("audio_transcript", [])[:500], "remote_file_deleted": True,
-            "analysis_segments": len(chunks), "analysis_model": model,
+            "analysis_segments": len(chunks),
+            "analysis_model": ", ".join(dict.fromkeys(all_analysis_models)) if all_analysis_models else ("mock" if used_mock_analysis else "unknown"),
             "analysis_method": "mock (not AI-verified)" if used_mock_analysis else "Gemini full-video multimodal visual and audio analysis"}
 
 
