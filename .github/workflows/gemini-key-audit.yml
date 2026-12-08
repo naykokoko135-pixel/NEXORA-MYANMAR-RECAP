@@ -1,0 +1,98 @@
+name: Gemini key and video-model quota audit
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GEMINI_API_KEY_1: ${{ secrets.GEMINI_API_KEY_1 }}
+      GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+      GEMINI_API_KEY_3: ${{ secrets.GEMINI_API_KEY_3 }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test every configured Gemini key against each video fallback model
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+
+          slots = (
+              "GEMINI_API_KEY_1",
+              "GEMINI_API_KEY_2",
+              "GEMINI_API_KEY_3",
+              "GEMINI_API_KEY",
+          )
+          models = (
+              "gemini-3.8-flash",
+              "gemini-3.7-flash",
+              "gemini-3.6-flash",
+              "gemini-3.5-flash-lite",
+          )
+          results = []
+          configured = 0
+
+          def request_model(key, model):
+              url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+              payload = {
+                  "contents": [{"parts": [{"text": "Reply with exactly OK."}]}],
+                  "generationConfig": {"temperature": 0, "maxOutputTokens": 8},
+              }
+              req = urllib.request.Request(
+                  url,
+                  data=json.dumps(payload).encode("utf-8"),
+                  headers={"Content-Type": "application/json", "x-goog-api-key": key},
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=35) as response:
+                      data = json.loads(response.read().decode("utf-8"))
+                      text = "".join(
+                          part.get("text", "")
+                          for candidate in data.get("candidates", [])
+                          for part in (candidate.get("content") or {}).get("parts", [])
+                      ).strip()
+                      return ("PASS" if text else "EMPTY"), response.status
+              except urllib.error.HTTPError as exc:
+                  # Never print response bodies or credentials; they may contain sensitive request data.
+                  return f"HTTP_{exc.code}", exc.code
+              except Exception as exc:
+                  return f"ERROR_{type(exc).__name__}", 0
+
+          for slot in slots:
+              key = os.environ.get(slot, "").strip().strip('"').strip("'")
+              if not key:
+                  print(f"{slot}: MISSING")
+                  results.append((slot, "MISSING", 0))
+                  continue
+              configured += 1
+              passed = 0
+              for model in models:
+                  status, code = request_model(key, model)
+                  print(f"{slot} | {model} | {status}")
+                  if status == "PASS":
+                      passed += 1
+              results.append((slot, "PASS" if passed else "NO_MODEL_PASSED", passed))
+
+          print("\nSummary (no API key values are displayed):")
+          for slot, status, passed in results:
+              print(f"- {slot}: {status}; successful models={passed}/{len(models)}")
+          if not configured:
+              print("No Gemini API keys are configured in GitHub Actions secrets.")
+              sys.exit(2)
+          if any(status != "PASS" for _, status, _ in results):
+              sys.exit(1)
+          print("PASS: every configured Gemini key passed at least one small generation request.")
+          PY
