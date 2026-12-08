@@ -443,7 +443,7 @@ def stage_voice(ctx: Ctx):
     # AI extensions can arrive in small sections; allow enough bounded passes to
     # reach the requested long-form target without ever exceeding the source cap.
     for attempt in range(12):
-        shutil.rmtree(wd, ignore_errors=True)
+        # wd is not cleared here: sentences finished before an interruption are reused (file names hash the text and voice settings)
         try:
             res = voice.build_narration(sections, ctx.cfg["voice"], profile, wd, out_mp3, out_wav, user_rate=vs["rate"], user_pitch=vs["pitch"],
                                         log=ctx.log, progress=lambda f: ctx.progress(0.9 * f, "synthesizing narration"), check_cancel=ctx.check_cancel)

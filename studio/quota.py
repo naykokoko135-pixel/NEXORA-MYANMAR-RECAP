@@ -138,6 +138,32 @@ def on_http_429(provider: str, text: str, retry_after_header: float | None = Non
     return set_pause(provider, until, kind, (text or "")[:200])
 
 
+# ------------------------------------------------------------------------------------------------ per key + model (Gemini)
+# Free-tier limits are per project AND per model, so one 429 says nothing about the other models or keys. Slots are shared by the
+# video-analysis path and the text router: ``gemini:<key fingerprint>`` and ``gemini:<key fingerprint>|<model>``.
+def _slot(fp: str, model: str = "") -> str:
+    return f"gemini:{fp}|{model}" if model else f"gemini:{fp}"
+
+
+def pair_pause(fp: str, model: str) -> dict | None:
+    """The pause that applies to this key + model: the key as a whole, or just this model on it."""
+    return get_pause(_slot(fp)) or get_pause(_slot(fp, model))
+
+
+def pause_pair(fp: str, model: str, text: str, retry_after, *, fps, models, key_wide: bool = False) -> dict:
+    """Pause only what the 429 is about. Gemini as a whole is paused only once no key in ``fps`` has a model in ``models`` left."""
+    ids = re.findall(r'"quotaId"\s*:\s*"([\w-]+)"', text or "")
+    key_wide = key_wide or any("PerModel" not in q for q in ids)
+    paused = on_http_429(_slot(fp, "" if key_wide else model), text, retry_after)
+    if paused["kind"] == "credits" and not key_wide:
+        set_pause(_slot(fp), paused["until"], paused["kind"], paused["reason"])
+    every = [pair_pause(f, m) for f in (fps or [fp]) for m in models]
+    if every and all(every):
+        first = min(every, key=lambda p: p["until"])
+        set_pause("gemini", first["until"], first["kind"], first["reason"])
+    return paused
+
+
 def fmt_wait(seconds: float) -> str:
     s = int(max(0, seconds))
     h, m = divmod(s // 60, 60)

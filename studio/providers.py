@@ -130,8 +130,8 @@ def _classify(status: int, text: str) -> str:
     t = (text or "").lower()
     if status in (429, 402) or "quota" in t or "resource_exhausted" in t or "rate limit" in t or "insufficient_quota" in t:
         return "quota"
-    if status in (401, 403):
-        return "auth"
+    if status in (401, 403) or (status == 400 and any(m in t for m in ("api key not valid", "api_key_invalid", "api key expired"))):
+        return "auth"  # Google reports an invalid or expired key as HTTP 400
     if status == 404:
         return "model_missing"  # unknown/retired model id or wrong endpoint
     if status == 408:
@@ -343,6 +343,17 @@ def complete(prompt: str, system: str = "", json_mode: bool = True, *, retries: 
         _record("mock", True)
         return mock_ai.respond(prompt, system, json_mode)
     cfg, usable = _live_order(exclude_providers, force_fallback)
+    try:
+        return _complete_routed(prompt, system, json_mode, cfg, usable, retries, purpose)
+    except ProviderError as exc:
+        out = _gemini_other_models(prompt, system, json_mode, cfg["models"]["gemini"]) if "gemini" in usable else None
+        if out is None:
+            raise exc
+        store.clear_alert("ai_quota")
+        return out
+
+
+def _complete_routed(prompt, system, json_mode, cfg, usable, retries, purpose):
     if not usable:
         store.raise_alert("ai_not_configured", "error", "No eligible AI provider is configured. Set a supported provider key in the server environment and check the selected provider order.")
         raise ProviderError("none", "not_configured", "No AI provider configured (set OPENAI_API_KEY or GEMINI_API_KEY)")
@@ -362,6 +373,42 @@ def _retryable(kind: str) -> bool:
     return kind in resilience.TRANSIENT_KINDS
 
 
+def gemini_models(preferred: str) -> list[str]:
+    names = [preferred, *config.GEMINI_FALLBACK_MODELS]
+    return list(dict.fromkeys(config.GEMINI_RETIRED.get(m, m) for m in names if m))
+
+
+def _gemini_other_models(prompt, system, json_mode, preferred) -> str | None:
+    """Last resort after every provider failed: Gemini's other models, on every key. None when none of them answered.
+
+    Only used when Google reported the preferred model's limit as per model, so a project-wide or unexplained quota pause still
+    means "send nothing", and plain outages keep the router's bounded request count.
+    """
+    keys, models = _provider_keys("gemini"), gemini_models(preferred)
+    fps = [resilience.fingerprint(k) for k in keys]
+    if not any(quota.pair_pause(fp, models[0]) for fp in fps):
+        return None
+    for model in models[1:]:
+        for key, fp in zip(keys, fps):
+            if quota.pair_pause(fp, model) or not resilience.allow("gemini", fp, model):
+                continue
+            try:
+                out = _call("gemini", prompt, system, json_mode, model, api_key=key)
+            except ProviderError as exc:
+                _event("gemini", "error", exc.status, exc.kind, f"fallback model {model}: {exc}", purpose="model_fallback")
+                if exc.kind == "quota":
+                    quota.pause_pair(fp, model, exc.text or str(exc), exc.retry_after, fps=fps, models=models)
+                else:
+                    resilience.record_failure("gemini", exc.kind, status=exc.status, key_fp=fp, model=model, detail=str(exc), per_key=True)
+                continue
+            resilience.record_success("gemini", model, fp)
+            quota.record("gemini", True, 200, "model_fallback")
+            _record("gemini", True)
+            _event("gemini", "fallback", kind="served", to="gemini", detail=f"{models[0]} unavailable; {model} answered", purpose="model_fallback")
+            return out
+    return None
+
+
 def _call_with_key_rotation(provider, prompt, system, json_mode, model):
     """Try every configured key for this provider before falling back to another provider."""
     keys = _provider_keys(provider)
@@ -373,6 +420,9 @@ def _call_with_key_rotation(provider, prompt, system, json_mode, model):
             return _call(provider, prompt, system, json_mode, model, api_key=api_key)
         except ProviderError as exc:
             last_error = exc
+            if provider == "gemini" and exc.kind == "quota" and "PerModel" in (exc.text or ""):
+                quota.pause_pair(resilience.fingerprint(api_key), model, exc.text, exc.retry_after,
+                                 fps=[resilience.fingerprint(k) for k in keys], models=gemini_models(model))
             # These failures can be credential-specific. Keep trying the next key before pausing/falling back.
             if exc.kind not in ("auth", "quota", "server", "network", "timeout"):
                 raise

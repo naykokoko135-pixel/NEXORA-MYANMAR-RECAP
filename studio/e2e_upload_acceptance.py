@@ -47,7 +47,7 @@ async def run(a):
                        "VOICE_PROFILE_DB_PATH": str(root / "voices"), "NEXORA_ADMIN_PASSWORD": "e2e-admin-password-123"})
     if a.live_ai:
         os.environ.pop("NEXORA_AI_MOCK", None)
-        if not any(os.getenv(k) for k in ("GEMINI_API_KEY_1", "GEMINI_API_KEY_2", "GEMINI_API_KEY")):
+        if not any(os.getenv(k) for k in ("GEMINI_API_KEY_1", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3", "GEMINI_API_KEY")):
             raise RuntimeError("--live-ai requires a configured Gemini API key for full-video analysis")
     else:
         os.environ["NEXORA_AI_MOCK"] = "1"
@@ -56,7 +56,7 @@ async def run(a):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from aiohttp import FormData, web
     from aiohttp.test_utils import TestClient, TestServer
-    from studio import api, core, db, quota, settings, worker, store
+    from studio import api, core, db, settings, worker, store
 
     core.configure(data_dir=root / "data", work_dir=root / "work" / "studio")
     db.migrate()
@@ -92,8 +92,8 @@ async def run(a):
                 last = cur
             if p.get("status") in ("ready_to_publish", "published", "failed", "cancelled"):
                 break
-            pause = quota.get_pause("gemini") if p.get("status") == "paused" else None
-            if pause and pause["until"] > t0 + a.timeout:  # cannot resume inside this run: fail now instead of idling
+            resume = db.one("SELECT MIN(not_before) t FROM jobs WHERE project_id=? AND status='queued'", (pid,)) if p.get("status") == "paused" else None
+            if resume and (resume["t"] or 0) > t0 + a.timeout:  # cannot resume inside this run: fail now instead of idling
                 break
         report.update(final_status=p.get("status"), error=p.get("error"), elapsed_s=round(time.time() - t0, 1))
         files = {f["kind"]: f for f in p.get("files", [])}

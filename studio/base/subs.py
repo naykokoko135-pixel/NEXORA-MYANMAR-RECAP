@@ -1,6 +1,8 @@
 import re
 import textwrap
 
+from ..subtitles_ass import wrap_lines
+
 
 def ts(t):
     ms = int(round(t * 1000))
@@ -11,6 +13,11 @@ def ts(t):
 
 
 def wrap(text, width):
+    if re.search(r"[\u1000-\u109f]", text):  # textwrap cuts Burmese inside syllables: use the syllable-aware wrapper, two lines at most
+        text = re.sub(r"\s+", " ", text).strip()
+        first = (wrap_lines(text, width) or [""])[0]
+        rest = text[len(first):].strip()
+        return f"{first}\n{rest}" if rest else first
     lines = textwrap.wrap(text, width) or [""]
     return "\n".join(lines[:2] if len(lines) <= 2 else [lines[0], " ".join(lines[1:])])
 
