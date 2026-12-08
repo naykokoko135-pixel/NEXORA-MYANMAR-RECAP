@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
 
-from licensed_video_pipeline import ALLOWED_HOST, MAX_SOURCE_BYTES, LicensedClipError
+from licensed_video_pipeline import ALLOWED_HOST, ALLOWED_COMMONS_LICENSE_URLS, MAX_SOURCE_BYTES, LicensedClipError
 
 
 def _clean_attribution_value(value: object) -> str:
@@ -75,13 +75,13 @@ def render_licensed_narrated_preview(
     from urllib.request import Request, HTTPRedirectHandler, build_opener
     import imageio_ffmpeg
 
-    license_name = str(source.get("license", "")).strip()
-    if not re.match(
-        r"^(?:CC0(?:\s|$)|CC BY(?:-SA)?(?:\s|$)|Public domain$)",
-        license_name,
-        re.IGNORECASE,
+    license_url = str(source.get("license_url") or "").strip()
+    if (
+        license_url not in ALLOWED_COMMONS_LICENSE_URLS
+        or source.get("license_verified") is not True
+        or source.get("download_enabled") is not True
     ):
-        raise LicensedClipError("လိုင်စင်အမျိုးအစားကို အတည်မပြုနိုင်ပါ။")
+        raise LicensedClipError("လိုင်စင် URL နှင့် reuse metadata ကို အတည်မပြုနိုင်ပါ။")
     url = str(source.get("url", ""))
     parsed = urlparse(url)
     if parsed.scheme != "https" or parsed.hostname != ALLOWED_HOST or parsed.username or parsed.password:

@@ -122,13 +122,35 @@ def probe(path):
 
 
 GEMINI_FILES = "https://generativelanguage.googleapis.com"
-MAX_HTTP_ATTEMPTS = 3
+MAX_HTTP_ATTEMPTS = 5
 
 
 def vision_model() -> str:
-    """Model id from configuration (NEXORA_VISION_MODEL, else the repo's Gemini default). Retired ids are mapped, never sent."""
+    """Primary video model id. Retired ids are mapped before any request."""
     model = (os.getenv("NEXORA_VISION_MODEL") or config.GEMINI_DEFAULT_MODEL).strip()
     return config.GEMINI_RETIRED.get(model, model)
+
+
+def vision_models() -> list[str]:
+    """Primary + known video-capable Gemini fallbacks for transient model overloads.
+
+    A 503 from one model is not evidence that every Gemini video model is unavailable.
+    Keep the configured model first, then try current Flash video-understanding models.
+    """
+    configured = os.getenv("NEXORA_VISION_MODELS") or os.getenv("NEXORA_VISION_MODEL") or ""
+    requested = [x.strip() for x in configured.split(",") if x.strip()] if configured else [vision_model()]
+    candidates = requested + [
+        config.GEMINI_DEFAULT_MODEL,
+        "gemini-3.7-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash-lite",
+    ]
+    out = []
+    for name in candidates:
+        model = config.GEMINI_RETIRED.get(name, name)
+        if model and model not in out:
+            out.append(model)
+    return out[:4]
 
 
 def _gemini_key() -> str:
@@ -136,7 +158,7 @@ def _gemini_key() -> str:
     return providers.key_for("gemini")
 
 
-def _gemini_request(method, url, key, model, *, what, **kw):
+def _gemini_request(method, url, key, model, *, what, ignore_quota_pause=False, **kw):
     """One Gemini HTTP call with the same rules as the text router: breaker check, bounded jittered retries, quota pause, no secrets in errors."""
     from . import providers, quota
     fp = resilience.fingerprint(key)
@@ -145,7 +167,7 @@ def _gemini_request(method, url, key, model, *, what, **kw):
         raise VideoSourceError(f"Gemini is suspended ({c['kind']}: {c.get('reason', '')[:120]}); no request was sent. "
                                + ("Replace the rejected GEMINI_API_KEY." if c["kind"] == "auth" else "Check NEXORA_VISION_MODEL." if c["kind"] == "model_missing" else "Retry later."))
     p = quota.get_pause("gemini")
-    if p:
+    if p and not ignore_quota_pause:
         raise providers.QuotaPause(p["until"], "Video analysis; no request was sent.")
     last = None
     for attempt in range(MAX_HTTP_ATTEMPTS):
@@ -173,7 +195,7 @@ def _gemini_request(method, url, key, model, *, what, **kw):
                 raise providers.QuotaPause(paused["until"], detail[:120])
         last = VideoSourceError(detail)
         opened = resilience.record_failure("gemini", kind, status=status, key_fp=fp, model=model, detail=detail)
-        if kind not in resilience.TRANSIENT_KINDS or opened or attempt == MAX_HTTP_ATTEMPTS - 1:
+        if kind not in resilience.TRANSIENT_KINDS or attempt == MAX_HTTP_ATTEMPTS - 1:
             hint = {"auth": " Check GEMINI_API_KEY (invalid, expired or lacks permission).", "model_missing": " Check NEXORA_VISION_MODEL / the configured Gemini model id."}.get(kind, "")
             raise VideoSourceError(detail + hint)
         resilience.sleep(resilience.backoff_delay(attempt, retry_after))
@@ -198,13 +220,85 @@ def _mock_analysis(meta, title):
 
 
 def _analyse_entire_video(path, title, meta):
-    """Upload the complete source video to Gemini Files and ask a multimodal model to inspect its visuals and audio."""
+    """Try configured Gemini video keys in order; a quota-limited key must not block the next configured key."""
     if os.getenv("NEXORA_AI_MOCK") == "1" and not os.getenv("RENDER"):
         return _mock_analysis(meta, title), "mock"
-    key = _gemini_key()
-    if not key:
+    from . import providers
+
+    keys = providers._provider_keys("gemini")
+    if not keys:
         raise VideoSourceError("Full-video analysis needs GEMINI_API_KEY; add it in Render environment settings")
-    model = vision_model()
+    last_error = None
+    for index, key in enumerate(keys):
+        try:
+            return _analyse_entire_video_with_key(
+                path, title, meta, key, ignore_quota_pause=(index > 0)
+            )
+        except providers.QuotaPause as exc:
+            last_error = exc
+            if index + 1 >= len(keys):
+                raise
+        except VideoSourceError as exc:
+            last_error = exc
+            if index + 1 >= len(keys) or not any(code in str(exc) for code in ("HTTP 401", "HTTP 403", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504")):
+                raise
+    raise last_error or VideoSourceError("No configured Gemini video-analysis key succeeded")
+
+
+
+def _parse_gemini_video_analysis(payload):
+    """Parse Gemini's structured video response and reject incomplete scene reports."""
+    if not isinstance(payload, dict):
+        raise ValueError("Gemini response is not an object")
+    candidates = payload.get("candidates") or []
+    if not candidates or not isinstance(candidates[0], dict):
+        raise ValueError("Gemini returned no candidate")
+    candidate = candidates[0]
+    parts = (candidate.get("content") or {}).get("parts") or []
+    raw = "".join(part.get("text", "") for part in parts if isinstance(part, dict)).strip()
+    if raw.startswith("```"):
+        raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
+        if raw.endswith("```"):
+            raw = raw[:-3]
+        raw = raw.strip()
+    data = json.loads(raw)
+    scenes = data.get("scenes", []) if isinstance(data, dict) else []
+    if not isinstance(data, dict) or not isinstance(scenes, list) or len(scenes) < 5:
+        raise ValueError("Gemini returned fewer than five chronological scenes")
+    return data
+
+
+def _request_analysis_with_model_fallback(models, request_analysis, parse_analysis, prompt, compact_prompt):
+    """Retry one already-uploaded Gemini file across compatible models on overload/invalid output."""
+    errors = []
+    for candidate_model in models:
+        try:
+            response = request_analysis(prompt, 8192, candidate_model)
+            return parse_analysis(response), candidate_model
+        except VideoSourceError as first_error:
+            detail = str(first_error)
+            transient_or_model_specific = any(
+                marker in detail.lower()
+                for marker in ("http 503", "http 502", "http 504", "http 404", "timed out", "timeout")
+            )
+            if transient_or_model_specific:
+                errors.append(f"{candidate_model}: {detail[:180]}")
+                continue
+            try:
+                response = request_analysis(compact_prompt, 16384, candidate_model)
+                return parse_analysis(response), candidate_model
+            except VideoSourceError as compact_error:
+                errors.append(f"{candidate_model}: {str(compact_error)[:180]}")
+    raise VideoSourceError(
+        "Gemini full-video analysis failed on all fallback models: "
+        + " | ".join(errors[:4])
+    )
+
+
+def _analyse_entire_video_with_key(path, title, meta, key, *, ignore_quota_pause=False):
+    """Upload, analyse and clean up the complete source video using one consistent Gemini key."""
+    models = vision_models()
+    model = models[0]
     p = Path(path)
     file_name, deleted = None, False
     mime = {".mp4": "video/mp4", ".mov": "video/mov", ".webm": "video/webm", ".avi": "video/avi", ".mpg": "video/mpeg", ".mpeg": "video/mpeg"}.get(p.suffix.lower(), mimetypes.guess_type(p.name)[0] or "video/mp4")
@@ -220,13 +314,13 @@ def _analyse_entire_video(path, title, meta):
         "Content-Type": "application/json",
     }
     try:
-        start = _gemini_request("POST", f"{GEMINI_FILES}/upload/v1beta/files", key, model, what="Gemini video upload initialisation",
+        start = _gemini_request("POST", f"{GEMINI_FILES}/upload/v1beta/files", key, model, what="Gemini video upload initialisation", ignore_quota_pause=ignore_quota_pause,
                                 headers=headers, json={"file": {"display_name": f"NEXORA-{title[:60]}"}}, timeout=60)
         upload_url = start.headers.get("X-Goog-Upload-URL")
         if not upload_url:
             raise VideoSourceError("Gemini did not return a resumable upload URL")
         with p.open("rb") as stream:
-            uploaded = _gemini_request("POST", upload_url, key, model, what="Gemini video upload",
+            uploaded = _gemini_request("POST", upload_url, key, model, what="Gemini video upload", ignore_quota_pause=ignore_quota_pause,
                                        headers={"X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize"}, data=stream, timeout=(30, 1200))
         try:
             payload_u = uploaded.json()
@@ -239,7 +333,7 @@ def _analyse_entire_video(path, title, meta):
         # Gemini processes uploaded video asynchronously before it can be used as model input.
         active = False
         for _ in range(180):
-            status = _gemini_request("GET", f"{GEMINI_FILES}/v1beta/{file_name}", key, model, what="Gemini video processing status",
+            status = _gemini_request("GET", f"{GEMINI_FILES}/v1beta/{file_name}", key, model, what="Gemini video processing status", ignore_quota_pause=ignore_quota_pause,
                                      headers={"x-goog-api-key": key}, timeout=30)
             try:
                 state = status.json().get("state", "")
@@ -272,24 +366,58 @@ Return strict JSON only with this schema:
 "audio_notes":"music, effects, spoken language, dialogue audibility and notable audio cues",
 "audio_speech_status":"speech_present|no_intelligible_speech|uncertain"}}
 Use source timestamps in seconds. Include as many meaningful scenes as possible (target 20-40 for this analysis segment), merge only repetitive shots, and cover the full beginning, middle and ending. importance must be integer 1-5."""
-        response = _gemini_request("POST", f"{GEMINI_FILES}/v1beta/models/{model}:generateContent", key, model, what="Full-video understanding",
-                                   headers={"x-goog-api-key": key},
-                                   json={"contents": [{"role": "user", "parts": [
-                                       {"text": prompt},
-                                       {"file_data": {"mime_type": mime, "file_uri": file_uri}},
-                                   ]}], "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json", "maxOutputTokens": 8192}},
-                                   timeout=600)
-        try:
-            payload = response.json()
-            candidates = payload.get("candidates") or []
-            parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
-            raw = "".join(x.get("text", "") for x in parts if isinstance(x, dict))
-            data = json.loads(raw)
-        except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
-            raise VideoSourceError("Gemini returned an empty, incomplete or invalid JSON scene analysis; retry the video analysis.") from exc
-        scenes = data.get("scenes", []) if isinstance(data, dict) else []
-        if not isinstance(scenes, list) or len(scenes) < 5:
-            raise VideoSourceError("AI did not return enough chronological scene observations from the full video")
+        def request_analysis(text_prompt, max_tokens, request_model=None):
+            active_model = request_model or model
+            return _gemini_request(
+                "POST", f"{GEMINI_FILES}/v1beta/models/{active_model}:generateContent", key, active_model,
+                what="Full-video understanding", ignore_quota_pause=ignore_quota_pause,
+                headers={"x-goog-api-key": key},
+                json={"contents": [{"role": "user", "parts": [
+                    {"text": text_prompt},
+                    {"file_data": {"mime_type": mime, "file_uri": file_uri}},
+                ]}], "generationConfig": {
+                    "temperature": 0.2, "responseMimeType": "application/json",
+                    "maxOutputTokens": max_tokens,
+                }},
+                timeout=600,
+            )
+
+        def parse_analysis(response):
+            try:
+                return _parse_gemini_video_analysis(response.json())
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+                finish = ""
+                try:
+                    finish = str((payload.get("candidates") or [{}])[0].get("finishReason") or "")
+                except Exception:
+                    pass
+                raise VideoSourceError(
+                    f"Gemini scene JSON was empty, truncated or invalid (finish={finish or 'unknown'}); "
+                    "the compact full-video retry is required."
+                ) from exc
+
+        compact_prompt = f"""Re-analyse the COMPLETE uploaded video for a factual Burmese recap of: {title}.
+Use only visible and audible evidence from this video. Cover beginning, middle and ending in chronological order.
+Identify recurring characters by consistent visible descriptions; never guess names or events.
+Listen to original audio. Include intelligible dialogue with timestamps; mark unclear words [inaudible].
+Return valid JSON only, with exactly these keys:
+{{"title_match":"yes|no|uncertain","title_evidence":"short evidence",
+"overall_summary":"concise chronological summary",
+"characters":[{{"label":"visible identity","role":"supported role","evidence":"visual/audio evidence"}}],
+"scenes":[{{"start":0.0,"end":20.0,"description":"one concise factual sentence","characters":["..."],"actions":["..."],"dialogue":"short paraphrase or empty","setting":"...","mood":"...","importance":1,"certainty":"high|medium|low"}}],
+"audio_transcript":[{{"start":1.2,"end":3.8,"speaker":"known label or unknown","language":"language or unknown","text":"short exact intelligible utterance","kind":"character_dialogue|narration|background_voice","confidence":"high|medium|low"}}],
+"story_sequence":["event 1","event 2"],"recap_style":"action|mystery|romance|drama|horror|comedy|adventure|mixed",
+"visual_medium":"live_action|anime|2d_cartoon|3d_animation|mixed|unknown",
+"audio_notes":"brief notes on speech, music and effects",
+"audio_speech_status":"speech_present|no_intelligible_speech|uncertain"}}
+Provide 12-18 meaningful scenes distributed across the full source, with short descriptions. Do not write long paragraphs.
+Return up to 20 important dialogue utterances only; if no intelligible speech exists, use an empty transcript and explicitly state that in audio_notes.
+All timestamps are source seconds. Never invent missing facts."""
+        data, selected_model = _request_analysis_with_model_fallback(
+            models, request_analysis, parse_analysis, prompt, compact_prompt
+        )
+        model = selected_model
+        data["analysis_model"] = model
         return data, file_name
     finally:
         if file_name:
@@ -391,58 +519,75 @@ def _verified_audio_utterances(meta, transcript, audio_notes, speech_status, moc
     return valid
 
 
+def _analysis_chunk_ranges(duration, chunk_seconds=4 * 60, min_tail_seconds=120):
+    """Partition the entire source into bounded analysis windows, merging only a tiny final tail."""
+    duration = float(duration)
+    chunk_seconds = max(30, int(chunk_seconds))
+    min_tail_seconds = max(0, int(min_tail_seconds))
+    if duration <= 0:
+        raise ValueError("Video duration must be positive")
+    ranges = []
+    start = 0.0
+    while start < duration:
+        end = min(duration, start + chunk_seconds)
+        ranges.append((round(start, 3), round(end - start, 3)))
+        start = end
+    if len(ranges) > 1 and ranges[-1][1] < min_tail_seconds:
+        prev_start, prev_length = ranges[-2]
+        tail_length = ranges[-1][1]
+        ranges[-2:] = [(prev_start, round(prev_length + tail_length, 3))]
+    return ranges
+
+
 def analyse(path, title, workdir):
     meta = probe(path)
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
-    # Split feature-length uploads into 50-minute pieces, analyse every piece, then restore global timestamps.
-    chunk_seconds = 50 * 60
+    # Analyse feature-length videos in short overlapping-context windows. A single
+    # 28-minute Gemini request is prone to timing out; 4-minute segments keep each
+    # multimodal request bounded while preserving full source coverage and timestamps.
     chunks = []
-    if meta["duration"] <= chunk_seconds:
-        chunks = [(Path(path), 0.0, 0.0, meta["duration"], meta)]
-    else:
-        offset, part = 0.0, 0
-        suffix = ".webm" if Path(path).suffix.lower() == ".webm" else ".mp4"
-        while offset < meta["duration"]:
-            remaining = meta["duration"] - offset
-            length = min(chunk_seconds, remaining)
-            if remaining > chunk_seconds and remaining - chunk_seconds < 5 * 60:
-                length = remaining  # merge a short tail so every AI segment has enough story context
-            actual_start = _previous_keyframe_time(path, offset)
-            if actual_start > offset + 0.05:
-                raise VideoSourceError(f"The seek keyframe starts after the requested timestamp {offset:.1f}s; refusing to shift scene times")
-            preroll = max(0.0, offset - actual_start)
-            chunk = workdir / f"video_part_{part:02d}{suffix}"
-            # Stream-copy chunks to avoid CPU-heavy full-length re-encoding on small Render instances.
-            # The measured keyframe start is used below to restore exact global timestamps.
-            cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{offset:.3f}", "-i", str(path),
-                   "-t", f"{length + preroll + 2.0:.3f}", "-map", "0:v:0", "-map", "0:a?",
-                   "-c", "copy", "-avoid_negative_ts", "make_zero", str(chunk)]
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-            if result.returncode != 0 or not chunk.is_file() or chunk.stat().st_size < 16:
-                chunk.unlink(missing_ok=True)
-                # Some AVI/MPEG/WebM codecs cannot be copied into the chosen container; transcode only that chunk.
-                chunk = workdir / f"video_part_{part:02d}_transcoded.mp4"
-                analysis_scale = "scale=w='if(gte(iw,ih),min(1280,iw),-2)':h='if(gte(iw,ih),-2,min(1280,ih))'"
-                fallback = ["ffmpeg", "-y", "-v", "error", "-ss", f"{offset:.3f}", "-i", str(path),
-                            "-t", f"{length + 2.0:.3f}", "-map", "0:v:0", "-map", "0:a?", "-vf", analysis_scale,
-                            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
-                            "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(chunk)]
-                result = subprocess.run(fallback, capture_output=True, text=True, timeout=900)
-                actual_start = offset  # re-encoding performs accurate seeking at the requested timestamp
-            if result.returncode != 0 or not chunk.is_file() or chunk.stat().st_size < 16:
-                chunk.unlink(missing_ok=True)
-                raise VideoSourceError(f"Could not split full-length video at {offset:.0f}s for complete analysis")
-            chunk_meta = probe(chunk)
-            chunks.append((chunk, offset, actual_start, offset + length, chunk_meta))
-            offset += length
-            part += 1
+    ranges = _analysis_chunk_ranges(meta["duration"], chunk_seconds=8 * 60, min_tail_seconds=120)
+    offset, part = 0.0, 0
+    suffix = ".webm" if Path(path).suffix.lower() == ".webm" else ".mp4"
+    for offset, length in ranges:
+        actual_start = _previous_keyframe_time(path, offset)
+        if actual_start > offset + 0.05:
+            raise VideoSourceError(f"The seek keyframe starts after the requested timestamp {offset:.1f}s; refusing to shift scene times")
+        preroll = max(0.0, offset - actual_start)
+        chunk = workdir / f"video_part_{part:02d}{suffix}"
+        # Stream-copy chunks to avoid CPU-heavy full-length re-encoding on small Render instances.
+        # The measured keyframe start is used below to restore exact global timestamps.
+        cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{offset:.3f}", "-i", str(path),
+               "-t", f"{length + preroll + 2.0:.3f}", "-map", "0:v:0", "-map", "0:a?",
+               "-c", "copy", "-avoid_negative_ts", "make_zero", str(chunk)]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        if result.returncode != 0 or not chunk.is_file() or chunk.stat().st_size < 16:
+            chunk.unlink(missing_ok=True)
+            # Some AVI/MPEG/WebM codecs cannot be copied into the chosen container; transcode only that chunk.
+            chunk = workdir / f"video_part_{part:02d}_transcoded.mp4"
+            analysis_scale = "scale=w='if(gte(iw,ih),min(1280,iw),-2)':h='if(gte(iw,ih),-2,min(1280,ih))'"
+            fallback = ["ffmpeg", "-y", "-v", "error", "-ss", f"{offset:.3f}", "-i", str(path),
+                        "-t", f"{length + 2.0:.3f}", "-map", "0:v:0", "-map", "0:a?", "-vf", analysis_scale,
+                        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+                        "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(chunk)]
+            result = subprocess.run(fallback, capture_output=True, text=True, timeout=900)
+            actual_start = offset  # re-encoding performs accurate seeking at the requested timestamp
+        if result.returncode != 0 or not chunk.is_file() or chunk.stat().st_size < 16:
+            chunk.unlink(missing_ok=True)
+            raise VideoSourceError(f"Could not split full-length video at {offset:.0f}s for complete analysis")
+        chunk_meta = probe(chunk)
+        chunks.append((chunk, offset, actual_start, offset + length, chunk_meta))
+        part += 1
     all_scenes, all_summaries, all_characters, all_story, all_audio, all_transcripts, all_styles, all_media, all_title_matches, all_title_evidence, all_audio_speech_status = [], [], [], [], [], [], [], [], [], [], []
     used_mock_analysis = False
+    all_analysis_models = []
     for index, (chunk_path, nominal_start, actual_start, nominal_end, chunk_meta) in enumerate(chunks):
         try:
             data, _remote_name = _analyse_entire_video(chunk_path, f"{title} (video segment {index + 1}/{len(chunks)})", chunk_meta)
             used_mock_analysis = used_mock_analysis or _remote_name == "mock"
+            if data.get("analysis_model"):
+                all_analysis_models.append(str(data["analysis_model"]))
         finally:
             if chunk_path != Path(path):
                 chunk_path.unlink(missing_ok=True)
@@ -562,7 +707,9 @@ def analyse(path, title, workdir):
             "title_match": str(data.get("title_match", "uncertain"))[:20],
             "title_evidence": str(data.get("title_evidence", ""))[:2000],
             "audio_notes": str(data.get("audio_notes", ""))[:2400], "audio_transcript": data.get("audio_transcript", [])[:500], "remote_file_deleted": True,
-            "analysis_segments": len(chunks), "analysis_method": "mock (not AI-verified)" if used_mock_analysis else "Gemini full-video multimodal visual and audio analysis"}
+            "analysis_segments": len(chunks),
+            "analysis_model": ", ".join(dict.fromkeys(all_analysis_models)) if all_analysis_models else ("mock" if used_mock_analysis else "unknown"),
+            "analysis_method": "mock (not AI-verified)" if used_mock_analysis else "Gemini full-video multimodal visual and audio analysis"}
 
 
 def choose_frame(scene, frames, expected_time=None, after_time=-1.0, remaining_scenes=1):

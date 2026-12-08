@@ -27,7 +27,7 @@ _stats_lock = threading.Lock()
 # Provider catalog. Endpoints/shapes follow each vendor's public API docs; model names are only DEFAULTS (editable in Studio > Settings) because
 # free-tier model lists change often. None of these has been called with a live key from this repository's tests.
 CATALOG = {
-    "gemini": {"label": "Google Gemini", "kind": "gemini", "env": ("GEMINI_API_KEY_1", "GEMINI_API_KEY_2", "GEMINI_API_KEY"), "models": list(dict.fromkeys(config.GEMINI_MODELS + [config.GEMINI_DEFAULT_MODEL]))},
+    "gemini": {"label": "Google Gemini", "kind": "gemini", "env": ("GEMINI_API_KEY_1", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3", "GEMINI_API_KEY"), "models": list(dict.fromkeys(config.GEMINI_MODELS + [config.GEMINI_DEFAULT_MODEL]))},
     "groq": {"label": "Groq", "kind": "chat", "url": "https://api.groq.com/openai/v1/chat/completions", "env": ("GROQ_API_KEY",),
              "models": ["openai/gpt-oss-120b"]},
     "cloudflare": {"label": "Cloudflare Workers AI", "kind": "cloudflare", "env": ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"),

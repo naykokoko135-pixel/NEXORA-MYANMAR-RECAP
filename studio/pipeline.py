@@ -149,6 +149,25 @@ def source_view(src: dict, platform: str, source_id: str = "") -> dict:
             "checks": checks, "source_id": source_id}
 
 
+def _analysis_story_scenes(analysis: dict) -> list[dict]:
+    """Return timestamped observations from either supported analysis schema.
+
+    video_recap.analyse() persists normalized observations under frames;
+    Gemini's raw response uses scenes. Accept both without falling back to
+    prose summaries when timestamped observations are available.
+    """
+    if not isinstance(analysis, dict):
+        return []
+    for key in ("frames", "scenes"):
+        value = analysis.get(key)
+        if isinstance(value, list):
+            rows = [row for row in value if isinstance(row, dict) and
+                    str(row.get("description") or row.get("summary") or row.get("dialogue") or "").strip()]
+            if rows:
+                return rows
+    return []
+
+
 def stage_research(ctx: Ctx):
     if video_recap.upload_in_progress(ctx.pid):
         raise StagePause(time.time() + 3, "Waiting for the source-video upload to finish", kind="wait")
@@ -229,7 +248,7 @@ def stage_research(ctx: Ctx):
     src["video_characters"] = analysis.get("characters", [])
     src["video_story_sequence"] = analysis.get("story_sequence", [])
     # Keep the timestamped scene objects as the primary script evidence; story_sequence strings are only summaries.
-    src["video_frames"] = analysis.get("scenes", [])
+    src["video_frames"] = _analysis_story_scenes(analysis)
     if not src.get("intro"):
         src["intro"] = analysis.get("overall_summary", "")
     existing_sources = src.get("sources") if isinstance(src.get("sources"), list) else []
@@ -242,7 +261,7 @@ def stage_research(ctx: Ctx):
     src["source_refs"] = view["sources"]
     store.set_research(ctx.pid, src)
     store.write_json_file(ctx.pid, "source", "source.json", {k: v for k, v in view.items()} | {"fetched": time.time()})
-    ctx.log(f"Verified from full video: {src['title']} ({src.get('year')}) [{src.get('category')}] — {len(analysis.get('frames', []))} timestamped scenes; style={src['recap_style']}")
+    ctx.log(f"Verified from full video: {src['title']} ({src.get('year')}) [{src.get('category')}] — {len(_analysis_story_scenes(analysis))} timestamped scenes; style={src['recap_style']}")
     ctx.progress(1.0, "full-video analysis verified")
 
 
@@ -446,11 +465,24 @@ def stage_voice(ctx: Ctx):
                 break
             save_script(ctx.pid, sections, provider=doc.get("provider"), edited=doc.get("edited", False))
         else:
-            while dur > P["max"] * 60 and len(sections) > 3:
-                sections.pop(-2)
-                dur -= 60  # rough; real duration is re-measured on the next loop
+            # Trim narration rows, not only section objects: short-source E2E and
+            # compact scripts often contain a single section with many sentences.
+            total_items = sum(len(section.get("items", [])) for section in sections)
+            keep_items = max(8, int(total_items * (P["max"] * 60 / max(dur, 1.0)) * 0.92))
+            while total_items > keep_items:
+                candidates = [
+                    (len(section.get("items", [])), index)
+                    for index, section in enumerate(sections)
+                    if len(section.get("items", [])) > 1
+                ]
+                if not candidates:
+                    break
+                _, section_index = max(candidates)
+                items = sections[section_index]["items"]
+                items.pop(len(items) // 2)
+                total_items -= 1
             save_script(ctx.pid, sections, provider=doc.get("provider"), edited=doc.get("edited", False))
-            ctx.log("Narration longer than the platform maximum; trimmed middle sections and re-synthesizing")
+            ctx.log(f"Narration longer than the platform maximum; trimmed middle narration rows to {total_items} and re-synthesizing")
     output_min = P.get("output_min", P["min"])
     if not res or not (output_min * 60 <= res["duration"] <= P["max"] * 60):
         got = f"{res['duration'] / 60:.1f} min" if res else "none"

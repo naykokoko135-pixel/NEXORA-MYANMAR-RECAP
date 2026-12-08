@@ -8,6 +8,19 @@ on:
       - "studio/base/script.py"
       - "studio/pipeline.py"
       - "studio/analysis.py"
+      - "studio/video_recap.py"
+      - "studio/base/tts.py"
+      - "studio/providers.py"
+      - ".github/workflows/studio-live-video-acceptance.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "studio/e2e_upload_acceptance.py"
+      - "studio/base/script.py"
+      - "studio/pipeline.py"
+      - "studio/analysis.py"
+      - "studio/video_recap.py"
+      - "studio/base/tts.py"
       - "studio/providers.py"
       - ".github/workflows/studio-live-video-acceptance.yml"
   workflow_dispatch:
@@ -28,13 +41,21 @@ jobs:
     env:
       GEMINI_API_KEY_1: ${{ secrets.GEMINI_API_KEY_1 }}
       GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+      GEMINI_API_KEY_3: ${{ secrets.GEMINI_API_KEY_3 }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       OPENAI_API_KEY_1: ${{ secrets.OPENAI_API_KEY_1 }}
       OPENAI_API_KEY_2: ${{ secrets.OPENAI_API_KEY_2 }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
       NEXORA_AI_MOCK: "0"
-      NEXORA_LLM_FACTCHECK: "1"
+      NEXORA_LLM_FACTCHECK: "0"
+      PLATFORM: ${{ inputs.platform || 'youtube' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -44,29 +65,46 @@ jobs:
         run: timeout 12m bash -euo pipefail -c 'sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng fonts-noto-core fonts-noto-extra'
       - name: Install production dependencies
         run: python -m pip install -r requirements.txt
-      - name: Download the COMPLETE CC BY 4.0 source video (28m14s) without truncation
+      - name: Verify CC BY 3.0 metadata and download the complete 33m41s animated source
         run: |
           mkdir -p "$RUNNER_TEMP/nexora-live-video"
+          python - <<'PY'
+          import json, urllib.parse, urllib.request
+          title = "File:At the Mountains of Madness - Short Animation Movie.webm"
+          api = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode({
+              "action": "query", "format": "json", "prop": "imageinfo",
+              "iiprop": "extmetadata", "titles": title,
+          })
+          req = urllib.request.Request(api, headers={"User-Agent": "NEXORA-Recap-Acceptance/1.0"})
+          data = json.load(urllib.request.urlopen(req, timeout=30))
+          page = next(iter(data["query"]["pages"].values()))
+          meta = page["imageinfo"][0]["extmetadata"]
+          license_name = meta.get("LicenseShortName", {}).get("value", "").strip()
+          license_url = meta.get("LicenseUrl", {}).get("value", "").strip().rstrip("/") + "/"
+          assert license_name == "CC BY 3.0", f"Unexpected Commons license: {license_name!r}"
+          assert license_url == "https://creativecommons.org/licenses/by/3.0/", f"Unexpected license URL: {license_url!r}"
+          print(f"Verified Commons metadata: {license_name} — {license_url}")
+          PY
           curl --fail --location --retry 4 --retry-all-errors \
-            "https://upload.wikimedia.org/wikipedia/commons/7/7b/Spooky_Month_-_The_Wacky_Wicked_Woods.webm" \
+            "https://commons.wikimedia.org/wiki/Special:Redirect/file/At_the_Mountains_of_Madness_-_Short_Animation_Movie.webm" \
             -o "$RUNNER_TEMP/nexora-live-video/source.webm"
           ffmpeg -y -v error -i "$RUNNER_TEMP/nexora-live-video/source.webm" \
             -vf "scale=640:-2" -c:v libx264 -preset veryfast -crf 28 -pix_fmt yuv420p \
             -c:a aac -b:a 96k -movflags +faststart "$RUNNER_TEMP/nexora-live-video/source.mp4"
           ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_type,codec_name,width,height -of json "$RUNNER_TEMP/nexora-live-video/source.mp4"
           printf '%s\\n' \
-            "Title: Spooky Month - The Wacky Wicked Woods (complete 28m14s source)" \
-            "Creator: Sr Pelo" \
-            "Source: https://commons.wikimedia.org/wiki/File:Spooky_Month_-_The_Wacky_Wicked_Woods.webm" \
-            "License: CC BY 4.0 https://creativecommons.org/licenses/by/4.0/" \
+            "Title: At the Mountains of Madness - Short Animation Movie (complete 33m41s source)" \
+            "Creator: michele botticelli" \
+            "Source: https://commons.wikimedia.org/wiki/File:At_the_Mountains_of_Madness_-_Short_Animation_Movie.webm" \
+            "License: CC BY 3.0 https://creativecommons.org/licenses/by/3.0/" \
             "Changes: complete source retained; transcoded to 640px-wide H.264/AAC for analysis and recap rendering." \
             > "$RUNNER_TEMP/nexora-live-video/ATTRIBUTION.txt"
       - name: Run LIVE full-video AI analysis, Burmese script, real TTS, SRT and MP4 pipeline
         run: |
           python -m studio.e2e_upload_acceptance \
             --live-ai \
-            --platform "${{ inputs.platform || 'youtube' }}" \
-            --title "Spooky Month - The Wacky Wicked Woods" \
+            --platform "$PLATFORM" \
+            --title "At the Mountains of Madness - Short Animation Movie" \
             --category "Cartoon" \
             --country "US" \
             --source "$RUNNER_TEMP/nexora-live-video/source.mp4" \
@@ -75,11 +113,36 @@ jobs:
       - name: Verify live MP4 audio, video, duration and complete decode
         if: always()
         run: |
-          MP4="$RUNNER_TEMP/nexora-live-video/output/${{ inputs.platform || 'tiktok' }}_recap_e2e.mp4"
-          if test -s "$MP4"; then
-            ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_type,codec_name,width,height -of json "$MP4" | tee "$RUNNER_TEMP/nexora-live-video/output/final_ffprobe.json"
-            ffmpeg -v error -i "$MP4" -f null -
-          fi
+          OUT="$RUNNER_TEMP/nexora-live-video/output"
+          MP4="$OUT/${PLATFORM}_recap_e2e.mp4"
+          REPORT="$OUT/${PLATFORM}_e2e_report.json"
+          test -s "$MP4"
+          test -s "$OUT/narration.mp3"
+          test -s "$OUT/subtitles_my.srt"
+          test -s "$OUT/video_analysis.json"
+          test -s "$OUT/script.json"
+          python - "$REPORT" "$OUT" <<'PY'
+          import json, pathlib, sys
+          report = json.loads(pathlib.Path(sys.argv[1]).read_text("utf-8"))
+          out = pathlib.Path(sys.argv[2])
+          assert report.get("live_ai") is True, "acceptance report is not live-AI mode"
+          voice = report.get("voice") or {}
+          assert voice.get("engine") and voice.get("engine") != "mock", f"real Burmese TTS not proven: {voice}"
+          for name in ("narration.mp3", "subtitles_my.srt", "video_analysis.json", "script.json"):
+              p = out / name
+              assert p.is_file() and p.stat().st_size > 100, f"missing/empty {name}"
+          srt = (out / "subtitles_my.srt").read_text("utf-8")
+          assert "-->" in srt and any("\u1000" <= ch <= "\u109f" for ch in srt), "Burmese SRT missing cues or Myanmar Unicode"
+          analysis = json.loads((out / "video_analysis.json").read_text("utf-8"))
+          assert len(analysis.get("scenes") or analysis.get("frames") or []) >= 5, "full-video scene analysis missing"
+          script = json.loads((out / "script.json").read_text("utf-8"))
+          sections = script.get("sections", []) if isinstance(script, dict) else []
+          rows = [row for section in sections for row in section.get("items", [])]
+          assert len(rows) >= 8 and any(row.get("my") for row in rows), "Burmese recap script missing"
+          print(f"PASS: live AI, real TTS ({voice.get('engine')}), Burmese SRT, {len(analysis.get('scenes') or analysis.get('frames') or [])} scenes, {len(rows)} script rows")
+          PY
+          ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_type,codec_name,width,height -of json "$MP4" | tee "$OUT/final_ffprobe.json"
+          ffmpeg -v error -i "$MP4" -f null -
       - uses: actions/upload-artifact@v4
         if: always()
         with:

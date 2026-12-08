@@ -426,9 +426,10 @@ def main() -> None:
     ) or {}
     selected = select_daily_platform_titles(local_today, pageview_result)
     messages = [
-        "🎬 NEXORA — ဒီနေ့တင်မည့် ဇာတ်ကားများ",
+        "🎬 NEXORA — နေ့စဉ် အတည်ပြုမှုအစီရင်ခံစာ",
         f"နေ့စွဲ (ထိုင်းစံတော်ချိန်): {local_today.isoformat()}",
-        "Platform တစ်ခုစီအတွက် ရွေးထားသော ဇာတ်ကားတစ်ကားချင်းစီကိုသာ သုတေသနလုပ်ထားသည်။",
+        "⚠️ ယနေ့အတွက် တင်မည့် title အတည်ပြုနိုင်ခြင်း မရှိသေးပါ။ Metadata/Plot ရှာဖွေမှုတစ်ခုတည်းဖြင့် မထုတ်ပြန်ပါ။",
+        "မူရင်းဗီဒီယို၏ အသုံးပြုခွင့်၊ မြန်မာ MP3၊ SRT နှင့် နောက်ဆုံး MP4 ကို အမှန်တကယ်စမ်းသပ်အတည်ပြုမှသာ title ကို ကြေညာပါမည်。",
     ]
     for platform in ("youtube", "facebook", "tiktok"):
         item = selected[platform]
@@ -509,9 +510,16 @@ def main() -> None:
                     series_report = format_wikidata_episode_guide(metadata)
             else:
                 series_report = format_wikidata_episode_guide(metadata)
-        messages.extend(["", "━━━━━━━━━━━━━━━━━━", build_platform_daily_message(
-            platform, item, research, metadata_report, series_report
-        )])
+        # Candidate research is intentionally not announced as a publishing pick.
+        # This daily workflow has not yet proven a matching licensed full source,
+        # real Burmese narration/SRT, and a validated final MP4 for this title.
+        messages.extend([
+            "",
+            f"━━━━━━━━━━━━━━━━━━",
+            f"⚠️ {platform.upper()}: ယနေ့အတွက် အတည်ပြုထားသော title မရှိသေးပါ။",
+            "အကြောင်းရင်း: ဇာတ်လမ်း/metadata သုတေသနသည် production readiness မဟုတ်ပါ။ "
+            "လိုင်စင်အတည်ပြုထားသော မူရင်းဗီဒီယို၊ မြန်မာ MP3/SRT နှင့် final MP4 စမ်းသပ်ချက် မပြည့်စုံသေးပါ။",
+        ])
     send_telegram_message(token, chat_id, "\n".join(messages))
 
 
