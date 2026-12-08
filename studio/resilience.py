@@ -108,6 +108,8 @@ def state(provider: str, key_fp: str = "", model: str = "") -> dict | None:
         return None  # the operator replaced the key
     if e["kind"] == "model_missing" and model and e.get("model") and e["model"] != model:
         return None  # the operator picked another model id
+    if e["kind"] in TRANSIENT_KINDS and model and e.get("model") and e["model"] != model:
+        return None  # a transient outage on one model must not block trying a different model
     return e
 
 
@@ -149,7 +151,7 @@ def record_failure(provider: str, kind: str, status: int = 0, key_fp: str = "", 
             opened = None
             if e["failures"] >= TRANSIENT_THRESHOLD:
                 secs = min(TRANSIENT_CAP_S, TRANSIENT_BASE_S * (2 ** int(e.get("trips", 0))))
-                opened = _open(d, provider, kind, secs, "", "", detail)
+                opened = _open(d, provider, kind, secs, "", model, detail)
         _save(d)
         return opened
 
