@@ -53,3 +53,55 @@ def test_gemini_503_uses_next_configured_key():
     assert analyse.call_count == 2
     assert analyse.call_args_list[0].args[3] == "key-one"
     assert analyse.call_args_list[1].args[3] == "key-two"
+
+
+
+def test_video_analysis_falls_back_to_next_model_after_503_without_reupload():
+    from studio.video_recap import _request_analysis_with_model_fallback
+
+    calls = []
+
+    def request(prompt, max_tokens, model):
+        calls.append((model, max_tokens))
+        if model == "gemini-3.8-flash":
+            raise VideoSourceError("Full-video understanding failed (HTTP 503): model currently experiencing high demand")
+        return {"scenes": [{"start": 0, "end": 12}] * 5, "model": model}
+
+    data, selected = _request_analysis_with_model_fallback(
+        ["gemini-3.8-flash", "gemini-3.7-flash"],
+        request,
+        lambda response: response,
+        "full prompt",
+        "compact prompt",
+    )
+
+    assert selected == "gemini-3.7-flash"
+    assert data["model"] == "gemini-3.7-flash"
+    assert calls == [("gemini-3.8-flash", 8192), ("gemini-3.7-flash", 8192)]
+
+
+def test_video_analysis_uses_compact_retry_before_switching_model():
+    from studio.video_recap import _request_analysis_with_model_fallback
+
+    calls = []
+
+    def request(prompt, max_tokens, model):
+        calls.append((prompt, max_tokens, model))
+        if prompt == "full prompt":
+            raise VideoSourceError("Gemini scene JSON was empty, truncated or invalid")
+        return {"scenes": [{"start": 0, "end": 12}] * 5}
+
+    data, selected = _request_analysis_with_model_fallback(
+        ["gemini-3.8-flash", "gemini-3.7-flash"],
+        request,
+        lambda response: response,
+        "full prompt",
+        "compact prompt",
+    )
+
+    assert selected == "gemini-3.8-flash"
+    assert len(data["scenes"]) == 5
+    assert calls == [
+        ("full prompt", 8192, "gemini-3.8-flash"),
+        ("compact prompt", 16384, "gemini-3.8-flash"),
+    ]
