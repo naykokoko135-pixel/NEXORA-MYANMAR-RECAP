@@ -98,37 +98,58 @@ def reset():
         _save({})
 
 
+def _records(d: dict, provider: str):
+    """(slot, record) pairs of one provider. Slots: ``provider#key_fp`` (auth) and ``provider|model`` (model-scoped failures)."""
+    return [(slot, e) for slot, e in d.items() if slot == provider or slot.startswith((provider + "#", provider + "|"))]
+
+
 def state(provider: str, key_fp: str = "", model: str = "") -> dict | None:
-    """The open-circuit record, or None when requests may be sent."""
+    """The open-circuit record that blocks this key + model, or None when requests may be sent.
+
+    A rejected key blocks only that key; a missing or overloaded model blocks only that model. An empty ``key_fp``/``model`` matches any.
+    """
     with _lock:
-        e = _all().get(provider)
-    if not e or e.get("until", 0) <= time.time():
-        return None
-    if e["kind"] == "auth" and key_fp and e.get("key_fp") and e["key_fp"] != key_fp:
-        return None  # the operator replaced the key
-    if e["kind"] == "model_missing" and model and e.get("model") and e["model"] != model:
-        return None  # the operator picked another model id
-    if e["kind"] in TRANSIENT_KINDS and model and e.get("model") and e["model"] != model:
-        return None  # a transient outage on one model must not block trying a different model
-    return e
+        records = _records(_all(), provider)
+    now = time.time()
+    for _slot, e in records:
+        if e.get("until", 0) <= now:
+            continue
+        if e["kind"] == "auth":
+            if key_fp and e.get("key_fp") and e["key_fp"] != key_fp:
+                continue
+        elif model and e.get("model") and e["model"] != model:
+            continue
+        return e
+    return None
 
 
 def allow(provider: str, key_fp: str = "", model: str = "") -> bool:
     return state(provider, key_fp, model) is None
 
 
-def _open(d: dict, provider: str, kind: str, seconds: float, key_fp: str, model: str, detail: str) -> dict:
-    prev = d.get(provider, {})
-    d[provider] = {"kind": kind, "until": time.time() + seconds, "key_fp": key_fp, "model": model, "reason": (detail or "")[:200],
-                   "trips": int(prev.get("trips", 0)) + 1, "failures": 0, "at": time.time()}
-    return d[provider]
+def _open(d: dict, slot: str, kind: str, seconds: float, key_fp: str, model: str, detail: str) -> dict:
+    prev = d.get(slot, {})
+    d[slot] = {"kind": kind, "until": time.time() + seconds, "key_fp": key_fp, "model": model, "reason": (detail or "")[:200],
+               "trips": int(prev.get("trips", 0)) + 1, "failures": 0, "at": time.time()}
+    return d[slot]
 
 
-def record_success(provider: str):
+def record_success(provider: str, model: str = "", key_fp: str = ""):
+    """Close what this success disproves: the failures of this model and the rejection of this key. With neither, close everything."""
     with _lock:
         d = _all()
-        if provider in d:
-            del d[provider]
+        closed = []
+        for slot, e in _records(d, provider):
+            if not model and not key_fp:
+                closed.append(slot)
+            elif e["kind"] == "auth":
+                if not key_fp or e.get("key_fp") in ("", None, key_fp):
+                    closed.append(slot)
+            elif not model or e.get("model") in ("", None, model):
+                closed.append(slot)
+        for slot in closed:
+            del d[slot]
+        if closed:
             _save(d)
 
 
@@ -139,19 +160,20 @@ def record_failure(provider: str, kind: str, status: int = 0, key_fp: str = "", 
     with _lock:
         d = _all()
         if kind == "auth":
-            opened = _open(d, provider, "auth", AUTH_COOLDOWN_S, key_fp, "", detail or f"HTTP {status}")
+            opened = _open(d, f"{provider}#{key_fp}", "auth", AUTH_COOLDOWN_S, key_fp, "", detail or f"HTTP {status}")
         elif kind == "model_missing":
-            opened = _open(d, provider, "model_missing", MODEL_COOLDOWN_S, "", model, detail or "model not found")
+            opened = _open(d, f"{provider}|{model}", "model_missing", MODEL_COOLDOWN_S, "", model, detail or "model not found")
         else:
-            e = d.setdefault(provider, {"kind": kind, "until": 0, "failures": 0, "trips": 0})
-            if e.get("until", 0) <= time.time() and e.get("kind") != kind:
+            slot = f"{provider}|{model}"
+            e = d.setdefault(slot, {"kind": kind, "until": 0, "failures": 0, "trips": 0, "model": model})
+            if e.get("until", 0) <= time.time():
                 e["kind"] = kind
             e["failures"] = int(e.get("failures", 0)) + 1
             e["reason"] = (detail or "")[:200]
             opened = None
             if e["failures"] >= TRANSIENT_THRESHOLD:
                 secs = min(TRANSIENT_CAP_S, TRANSIENT_BASE_S * (2 ** int(e.get("trips", 0))))
-                opened = _open(d, provider, kind, secs, "", model, detail)
+                opened = _open(d, slot, kind, secs, "", model, detail)
         _save(d)
         return opened
 

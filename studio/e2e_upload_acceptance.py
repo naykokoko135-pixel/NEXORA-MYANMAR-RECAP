@@ -56,7 +56,7 @@ async def run(a):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from aiohttp import FormData, web
     from aiohttp.test_utils import TestClient, TestServer
-    from studio import api, core, db, settings, worker, store
+    from studio import api, core, db, quota, settings, worker, store
 
     core.configure(data_dir=root / "data", work_dir=root / "work" / "studio")
     db.migrate()
@@ -91,6 +91,9 @@ async def run(a):
                 print("  ", cur, flush=True)
                 last = cur
             if p.get("status") in ("ready_to_publish", "published", "failed", "cancelled"):
+                break
+            pause = quota.get_pause("gemini") if p.get("status") == "paused" else None
+            if pause and pause["until"] > t0 + a.timeout:  # cannot resume inside this run: fail now instead of idling
                 break
         report.update(final_status=p.get("status"), error=p.get("error"), elapsed_s=round(time.time() - t0, 1))
         files = {f["kind"]: f for f in p.get("files", [])}

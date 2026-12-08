@@ -122,10 +122,15 @@ def on_http_429(provider: str, text: str, retry_after_header: float | None = Non
         db.kv_set("ai_limits", lim)
     ra = retry_after_header or parse_retry_after(text)
     strong = ("insufficient_quota", "no credits", "insufficient balance", "payment required", "trial key", "per month", "monthly", "billing")
-    if any(k in t for k in strong) or (provider == "openai" and "exceeded your current quota" in t and "per day" not in t):
+    # Gemini puts "check your plan and billing details" in EVERY 429, including per-minute limits: it is not evidence of an empty balance.
+    evidence = t.replace("check your plan and billing details", "")
+    per_day_quota_id = "perday" in t  # e.g. GenerateRequestsPerDayPerProjectPerModel-FreeTier
+    if any(k in evidence for k in strong) or (provider == "openai" and "exceeded your current quota" in t and "per day" not in t):
         kind, until = "credits", now + CREDITS_COOLDOWN_S  # balance/monthly caps do not reset soon: re-test a few times a day
-    elif "per day" in t or "daily" in t or "requests per day" in t or (ra and ra >= 3600):
-        kind, until = "daily", (now + ra + 30) if ra else next_reset(now) + 60
+    elif per_day_quota_id or "per day" in t or "daily" in t or "requests per day" in t or (ra and ra >= 3600):
+        # a daily quota id often comes with a seconds-long retryDelay; that hint would only provoke more 429s
+        use_hint = ra and not (per_day_quota_id and ra < 3600)
+        kind, until = "daily", (now + ra + 30) if use_hint else next_reset(now) + 60
     elif ra:
         kind, until = "rate", now + ra + 2
     else:

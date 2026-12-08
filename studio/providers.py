@@ -400,7 +400,7 @@ def _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose):
                 out = _call_with_key_rotation(prov, prompt, system, json_mode, model)
                 _record(prov, True)
                 quota.record(prov, True, 200, purpose)
-                resilience.record_success(prov)
+                resilience.record_success(prov, model, fp)
                 store.clear_alert("ai_not_configured")
                 store.clear_alert("ai_quota")
                 store.clear_alert(f"ai_auth_{prov}")
@@ -461,7 +461,7 @@ def test(provider: str) -> dict:
     t0 = time.time()
     try:
         _call(provider, "Reply with the single word: ok", "", False, model)
-        resilience.record_success(provider)
+        resilience.record_success(provider, model, key_fingerprint(provider))
         _record(provider, True)
         quota.record(provider, True, 200, "test")
         return {"ok": True, "latency_ms": int((time.time() - t0) * 1000), "error": None, "configured": True}

@@ -195,6 +195,8 @@ def stage_research(ctx: Ctx):
         ctx.log("Analysing the complete original video with multimodal AI (visual scenes and audible dialogue)")
         try:
             analysis = video_recap.analyse(source_path, ctx.row["title"], core.work_dir(ctx.pid) / "video_analysis")
+        except providers.QuotaPause as e:
+            raise StagePause(e.until, f"AI quota reached during video analysis; resuming {core.fmt_bkk(e.until)}")
         except video_recap.VideoSourceError as e:
             raise StageError(f"Original-video analysis failed: {e}", recoverable=_is_network(e))
         analysis["path_size"] = source_path.stat().st_size
@@ -838,4 +840,4 @@ STAGE_FUNCS = {"research": stage_research, "script": stage_script, "voice": stag
 
 def _is_network(e: Exception) -> bool:
     s = f"{type(e).__name__} {e}".lower()
-    return any(k in s for k in ("timeout", "connection", "temporarily", "502", "503", "504", "429", "reset", "network", "unreachable", "max retries", "proxy", "invalid json", "incomplete or invalid", "did not cover the beginning", "gap in the video", "fewer than five valid", "not enough chronological"))
+    return any(k in s for k in ("timeout", "timed out", "http 500", "request failed (", "gemini is suspended for every video model (server", "connection", "temporarily", "502", "503", "504", "429", "reset", "network", "unreachable", "max retries", "proxy", "invalid json", "incomplete or invalid", "did not cover the beginning", "gap in the video", "fewer than five valid", "not enough chronological"))

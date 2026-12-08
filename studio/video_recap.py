@@ -123,6 +123,8 @@ def probe(path):
 
 GEMINI_FILES = "https://generativelanguage.googleapis.com"
 MAX_HTTP_ATTEMPTS = 5
+# Upload/status calls do not run any model, so they have their own breaker scope: an overloaded model must never block them.
+FILES_SCOPE = "files-api"
 
 
 def vision_model() -> str:
@@ -150,12 +152,28 @@ def vision_models() -> list[str]:
         model = config.GEMINI_RETIRED.get(name, name)
         if model and model not in out:
             out.append(model)
-    return out[:4]
+    return out
 
 
 def _gemini_key() -> str:
     from . import providers
     return providers.key_for("gemini")
+
+
+def _pause_slot(fp: str) -> str:
+    return f"gemini:{fp}"
+
+
+def _pause_key(fp: str, text: str, retry_after) -> dict:
+    """Pause the key that answered 429; pause Gemini as a whole only once every configured key is paused."""
+    from . import providers, quota
+    paused = quota.on_http_429(_pause_slot(fp), text, retry_after)
+    fps = [resilience.fingerprint(k) for k in providers._provider_keys("gemini")] or [fp]
+    pauses = [quota.get_pause(_pause_slot(x)) for x in fps]
+    if all(pauses):
+        first = min(pauses, key=lambda x: x["until"])
+        quota.set_pause("gemini", first["until"], first["kind"], first["reason"])
+    return paused
 
 
 def _gemini_request(method, url, key, model, *, what, ignore_quota_pause=False, **kw):
@@ -166,13 +184,15 @@ def _gemini_request(method, url, key, model, *, what, ignore_quota_pause=False, 
     if c:
         raise VideoSourceError(f"Gemini is suspended ({c['kind']}: {c.get('reason', '')[:120]}); no request was sent. "
                                + ("Replace the rejected GEMINI_API_KEY." if c["kind"] == "auth" else "Check NEXORA_VISION_MODEL." if c["kind"] == "model_missing" else "Retry later."))
-    p = quota.get_pause("gemini")
-    if p and not ignore_quota_pause:
+    p = quota.get_pause(_pause_slot(fp)) or (None if ignore_quota_pause else quota.get_pause("gemini"))
+    if p:
         raise providers.QuotaPause(p["until"], "Video analysis; no request was sent.")
     last = None
     for attempt in range(MAX_HTTP_ATTEMPTS):
+        if attempt and hasattr(kw.get("data"), "seek"):
+            kw["data"].seek(0)  # the failed attempt consumed the stream; without this the retry uploads 0 bytes
         try:
-            r = requests.request(method, url, headers={**kw.pop("headers", {}), "x-goog-api-key": key} if False else kw.get("headers"), **{k: v for k, v in kw.items() if k != "headers"})
+            r = requests.request(method, url, **kw)
         except requests.Timeout:
             kind, status, retry_after, detail = "timeout", 0, None, f"{what}: request timed out"
         except requests.RequestException as exc:
@@ -181,7 +201,7 @@ def _gemini_request(method, url, key, model, *, what, ignore_quota_pause=False, 
             raise VideoSourceError(f"{what}: GEMINI_API_KEY is malformed (illegal characters)")
         else:
             if r.status_code in (200, 201, 204):
-                resilience.record_success("gemini")
+                resilience.record_success("gemini", model, fp)
                 return r
             text = providers._redact(r.text, "gemini")
             kind = providers._classify(r.status_code, r.text)
@@ -191,8 +211,9 @@ def _gemini_request(method, url, key, model, *, what, ignore_quota_pause=False, 
             except (TypeError, ValueError, AttributeError):
                 retry_after = None
             if kind == "quota":
-                paused = quota.on_http_429("gemini", text, retry_after)
-                raise providers.QuotaPause(paused["until"], detail[:120])
+                paused = _pause_key(fp, text, retry_after)
+                quota_id = re.search(r'"quotaId"\s*:\s*"([\w-]{1,100})"', text)
+                raise providers.QuotaPause(paused["until"], f"{detail[:120]} [{model}; {quota_id.group(1) if quota_id else 'quota id not reported'}]")
         last = VideoSourceError(detail)
         opened = resilience.record_failure("gemini", kind, status=status, key_fp=fp, model=model, detail=detail)
         if kind not in resilience.TRANSIENT_KINDS or attempt == MAX_HTTP_ATTEMPTS - 1:
@@ -228,7 +249,7 @@ def _analyse_entire_video(path, title, meta):
     keys = providers._provider_keys("gemini")
     if not keys:
         raise VideoSourceError("Full-video analysis needs GEMINI_API_KEY; add it in Render environment settings")
-    last_error = None
+    last_error, pauses = None, []
     for index, key in enumerate(keys):
         try:
             return _analyse_entire_video_with_key(
@@ -236,8 +257,9 @@ def _analyse_entire_video(path, title, meta):
             )
         except providers.QuotaPause as exc:
             last_error = exc
+            pauses.append(exc)
             if index + 1 >= len(keys):
-                raise
+                raise min(pauses, key=lambda x: x.until)  # resume as soon as the first key is usable again
         except VideoSourceError as exc:
             last_error = exc
             if index + 1 >= len(keys) or not any(code in str(exc) for code in ("HTTP 401", "HTTP 403", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504")):
@@ -279,7 +301,7 @@ def _request_analysis_with_model_fallback(models, request_analysis, parse_analys
             detail = str(first_error)
             transient_or_model_specific = any(
                 marker in detail.lower()
-                for marker in ("http 503", "http 502", "http 504", "http 404", "timed out", "timeout")
+                for marker in ("http 500", "http 503", "http 502", "http 504", "http 404", "timed out", "timeout", "request failed (", "gemini is suspended")
             )
             if transient_or_model_specific:
                 errors.append(f"{candidate_model}: {detail[:180]}")
@@ -291,13 +313,19 @@ def _request_analysis_with_model_fallback(models, request_analysis, parse_analys
                 errors.append(f"{candidate_model}: {str(compact_error)[:180]}")
     raise VideoSourceError(
         "Gemini full-video analysis failed on all fallback models: "
-        + " | ".join(errors[:4])
+        + " | ".join(errors)
     )
 
 
 def _analyse_entire_video_with_key(path, title, meta, key, *, ignore_quota_pause=False):
     """Upload, analyse and clean up the complete source video using one consistent Gemini key."""
-    models = vision_models()
+    configured_models = vision_models()
+    fp = resilience.fingerprint(key)
+    models = [m for m in configured_models if resilience.allow("gemini", fp, m)]
+    if not models:  # nothing could analyse the file, so do not spend an upload on it
+        c = resilience.state("gemini", fp, configured_models[0])
+        raise VideoSourceError(f"Gemini is suspended for every video model ({c['kind']}: {c.get('reason', '')[:120]}); nothing was uploaded. "
+                               + ("Replace the rejected GEMINI_API_KEY." if c["kind"] == "auth" else "Retry later."))
     model = models[0]
     p = Path(path)
     file_name, deleted = None, False
@@ -314,13 +342,13 @@ def _analyse_entire_video_with_key(path, title, meta, key, *, ignore_quota_pause
         "Content-Type": "application/json",
     }
     try:
-        start = _gemini_request("POST", f"{GEMINI_FILES}/upload/v1beta/files", key, model, what="Gemini video upload initialisation", ignore_quota_pause=ignore_quota_pause,
+        start = _gemini_request("POST", f"{GEMINI_FILES}/upload/v1beta/files", key, FILES_SCOPE, what="Gemini video upload initialisation", ignore_quota_pause=ignore_quota_pause,
                                 headers=headers, json={"file": {"display_name": f"NEXORA-{title[:60]}"}}, timeout=60)
         upload_url = start.headers.get("X-Goog-Upload-URL")
         if not upload_url:
             raise VideoSourceError("Gemini did not return a resumable upload URL")
         with p.open("rb") as stream:
-            uploaded = _gemini_request("POST", upload_url, key, model, what="Gemini video upload", ignore_quota_pause=ignore_quota_pause,
+            uploaded = _gemini_request("POST", upload_url, key, FILES_SCOPE, what="Gemini video upload", ignore_quota_pause=ignore_quota_pause,
                                        headers={"X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize"}, data=stream, timeout=(30, 1200))
         try:
             payload_u = uploaded.json()
@@ -333,7 +361,7 @@ def _analyse_entire_video_with_key(path, title, meta, key, *, ignore_quota_pause
         # Gemini processes uploaded video asynchronously before it can be used as model input.
         active = False
         for _ in range(180):
-            status = _gemini_request("GET", f"{GEMINI_FILES}/v1beta/{file_name}", key, model, what="Gemini video processing status", ignore_quota_pause=ignore_quota_pause,
+            status = _gemini_request("GET", f"{GEMINI_FILES}/v1beta/{file_name}", key, FILES_SCOPE, what="Gemini video processing status", ignore_quota_pause=ignore_quota_pause,
                                      headers={"x-goog-api-key": key}, timeout=30)
             try:
                 state = status.json().get("state", "")
@@ -383,8 +411,10 @@ Use source timestamps in seconds. Include as many meaningful scenes as possible 
             )
 
         def parse_analysis(response):
+            payload = None
             try:
-                return _parse_gemini_video_analysis(response.json())
+                payload = response.json()
+                return _parse_gemini_video_analysis(payload)
             except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
                 finish = ""
                 try:
