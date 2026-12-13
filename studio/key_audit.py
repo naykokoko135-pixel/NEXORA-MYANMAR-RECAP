@@ -5,6 +5,7 @@
 Each run spends one request per distinct Gemini key and model from the daily quota. A passing text request does not prove that
 full-video analysis will work.
 """
+import argparse
 import os
 import re
 import sys
@@ -97,7 +98,32 @@ def audit_text_providers(out=print) -> bool:
                 out(f"{slot} SUMMARY: no model passed")
     return all_ok
 
-def main() -> int:
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Audit configured AI provider credentials.")
+    parser.add_argument(
+        "--config-only",
+        action="store_true",
+        help="Check that Gemini is configured without sending quota-consuming API requests.",
+    )
+    args = parser.parse_args(argv)
+    if args.config_only:
+        gemini_slots = [slot for slot in GEMINI_SLOTS if resilience.clean_secret(os.getenv(slot, ""))]
+        if not gemini_slots:
+            print("FAIL: no Gemini API key is configured.")
+            return 2
+        print(f"PASS: Gemini credentials configured in {len(gemini_slots)} slot(s); no provider requests sent.")
+        for name, meta in providers.CATALOG.items():
+            if name == "gemini":
+                continue
+            slots = ("CLOUDFLARE_API_TOKEN",) if name == "cloudflare" else meta["env"]
+            configured_slots = [
+                slot for slot in slots
+                if resilience.clean_secret(os.getenv(slot, ""))
+            ]
+            if name == "cloudflare" and not resilience.clean_secret(os.getenv("CLOUDFLARE_ACCOUNT_ID", "")):
+                configured_slots = []
+            print(f"{name}: {'configured' if configured_slots else 'not configured'}")
+        return 0
     code = audit_gemini()
     text_ok = audit_text_providers()
     if code:
