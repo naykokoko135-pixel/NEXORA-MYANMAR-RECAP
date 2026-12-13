@@ -1,6 +1,20 @@
 name: Licensed Movie Footage MP4 Smoke Test
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "smoke_licensed_movie_pipeline.py"
+      - ".github/workflows/smoke-licensed-movie.yml"
+      - "clip_source_finder.py"
+      - "licensed_video_pipeline.py"
+      - "source_video_renderer.py"
+      - "tts_builder.py"
+      - "video_effects.py"
+      - "audio_mastering.py"
+      - "motion_presets.py"
+      - "subtitle_styles.py"
+      - "fade_effects.py"
   push:
     branches: [main]
     paths:
