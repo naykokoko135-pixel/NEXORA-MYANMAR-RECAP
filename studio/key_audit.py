@@ -103,8 +103,11 @@ def main() -> int:
     if code:
         return code
     if not text_ok:
-        print("Configured text-provider credentials failed every available model; remove stale keys or repair the provider settings.")
-        return 3
+        print("WARNING: one or more optional text-provider credentials are configured but unavailable on every tested model.")
+        print("The Studio may continue with healthy providers; unavailable providers must remain marked degraded and must not be counted as usable.")
+        if os.getenv("NEXORA_REQUIRE_ALL_TEXT_PROVIDERS", "0").strip().lower() in {"1", "true", "yes", "on"}:
+            print("NEXORA_REQUIRE_ALL_TEXT_PROVIDERS is enabled; failing the strict all-providers gate.")
+            return 3
     return 0
 
 
