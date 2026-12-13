@@ -98,14 +98,14 @@ def audit_text_providers(out=print) -> bool:
                 out(f"{slot} SUMMARY: no model passed")
     return all_ok
 
-def main(argv=None) -> int:
+def main(argv=()) -> int:
     parser = argparse.ArgumentParser(description="Audit configured AI provider credentials.")
     parser.add_argument(
         "--config-only",
         action="store_true",
         help="Check that Gemini is configured without sending quota-consuming API requests.",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args(list(argv))
     if args.config_only:
         gemini_slots = [slot for slot in GEMINI_SLOTS if resilience.clean_secret(os.getenv(slot, ""))]
         if not gemini_slots:
@@ -138,4 +138,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
