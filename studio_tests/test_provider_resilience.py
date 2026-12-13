@@ -191,6 +191,22 @@ class HttpErrorTests(Base):
         self.assertEqual(len(net.calls), n, "open breakers must not send requests")
         self.assertIn("circuit breakers", str(cm.exception))
 
+    def test_transient_breaker_for_one_model_does_not_block_gemini_model_fallback(self):
+        fp = providers.key_fingerprint("gemini")
+        for _ in range(resilience.TRANSIENT_THRESHOLD):
+            opened = resilience.record_failure(
+                "gemini", "server", status=503, key_fp=fp,
+                model="gemini-3.8-flash", detail="model overloaded",
+            )
+        self.assertIsNotNone(opened)
+        self.assertEqual(
+            resilience.state("gemini", fp, "gemini-3.8-flash")["kind"], "server"
+        )
+        self.assertIsNone(
+            resilience.state("gemini", fp, "gemini-3.7-flash"),
+            "a 503 circuit for one model must not block the next model fallback",
+        )
+
     def test_transient_breaker_recovers_after_cooldown_and_success_resets(self):
         net = Net(**{"generativelanguage": [resp(503, text="down")], "groq.com": [resp(503, text="down")]})
         for i in range(2):

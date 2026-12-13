@@ -1,6 +1,4 @@
-"""Download and render publicly accessible Internet Archive moving-video files.
-Rights metadata is retained for operator review and is not an automated gate.
-"""
+"""Download and render Internet Archive moving-video files only with CC0/PDM approval."""
 from __future__ import annotations
 
 import re
@@ -35,6 +33,15 @@ def download_internet_archive_source(source: dict, output_dir: str | Path) -> Pa
 
     if not isinstance(source, dict):
         raise InternetArchiveRenderError("Internet Archive source metadata မမှန်ပါ။")
+    license_uri = str(source.get("license_uri") or "").strip()
+    if (
+        license_uri not in ALLOWED_LICENSE_URIS
+        or source.get("license_verified") is not True
+        or source.get("download_enabled") is not True
+    ):
+        raise InternetArchiveRenderError(
+            "Internet Archive Auto-download ကို CC0/Public Domain Mark လိုင်စင်အတည်ပြုမှသာ ခွင့်ပြုပါတယ်။"
+        )
     identifier = str(source.get("identifier") or "")
     if not re.fullmatch(r"[A-Za-z0-9_-]{5,100}", identifier):
         raise InternetArchiveRenderError("Internet Archive Identifier မမှန်ပါ။")

@@ -41,7 +41,7 @@ export default async function page(ctx) {
         });
         if (leadItems.length) {
           discoveryResultsBox.replaceChildren(card('Search results · source links', h('div', { class: 'stack sm' },
-            h('p', { class: 'muted sm' }, 'These are public source links. NEXORA does not decide usage rights; review them yourself before publishing.'),
+            h('p', { class: 'muted sm' }, 'Discovery-only links. These are not downloaded unless exact-title matching and an allowed reuse license are verified.'),
             h('ol', { class: 'stack sm' }, leadItems),
             err.failure_summary ? h('p', { class: 'muted xs' }, err.failure_summary) : null)));
         } else {
@@ -49,11 +49,11 @@ export default async function page(ctx) {
         }
         throw err;
       }
-    }, { btn, ok: 'Public source video found · recap queued' });
+    }, { btn, ok: 'Licensed source video downloaded · recap queued' });
     if (result?.project?.id) ctx.navigate(`#/renderer?project=${result.project.id}`);
   };
   const autoDiscoverCard = card('One-click · Search Video & Auto Recap', h('div', { class: 'stack' },
-    h('p', { class: 'muted sm' }, 'NEXORA searches Google and public title sources for moving videos. It does not filter downloads by license metadata; you review source rights before publishing. NEXORA still checks that the file is a valid video. No posters or still-image recaps.'),
+    h('p', { class: 'muted sm' }, 'NEXORA searches public title sources, then downloads only exact-title moving videos with verified CC0, Public Domain, CC BY or CC BY-SA licenses (Internet Archive: CC0/Public Domain Mark only). Unverified links stay discovery-only. No posters or still-image recaps.'),
     h('div', { class: 'row' }, h('span', { class: 'lbl-s' }, 'Target platform:'), autoPlatformLabel),
     h('button', { class: 'btn primary lg', write: true, disabled: !ctx.canWrite || undefined, onclick: (e) => autoDiscover(e.currentTarget) },
       icon('search', 16), 'SEARCH VIDEO · AUTO RECAP')),

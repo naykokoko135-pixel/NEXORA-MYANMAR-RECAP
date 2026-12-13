@@ -34,7 +34,7 @@ def test_narrated_renderer_rejects_non_reusable_license_before_network():
 
     with pytest.raises(LicensedClipError):
         render_licensed_narrated_preview(
-            {"license": "CC BY-NC 4.0", "url": "https://upload.wikimedia.org/example.webm"},
+            {"license": "CC BY-NC 4.0", "license_url": "https://creativecommons.org/licenses/by-nc/4.0/", "license_verified": False, "download_enabled": False, "url": "https://upload.wikimedia.org/example.webm"},
             b"fake-mp3",
             "1\\n00:00:00,000 --> 00:00:01,000\\nမင်္ဂလာပါ\\n",
             "unused.mp4",
@@ -48,7 +48,7 @@ def test_narrated_renderer_rejects_invalid_srt_before_network():
 
     with pytest.raises(LicensedClipError):
         render_licensed_narrated_preview(
-            {"license": "CC BY 4.0", "url": "https://upload.wikimedia.org/example.webm"},
+            {"license": "CC BY 4.0", "license_url": "https://creativecommons.org/licenses/by/4.0/", "license_verified": True, "download_enabled": True, "url": "https://upload.wikimedia.org/example.webm"},
             b"fake-mp3",
             "caption without timestamps",
             "unused.mp4",
@@ -114,8 +114,45 @@ def test_download_accepts_cc0_license_with_mocked_video_response(monkeypatch, tm
     monkeypatch.setattr(urllib.request, "build_opener", lambda *args: Opener())
     target = tmp_path / "cc0.webm"
     result = download_licensed_source(
-        {"license": "CC0 1.0", "url": "https://upload.wikimedia.org/example.webm"},
+        {"license": "CC0 1.0", "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+         "license_verified": True, "download_enabled": True,
+         "url": "https://upload.wikimedia.org/example.webm"},
         target,
         max_bytes=1024,
     )
     assert result.read_bytes() == b"webmdata"
+
+
+
+def test_direct_commons_downloader_rejects_unverified_license_before_network(monkeypatch, tmp_path):
+    import urllib.request
+    import pytest
+    from licensed_video_pipeline import LicensedClipError, download_licensed_source
+
+    def unexpected_network(*args, **kwargs):
+        raise AssertionError("network must not be reached for an unverified license")
+
+    monkeypatch.setattr(urllib.request, "build_opener", unexpected_network)
+    with pytest.raises(LicensedClipError, match="License URL"):
+        download_licensed_source(
+            {"license": "CC BY 4.0", "url": "https://upload.wikimedia.org/example.webm"},
+            tmp_path / "blocked.webm",
+            max_bytes=1024,
+        )
+
+
+
+def test_commons_preview_rejects_unverified_license_before_network(monkeypatch, tmp_path):
+    import urllib.request
+    import pytest
+    from licensed_video_pipeline import LicensedClipError, render_licensed_preview
+
+    def unexpected_network(*args, **kwargs):
+        raise AssertionError("network must not be reached for an unverified license")
+
+    monkeypatch.setattr(urllib.request, "build_opener", unexpected_network)
+    with pytest.raises(LicensedClipError, match="License URL"):
+        render_licensed_preview(
+            {"license": "CC BY 4.0", "url": "https://upload.wikimedia.org/example.webm"},
+            tmp_path / "blocked.mp4",
+        )

@@ -82,9 +82,12 @@ export default async function page(ctx) {
     if (!S.pid) { pSig = ''; pipeBox.replaceChildren(card('Pipeline', emptyState({ icon: 'film', title: 'Select a project', text: 'Choose a project above to see its stages, progress and logs.' }))); return; }
     const pid = S.pid;
     try {
-      const d = await api.get(`/api/projects/${enc(pid)}`);
+      const [d, source] = await Promise.all([
+        api.get(`/api/projects/${enc(pid)}`),
+        api.get(`/api/projects/${enc(pid)}/video-source`).catch(() => ({ ready: false }))
+      ]);
       if (pid !== S.pid || !S.alive) return;
-      const sig = JSON.stringify(d); if (!force && sig === pSig) return; pSig = sig;
+      const sig = JSON.stringify({ d, source }); if (!force && sig === pSig) return; pSig = sig;
       const p = d.project, active = ['queued', 'running'].includes(p.status);
       const stageSel = h('select', { id: 'rs', 'aria-label': 'Run from stage', write: true, onchange: (e) => { S.runStage = e.target.value; } }, STAGES.map((s) => h('option', { value: s }, titleCase(s))));
       stageSel.value = S.runStage || (STAGES.includes(p.stage) ? p.stage : STAGES[0]);
@@ -93,6 +96,11 @@ export default async function page(ctx) {
         h('div', { class: 'row' }, platformBadge(p.platform), statusBadge(p.status), p.stage ? badge(`Stage: ${titleCase(p.stage)}`, 'blue') : null, h('span', { class: 'muted sm' }, `Project #${p.id} · updated ${fmtRel(p.updated)}`)),
         h('div', { class: 'job-prog' }, progressBar(p.progress, p.status === 'failed' ? 'err' : 'gold'), h('b', {}, Math.round(p.progress || 0) + '%')),
         pipeline(p, d.jobs),
+        source?.ready ? card('Original source video', h('div', { class: 'stack sm' },
+          h('div', { class: 'row between' }, h('b', {}, source.filename || 'Source video'), source.license_metadata_verified ? badge('License metadata verified', 'success') : badge('Rights review needed', 'warning')),
+          h('p', { class: 'muted sm' }, `${fmtDur(source.duration)} · ${source.width}×${source.height} · ${source.license || 'User-provided source'}`),
+          source.source_url ? h('a', { class: 'btn sm ghost', href: source.source_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open source page ', icon('external', 12)) : null,
+          source.download_url ? h('a', { class: 'btn sm primary', href: source.download_url, download: source.filename || 'source-video' }, icon('download', 14), 'Download source video') : null)) : null,
         p.error ? h('div', { class: 'banner error', role: 'alert' }, icon('alert'), h('div', {}, p.error)) : null,
         h('div', { class: 'row' }, h('div', { class: 'field' }, h('label', { for: 'rs' }, 'Run from stage'), stageSel),
           h('label', { class: 'row', style: { gap: '6px' } }, force_, 'Force (ignore cached outputs)'),

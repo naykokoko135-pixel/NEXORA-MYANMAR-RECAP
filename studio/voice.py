@@ -88,10 +88,15 @@ def ladder(voice_key: str, profile: dict | None) -> list[str]:
 
 # ------------------------------------------------------------------ engine primitives (text -> wav 24k mono + padding)
 def _to_wav(src, dst):
-    r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-ar", "24000", "-ac", "1", "-af", f"apad=pad_dur={PAD}", "-c:a", "pcm_s16le", str(dst)],
-                       capture_output=True, text=True)
-    if r.returncode != 0 or not Path(dst).exists():
-        raise VoiceError("audio conversion failed: " + r.stderr[-200:])
+    part = Path(dst).with_suffix(".part.wav")  # a killed conversion must not leave a file that a resumed run would reuse
+    try:
+        r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-ar", "24000", "-ac", "1", "-af", f"apad=pad_dur={PAD}", "-c:a", "pcm_s16le", str(part)],
+                           capture_output=True, text=True)
+        if r.returncode != 0 or not part.exists():
+            raise VoiceError("audio conversion failed: " + r.stderr[-200:])
+        os.replace(part, dst)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def _edge_one(text, voice_key, user_rate, user_pitch, raw):
@@ -213,7 +218,9 @@ def _synth_all(engine, flat, voice_key, profile, user_rate, user_pitch, workdir,
     def one(i):
         check_cancel()
         text = flat[i]["my"]
-        key = hashlib.sha1(f"{engine}|{voice_key}|{user_rate}|{user_pitch}|{text}".encode()).hexdigest()[:10]
+        sample = Path((profile or {}).get("sample_path") or "")
+        sample = hashlib.sha1(sample.read_bytes()).hexdigest() if sample.is_file() else ""  # a re-uploaded sample keeps its path
+        key = hashlib.sha1(f"{engine}|{voice_key}|{sample}|{user_rate}|{user_pitch}|{text}".encode()).hexdigest()[:10]
         wav = cache / f"s{i:05d}_{key}.wav"
         if not (wav.exists() and wav.stat().st_size > 1000):  # cached from an interrupted earlier attempt
             last = None

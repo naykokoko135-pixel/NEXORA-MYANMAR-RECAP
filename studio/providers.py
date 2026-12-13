@@ -27,7 +27,7 @@ _stats_lock = threading.Lock()
 # Provider catalog. Endpoints/shapes follow each vendor's public API docs; model names are only DEFAULTS (editable in Studio > Settings) because
 # free-tier model lists change often. None of these has been called with a live key from this repository's tests.
 CATALOG = {
-    "gemini": {"label": "Google Gemini", "kind": "gemini", "env": ("GEMINI_API_KEY_1", "GEMINI_API_KEY_2", "GEMINI_API_KEY"), "models": list(dict.fromkeys(config.GEMINI_MODELS + [config.GEMINI_DEFAULT_MODEL]))},
+    "gemini": {"label": "Google Gemini", "kind": "gemini", "env": ("GEMINI_API_KEY_1", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3", "GEMINI_API_KEY"), "models": list(dict.fromkeys(config.GEMINI_MODELS + [config.GEMINI_DEFAULT_MODEL]))},
     "groq": {"label": "Groq", "kind": "chat", "url": "https://api.groq.com/openai/v1/chat/completions", "env": ("GROQ_API_KEY",),
              "models": ["openai/gpt-oss-120b"]},
     "cloudflare": {"label": "Cloudflare Workers AI", "kind": "cloudflare", "env": ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"),
@@ -130,8 +130,8 @@ def _classify(status: int, text: str) -> str:
     t = (text or "").lower()
     if status in (429, 402) or "quota" in t or "resource_exhausted" in t or "rate limit" in t or "insufficient_quota" in t:
         return "quota"
-    if status in (401, 403):
-        return "auth"
+    if status in (401, 403) or (status == 400 and any(m in t for m in ("api key not valid", "api_key_invalid", "api key expired"))):
+        return "auth"  # Google reports an invalid or expired key as HTTP 400
     if status == 404:
         return "model_missing"  # unknown/retired model id or wrong endpoint
     if status == 408:
@@ -186,10 +186,10 @@ def _call_openai(prompt, system, model, timeout=120):  # kept for callers/tests 
     return _call_chat("openai", prompt, system, model, timeout)
 
 
-def _call_cloudflare(prompt, system, model, timeout=120):
+def _call_cloudflare(prompt, system, model, timeout=120, api_key=None):
     acct = _env("CLOUDFLARE_ACCOUNT_ID")
     msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
-    r = _post("cloudflare", f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/run/{model}", {"Authorization": f"Bearer {_env('CLOUDFLARE_API_TOKEN')}"},
+    r = _post("cloudflare", f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/run/{model}", {"Authorization": f"Bearer {api_key or _env('CLOUDFLARE_API_TOKEN')}"},
               {"messages": msgs, "max_tokens": 4096}, timeout)
     if r.status_code != 200:
         raise _err("cloudflare", r, None)
@@ -202,9 +202,9 @@ def _call_cloudflare(prompt, system, model, timeout=120):
     return out if isinstance(out, str) else str(out)
 
 
-def _call_cohere(prompt, system, model, timeout=120):
+def _call_cohere(prompt, system, model, timeout=120, api_key=None):
     msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
-    r = _post("cohere", CATALOG["cohere"]["url"], {"Authorization": f"Bearer {key_for('cohere')}"}, {"model": model, "messages": msgs}, timeout)
+    r = _post("cohere", CATALOG["cohere"]["url"], {"Authorization": f"Bearer {api_key or key_for('cohere')}"}, {"model": model, "messages": msgs}, timeout)
     if r.status_code != 200:
         raise _err("cohere", r, None)
     try:
@@ -255,9 +255,9 @@ def _call(provider, prompt, system, json_mode, model, api_key=None):
     if kind == "gemini":
         return _call_gemini(prompt, system, model, json_mode, api_key=api_key)
     if kind == "cloudflare":
-        return _call_cloudflare(prompt, system, model)
+        return _call_cloudflare(prompt, system, model, api_key=api_key)
     if kind == "cohere":
-        return _call_cohere(prompt, system, model)
+        return _call_cohere(prompt, system, model, api_key=api_key)
     return _call_chat(provider, prompt, system, model, api_key=api_key)
 
 
@@ -343,6 +343,17 @@ def complete(prompt: str, system: str = "", json_mode: bool = True, *, retries: 
         _record("mock", True)
         return mock_ai.respond(prompt, system, json_mode)
     cfg, usable = _live_order(exclude_providers, force_fallback)
+    try:
+        return _complete_routed(prompt, system, json_mode, cfg, usable, retries, purpose)
+    except ProviderError as exc:
+        out = _gemini_other_models(prompt, system, json_mode, cfg["models"]["gemini"]) if "gemini" in usable else None
+        if out is None:
+            raise exc
+        store.clear_alert("ai_quota")
+        return out
+
+
+def _complete_routed(prompt, system, json_mode, cfg, usable, retries, purpose):
     if not usable:
         store.raise_alert("ai_not_configured", "error", "No eligible AI provider is configured. Set a supported provider key in the server environment and check the selected provider order.")
         raise ProviderError("none", "not_configured", "No AI provider configured (set OPENAI_API_KEY or GEMINI_API_KEY)")
@@ -362,6 +373,42 @@ def _retryable(kind: str) -> bool:
     return kind in resilience.TRANSIENT_KINDS
 
 
+def gemini_models(preferred: str) -> list[str]:
+    names = [preferred, *config.GEMINI_FALLBACK_MODELS]
+    return list(dict.fromkeys(config.GEMINI_RETIRED.get(m, m) for m in names if m))
+
+
+def _gemini_other_models(prompt, system, json_mode, preferred) -> str | None:
+    """Last resort after every provider failed: Gemini's other models, on every key. None when none of them answered.
+
+    Only used when Google reported the preferred model's limit as per model, so a project-wide or unexplained quota pause still
+    means "send nothing", and plain outages keep the router's bounded request count.
+    """
+    keys, models = _provider_keys("gemini"), gemini_models(preferred)
+    fps = [resilience.fingerprint(k) for k in keys]
+    if not any(quota.pair_pause(fp, models[0]) for fp in fps):
+        return None
+    for model in models[1:]:
+        for key, fp in zip(keys, fps):
+            if quota.pair_pause(fp, model) or not resilience.allow("gemini", fp, model):
+                continue
+            try:
+                out = _call("gemini", prompt, system, json_mode, model, api_key=key)
+            except ProviderError as exc:
+                _event("gemini", "error", exc.status, exc.kind, f"fallback model {model}: {exc}", purpose="model_fallback")
+                if exc.kind == "quota":
+                    quota.pause_pair(fp, model, exc.text or str(exc), exc.retry_after, fps=fps, models=models)
+                else:
+                    resilience.record_failure("gemini", exc.kind, status=exc.status, key_fp=fp, model=model, detail=str(exc), per_key=True)
+                continue
+            resilience.record_success("gemini", model, fp)
+            quota.record("gemini", True, 200, "model_fallback")
+            _record("gemini", True)
+            _event("gemini", "fallback", kind="served", to="gemini", detail=f"{models[0]} unavailable; {model} answered", purpose="model_fallback")
+            return out
+    return None
+
+
 def _call_with_key_rotation(provider, prompt, system, json_mode, model):
     """Try every configured key for this provider before falling back to another provider."""
     keys = _provider_keys(provider)
@@ -373,6 +420,9 @@ def _call_with_key_rotation(provider, prompt, system, json_mode, model):
             return _call(provider, prompt, system, json_mode, model, api_key=api_key)
         except ProviderError as exc:
             last_error = exc
+            if provider == "gemini" and exc.kind == "quota" and "PerModel" in (exc.text or ""):
+                quota.pause_pair(resilience.fingerprint(api_key), model, exc.text, exc.retry_after,
+                                 fps=[resilience.fingerprint(k) for k in keys], models=gemini_models(model))
             # These failures can be credential-specific. Keep trying the next key before pausing/falling back.
             if exc.kind not in ("auth", "quota", "server", "network", "timeout"):
                 raise
@@ -400,7 +450,7 @@ def _complete_live(prompt, system, json_mode, cfg, usable, retries, purpose):
                 out = _call_with_key_rotation(prov, prompt, system, json_mode, model)
                 _record(prov, True)
                 quota.record(prov, True, 200, purpose)
-                resilience.record_success(prov)
+                resilience.record_success(prov, model, fp)
                 store.clear_alert("ai_not_configured")
                 store.clear_alert("ai_quota")
                 store.clear_alert(f"ai_auth_{prov}")
@@ -461,7 +511,7 @@ def test(provider: str) -> dict:
     t0 = time.time()
     try:
         _call(provider, "Reply with the single word: ok", "", False, model)
-        resilience.record_success(provider)
+        resilience.record_success(provider, model, key_fingerprint(provider))
         _record(provider, True)
         quota.record(provider, True, 200, "test")
         return {"ok": True, "latency_ms": int((time.time() - t0) * 1000), "error": None, "configured": True}

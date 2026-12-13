@@ -21,7 +21,7 @@ def _response(payload):
 
 
 class InternetArchiveVideoFinderTests(unittest.TestCase):
-    def test_returns_exact_title_public_video_for_operator_rights_review(self):
+    def test_cc_by_record_is_discovery_only_not_download_enabled(self):
         search = {"response": {"docs": [{"identifier": "open-film-123", "title": "Open Film (2020)"}]}}
         metadata = {
             "metadata": {
@@ -41,7 +41,8 @@ class InternetArchiveVideoFinderTests(unittest.TestCase):
         self.assertEqual(result[0]["license"], "CC BY 4.0")
         self.assertEqual(result[0]["runtime_seconds"], 2880)
         self.assertEqual(result[0]["files"][0]["name"], "open-film.mp4")
-        self.assertTrue(result[0]["download_enabled"])
+        self.assertFalse(result[0]["download_enabled"])
+        self.assertFalse(result[0]["license_verified"])
         self.assertFalse(result[0]["reuse_ready"])
         self.assertIn("uploader", result[0]["notice"].lower())
 
@@ -65,8 +66,9 @@ class InternetArchiveVideoFinderTests(unittest.TestCase):
                 result = search_internet_archive_licensed_video("Public Film")
             self.assertEqual(len(result), 1)
             self.assertTrue(result[0]["download_enabled"])
+            self.assertTrue(result[0]["license_verified"])
 
-    def test_returns_item_with_nonstandard_license_for_operator_review(self):
+    def test_returns_item_with_nonstandard_license_as_discovery_only(self):
         search = {"response": {"docs": [{"identifier": "restricted-123", "title": "Restricted Film"}]}}
         metadata = {
             "metadata": {
@@ -79,7 +81,8 @@ class InternetArchiveVideoFinderTests(unittest.TestCase):
                    side_effect=[_response(search), _response(search), _response(metadata)]):
             result = search_internet_archive_licensed_video("Restricted Film")
         self.assertEqual(len(result), 1)
-        self.assertTrue(result[0]["download_enabled"])
+        self.assertFalse(result[0]["download_enabled"])
+        self.assertFalse(result[0]["license_verified"])
         self.assertTrue(result[0]["rights_review_required"])
 
     def test_requires_exact_title_match(self):
@@ -126,8 +129,10 @@ class InternetArchiveVideoFinderTests(unittest.TestCase):
             self.assertEqual(search_internet_archive_licensed_video("Open Film"), [])
 
     def test_license_allowlist_excludes_nc_nd(self):
-        self.assertIn("https://creativecommons.org/licenses/by/4.0/", ALLOWED_LICENSES)
-        self.assertIn("https://creativecommons.org/licenses/by-sa/4.0/", ALLOWED_LICENSES)
+        self.assertNotIn("https://creativecommons.org/licenses/by/4.0/", ALLOWED_LICENSES)
+        self.assertNotIn("https://creativecommons.org/licenses/by-sa/4.0/", ALLOWED_LICENSES)
+        self.assertIn("https://creativecommons.org/publicdomain/zero/1.0/", ALLOWED_LICENSES)
+        self.assertIn("https://creativecommons.org/publicdomain/mark/1.0/", ALLOWED_LICENSES)
         self.assertNotIn("https://creativecommons.org/licenses/by-nc/4.0/", ALLOWED_LICENSES)
         self.assertNotIn("https://creativecommons.org/licenses/by-nd/4.0/", ALLOWED_LICENSES)
 

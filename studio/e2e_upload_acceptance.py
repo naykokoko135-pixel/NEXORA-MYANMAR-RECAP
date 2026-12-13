@@ -47,7 +47,7 @@ async def run(a):
                        "VOICE_PROFILE_DB_PATH": str(root / "voices"), "NEXORA_ADMIN_PASSWORD": "e2e-admin-password-123"})
     if a.live_ai:
         os.environ.pop("NEXORA_AI_MOCK", None)
-        if not any(os.getenv(k) for k in ("GEMINI_API_KEY_1", "GEMINI_API_KEY_2", "GEMINI_API_KEY")):
+        if not any(os.getenv(k) for k in ("GEMINI_API_KEY_1", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3", "GEMINI_API_KEY")):
             raise RuntimeError("--live-ai requires a configured Gemini API key for full-video analysis")
     else:
         os.environ["NEXORA_AI_MOCK"] = "1"
@@ -91,6 +91,9 @@ async def run(a):
                 print("  ", cur, flush=True)
                 last = cur
             if p.get("status") in ("ready_to_publish", "published", "failed", "cancelled"):
+                break
+            resume = db.one("SELECT MIN(not_before) t FROM jobs WHERE project_id=? AND status='queued'", (pid,)) if p.get("status") == "paused" else None
+            if resume and (resume["t"] or 0) > t0 + a.timeout:  # cannot resume inside this run: fail now instead of idling
                 break
         report.update(final_status=p.get("status"), error=p.get("error"), elapsed_s=round(time.time() - t0, 1))
         files = {f["kind"]: f for f in p.get("files", [])}

@@ -111,7 +111,9 @@ def validate_source(src: dict, platform: str) -> list[dict]:
     if src.get("video_analysis_ready") and src.get("visual_medium") not in ("live_action", "anime", "2d_cartoon", "3d_animation"):
         checks.append({"name": "verified visual medium", "ok": False, "detail": src.get("visual_medium") or "AI could not classify the source video"})
     if src.get("visual_medium") == "mixed":
-        checks.append({"name": "single consistent visual medium", "ok": False, "detail": "the uploaded video mixes live-action and animation; choose a matching single-medium category"})
+        checks.append({"name": "single consistent visual medium", "ok": False, "detail": "parts of the video were classified as different media"
+                       + (f" (segments in order: {', '.join(src['segment_media'])})" if src.get("segment_media") else "")
+                       + "; choose a matching single-medium category"})
     if cat in ("3D Animation", "Cartoon", "Anime", "Donghua"):
         checks.append({"name": "animated work (not live-action)", "ok": animated, "detail": src.get("visual_medium") or ("genre/catalog says animation" if animated else "no animation evidence")})
     if cat == "3D Animation":
@@ -149,6 +151,25 @@ def source_view(src: dict, platform: str, source_id: str = "") -> dict:
             "checks": checks, "source_id": source_id}
 
 
+def _analysis_story_scenes(analysis: dict) -> list[dict]:
+    """Return timestamped observations from either supported analysis schema.
+
+    video_recap.analyse() persists normalized observations under frames;
+    Gemini's raw response uses scenes. Accept both without falling back to
+    prose summaries when timestamped observations are available.
+    """
+    if not isinstance(analysis, dict):
+        return []
+    for key in ("frames", "scenes"):
+        value = analysis.get(key)
+        if isinstance(value, list):
+            rows = [row for row in value if isinstance(row, dict) and
+                    str(row.get("description") or row.get("summary") or row.get("dialogue") or "").strip()]
+            if rows:
+                return rows
+    return []
+
+
 def stage_research(ctx: Ctx):
     if video_recap.upload_in_progress(ctx.pid):
         raise StagePause(time.time() + 3, "Waiting for the source-video upload to finish", kind="wait")
@@ -176,6 +197,9 @@ def stage_research(ctx: Ctx):
         ctx.log("Analysing the complete original video with multimodal AI (visual scenes and audible dialogue)")
         try:
             analysis = video_recap.analyse(source_path, ctx.row["title"], core.work_dir(ctx.pid) / "video_analysis")
+        except providers.QuotaPause as e:
+            limit = re.search(r"\[[^\[\]]+\]$", str(e))  # "[model; quota id]" of the request that was refused
+            raise StagePause(e.until, f"AI quota reached during video analysis; resuming {core.fmt_bkk(e.until)}" + (f" {limit.group()}" if limit else ""))
         except video_recap.VideoSourceError as e:
             raise StageError(f"Original-video analysis failed: {e}", recoverable=_is_network(e))
         analysis["path_size"] = source_path.stat().st_size
@@ -220,6 +244,7 @@ def stage_research(ctx: Ctx):
         ctx.log("The video title could not be independently identified; continuing based on your title", "warn")
     src["recap_style"] = analysis.get("recap_style", "mixed")
     src["visual_medium"] = analysis.get("visual_medium", "unknown")
+    src["segment_media"] = analysis.get("segment_media", [])
     src["video_summary"] = str(analysis.get("overall_summary", ""))[:2500]
     src["video_audio_notes"] = str(analysis.get("audio_notes", ""))[:2400]
     src["video_audio_transcript"] = analysis.get("audio_transcript", [])
@@ -229,7 +254,7 @@ def stage_research(ctx: Ctx):
     src["video_characters"] = analysis.get("characters", [])
     src["video_story_sequence"] = analysis.get("story_sequence", [])
     # Keep the timestamped scene objects as the primary script evidence; story_sequence strings are only summaries.
-    src["video_frames"] = analysis.get("scenes", [])
+    src["video_frames"] = _analysis_story_scenes(analysis)
     if not src.get("intro"):
         src["intro"] = analysis.get("overall_summary", "")
     existing_sources = src.get("sources") if isinstance(src.get("sources"), list) else []
@@ -242,7 +267,7 @@ def stage_research(ctx: Ctx):
     src["source_refs"] = view["sources"]
     store.set_research(ctx.pid, src)
     store.write_json_file(ctx.pid, "source", "source.json", {k: v for k, v in view.items()} | {"fetched": time.time()})
-    ctx.log(f"Verified from full video: {src['title']} ({src.get('year')}) [{src.get('category')}] — {len(analysis.get('frames', []))} timestamped scenes; style={src['recap_style']}")
+    ctx.log(f"Verified from full video: {src['title']} ({src.get('year')}) [{src.get('category')}] — {len(_analysis_story_scenes(analysis))} timestamped scenes; style={src['recap_style']}")
     ctx.progress(1.0, "full-video analysis verified")
 
 
@@ -421,7 +446,7 @@ def stage_voice(ctx: Ctx):
     # AI extensions can arrive in small sections; allow enough bounded passes to
     # reach the requested long-form target without ever exceeding the source cap.
     for attempt in range(12):
-        shutil.rmtree(wd, ignore_errors=True)
+        # wd is not cleared here: sentences finished before an interruption are reused (file names hash the text and voice settings)
         try:
             res = voice.build_narration(sections, ctx.cfg["voice"], profile, wd, out_mp3, out_wav, user_rate=vs["rate"], user_pitch=vs["pitch"],
                                         log=ctx.log, progress=lambda f: ctx.progress(0.9 * f, "synthesizing narration"), check_cancel=ctx.check_cancel)
@@ -446,11 +471,24 @@ def stage_voice(ctx: Ctx):
                 break
             save_script(ctx.pid, sections, provider=doc.get("provider"), edited=doc.get("edited", False))
         else:
-            while dur > P["max"] * 60 and len(sections) > 3:
-                sections.pop(-2)
-                dur -= 60  # rough; real duration is re-measured on the next loop
+            # Trim narration rows, not only section objects: short-source E2E and
+            # compact scripts often contain a single section with many sentences.
+            total_items = sum(len(section.get("items", [])) for section in sections)
+            keep_items = max(8, int(total_items * (P["max"] * 60 / max(dur, 1.0)) * 0.92))
+            while total_items > keep_items:
+                candidates = [
+                    (len(section.get("items", [])), index)
+                    for index, section in enumerate(sections)
+                    if len(section.get("items", [])) > 1
+                ]
+                if not candidates:
+                    break
+                _, section_index = max(candidates)
+                items = sections[section_index]["items"]
+                items.pop(len(items) // 2)
+                total_items -= 1
             save_script(ctx.pid, sections, provider=doc.get("provider"), edited=doc.get("edited", False))
-            ctx.log("Narration longer than the platform maximum; trimmed middle sections and re-synthesizing")
+            ctx.log(f"Narration longer than the platform maximum; trimmed middle narration rows to {total_items} and re-synthesizing")
     output_min = P.get("output_min", P["min"])
     if not res or not (output_min * 60 <= res["duration"] <= P["max"] * 60):
         got = f"{res['duration'] / 60:.1f} min" if res else "none"
@@ -806,4 +844,4 @@ STAGE_FUNCS = {"research": stage_research, "script": stage_script, "voice": stag
 
 def _is_network(e: Exception) -> bool:
     s = f"{type(e).__name__} {e}".lower()
-    return any(k in s for k in ("timeout", "connection", "temporarily", "502", "503", "504", "429", "reset", "network", "unreachable", "max retries", "proxy", "invalid json", "incomplete or invalid", "did not cover the beginning", "gap in the video", "fewer than five valid", "not enough chronological"))
+    return any(k in s for k in ("timeout", "timed out", "http 500", "request failed (", "gemini is suspended for every video model (server", "connection", "temporarily", "502", "503", "504", "429", "reset", "network", "unreachable", "max retries", "proxy", "invalid json", "incomplete or invalid", "did not cover the beginning", "gap in the video", "fewer than five valid", "not enough chronological"))
