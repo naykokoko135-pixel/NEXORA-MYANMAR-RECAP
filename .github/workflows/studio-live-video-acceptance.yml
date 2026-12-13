@@ -20,7 +20,7 @@ on:
       - "studio/output_checks.py"
       - ".github/workflows/studio-live-video-acceptance.yml"
   pull_request:
-    branches: [main]
+    branches: [main, fix/strict-source-rights-and-daily-preflight]
     paths:
       - "studio/e2e_upload_acceptance.py"
       - "studio/base/script.py"
