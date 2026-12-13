@@ -93,10 +93,22 @@ export default async function page(ctx) {
           if (!r) { res.textContent = 'Test could not run.'; res.className = 'sm txt-err'; return; }
           res.textContent = r.ok ? `OK · ${r.latency_ms} ms` : `Failed: ${r.error || 'unknown error'}`; res.className = `sm ${r.ok ? 'txt-ok' : 'txt-err'}`;
         } }, icon('zap', 14), 'Test');
-        const keyName = ({gemini:'GEMINI_API_KEY',groq:'GROQ_API_KEY',cloudflare:'CLOUDFLARE_API_TOKEN',openrouter:'OPENROUTER_API_KEY',deepseek:'DEEPSEEK_API_KEY',cohere:'COHERE_API_KEY',openai:'OPENAI_API_KEY'})[p.id];
-        const keyPortal = KEY_PORTALS[keyName];
+        const keyNames = p.key_status?.variables || {};
+        const keyRows = Object.entries(keyNames).map(([name, info]) => {
+          const portal = KEY_PORTALS[name] || (name.startsWith('GEMINI_API_KEY_') ? KEY_PORTALS.GEMINI_API_KEY : name.startsWith('OPENAI_API_KEY_') ? KEY_PORTALS.OPENAI_API_KEY : null);
+          const present = info?.state === 'present';
+          return h('div', { class: 'row between sm' },
+            h('span', { class: 'mono' }, name),
+            h('span', { class: 'row' }, badge(present ? 'Set' : (info?.state || 'Missing'), present ? 'ok' : 'warn'),
+              portal ? externalLink(portal[1], 'Manage ↗') : null));
+        });
+        const extra = p.id === 'cloudflare'
+          ? h('p', { class: 'muted xs' }, 'Requires both CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.')
+          : p.id === 'gemini' ? h('p', { class: 'muted xs' }, 'All four credential slots are rotated independently; duplicate values are used once.')
+          : p.id === 'openai' ? h('p', { class: 'muted xs' }, 'OPENAI_API_KEY_1, OPENAI_API_KEY_2 and OPENAI_API_KEY are tried in order.')
+          : null;
         return h('div', { class: 'prov' }, h('div', { class: 'row between' }, h('b', {}, (p.label || p.id)), badge(p.configured ? 'Configured' : 'Not configured', p.configured ? 'ok' : 'err')),
-          keyPortal ? h('p', { class: 'sm muted' }, 'API key: ', externalLink(keyPortal[1], 'Get / manage key ↗'), ' · ', renderEnvLink(d.render_env_url)) : null,
+          keyRows.length ? h('div', { class: 'stack xs' }, h('span', { class: 'lbl-s' }, 'Credential slots · values hidden'), ...keyRows, extra, renderEnvLink(d.render_env_url)) : null,
           field('Model', inp), dl, h('p', { class: 'muted sm' }, `${p.calls ?? 0} calls · ${p.failures ?? 0} failures${p.last_ok ? ' · last OK ' + fmtRel(p.last_ok) : ''}`),
           p.last_error ? h('p', { class: 'txt-err sm' }, `Last error: ${p.last_error}`) : null, h('div', { class: 'row' }, test, res));
       });
