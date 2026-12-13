@@ -74,6 +74,15 @@ class KeyAuditTests(unittest.TestCase):
             self.assertFalse(key_audit.audit_text_providers(lines.append))
         self.assertTrue(any("no model passed" in line for line in lines))
 
+    def test_optional_text_provider_outage_does_not_block_healthy_gemini(self):
+        with mock.patch.dict("os.environ", {}, clear=True), mock.patch.object(key_audit, "audit_gemini", return_value=0), mock.patch.object(key_audit, "audit_text_providers", return_value=False), mock.patch("builtins.print") as output:
+            self.assertEqual(key_audit.main(), 0)
+        self.assertTrue(any("optional text-provider" in str(call) for call in output.call_args_list))
+
+    def test_strict_all_text_provider_gate_can_be_enabled_explicitly(self):
+        with mock.patch.dict("os.environ", {"NEXORA_REQUIRE_ALL_TEXT_PROVIDERS": "1"}, clear=True), mock.patch.object(key_audit, "audit_gemini", return_value=0), mock.patch.object(key_audit, "audit_text_providers", return_value=False), mock.patch("builtins.print"):
+            self.assertEqual(key_audit.main(), 3)
+
 
 class OutputCheckTests(unittest.TestCase):
     def setUp(self):
