@@ -110,7 +110,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/nexora-live-video"
           python - <<'PY'
           import json, urllib.parse, urllib.request
-          title = "File:Big Buck Bunny 1080p stereo.ogg"
+          title = "File:Big Buck Bunny medium.ogv"
           api = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode({
               "action": "query", "format": "json", "prop": "imageinfo",
               "iiprop": "extmetadata", "titles": title,
@@ -126,16 +126,16 @@ jobs:
           print(f"Verified Commons metadata: {license_name} — {license_url}")
           PY
           curl --fail --location --retry 4 --retry-all-errors \
-            "https://commons.wikimedia.org/wiki/Special:Redirect/file/Big_Buck_Bunny_1080p_stereo.ogg" \
-            -o "$RUNNER_TEMP/nexora-live-video/source.webm"
-          ffmpeg -y -v error -i "$RUNNER_TEMP/nexora-live-video/source.webm" \
+            "https://commons.wikimedia.org/wiki/Special:Redirect/file/Big_Buck_Bunny_medium.ogv" \
+            -o "$RUNNER_TEMP/nexora-live-video/source.ogv"
+          ffmpeg -y -v error -i "$RUNNER_TEMP/nexora-live-video/source.ogv" \
             -vf "scale=640:-2" -c:v libx264 -preset veryfast -crf 28 -pix_fmt yuv420p \
             -c:a aac -b:a 96k -movflags +faststart "$RUNNER_TEMP/nexora-live-video/source.mp4"
           ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_type,codec_name,width,height -of json "$RUNNER_TEMP/nexora-live-video/source.mp4"
           printf '%s\\n' \
             "Title: Big Buck Bunny (complete source)" \
-            "Creator: Blender Foundation / Peach Open Movie Project" \
-            "Source: https://commons.wikimedia.org/wiki/File:Big_Buck_Bunny_1080p_stereo.ogg" \
+            "Creator: (c) Blender Foundation / www.bigbuckbunny.org" \
+            "Source: https://commons.wikimedia.org/wiki/File:Big_Buck_Bunny_medium.ogv" \
             "License: CC BY 3.0 https://creativecommons.org/licenses/by/3.0/" \
             "Changes: complete source retained; transcoded to 640px-wide H.264/AAC for analysis and recap rendering." \
             > "$RUNNER_TEMP/nexora-live-video/ATTRIBUTION.txt"
