@@ -42,6 +42,38 @@ class TikTokSourcePreflightTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(len(result["plot"]), 1300)
 
+    def test_donghua_accepts_verified_3d_animation_medium(self):
+        src = {
+            "category": "Donghua",
+            "country": "CN",
+            "genres": ["Animation"],
+            "catalog": "AniList",
+            "wiki_url": "https://en.wikipedia.org/wiki/Example",
+            "plot": "P" * 1300,
+            "intro": "I" * 1000,
+            "video_analysis_ready": True,
+            "visual_medium": "3d_animation",
+        }
+        checks = validate_source(src, "tiktok")
+        medium_check = next(x for x in checks if x["name"] == "Donghua source medium")
+        self.assertTrue(medium_check["ok"])
+
+    def test_donghua_still_rejects_live_action_medium(self):
+        src = {
+            "category": "Donghua",
+            "country": "CN",
+            "genres": ["Animation"],
+            "catalog": "AniList",
+            "wiki_url": "https://en.wikipedia.org/wiki/Example",
+            "plot": "P" * 1300,
+            "intro": "I" * 1000,
+            "video_analysis_ready": True,
+            "visual_medium": "live_action",
+        }
+        checks = validate_source(src, "tiktok")
+        medium_check = next(x for x in checks if x["name"] == "Donghua source medium")
+        self.assertFalse(medium_check["ok"])
+
     def test_pipeline_source_gate_uses_plot_and_intro_for_tiktok_only(self):
         src = {
             "category": "International Movies",
