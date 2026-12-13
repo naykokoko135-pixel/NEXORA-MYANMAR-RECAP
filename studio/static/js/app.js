@@ -150,7 +150,7 @@ async function route() {
   }
 }
 function markNav(id) {
-  $('[data-route]').forEach((a) => (a.dataset.route === id ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  $$('[data-route]').forEach((a) => (a.dataset.route === id ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   const more = $('.nav-more');
   if (more) more.open = MORE.some((r) => r.id === id);
 }
