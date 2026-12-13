@@ -124,7 +124,7 @@ def validate_source(src: dict, platform: str) -> list[dict]:
     if src.get("video_analysis_ready") and cat == "Anime":
         checks.append({"name": "Anime source medium", "ok": src.get("visual_medium") == "anime", "detail": src.get("visual_medium")})
     if src.get("video_analysis_ready") and cat == "Donghua":
-        checks.append({"name": "Donghua source medium", "ok": src.get("visual_medium") in ("anime", "2d_cartoon"), "detail": src.get("visual_medium")})
+        checks.append({"name": "Donghua source medium", "ok": src.get("visual_medium") in ("anime", "2d_cartoon", "3d_animation"), "detail": src.get("visual_medium")})
     if src.get("video_analysis_ready") and cat == "Cartoon":
         checks.append({"name": "Cartoon source medium", "ok": src.get("visual_medium") in ("2d_cartoon", "3d_animation"), "detail": src.get("visual_medium")})
     if cat in ("Drama", "TV Series"):
