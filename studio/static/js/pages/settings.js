@@ -117,7 +117,13 @@ export default async function page(ctx) {
         const r = await act(() => api.put('/api/ai', { primary: primary.value, fallback: fb, models: m }), { btn: e.currentTarget, ok: 'AI settings saved' });
         if (r) loadAi();
       } }, icon('save', 16), 'Save AI settings');
-      return h('div', { class: 'stack' }, field('Primary provider', primary), toggle(fb, (v) => { fb = v; }, 'Fall back to the other provider on failure'), ...rows, h('div', {}, save));
+      return h('div', { class: 'stack' },
+        h('div', { class: 'banner info' }, icon('info'), h('div', {},
+          h('b', {}, 'Vision vs. text providers'),
+          h('p', { class: 'sm' }, 'Gemini handles full-video scene/story analysis. OpenAI, Groq, OpenRouter, DeepSeek, Cohere and Cloudflare are text-generation providers for Burmese script writing and fallback; they are never reported as video-vision models.'))),
+        field('Primary text/script provider', primary),
+        toggle(fb, (v) => { fb = v; }, 'Fall back to the next configured text provider on failure'),
+        ...rows, h('div', {}, save));
     }, { n: 4 });
   }
 
