@@ -84,6 +84,28 @@ class KeyAuditTests(unittest.TestCase):
             self.assertEqual(key_audit.main(), 3)
 
 
+    def test_config_only_audit_does_not_spend_provider_quota(self):
+        env = {
+            "GEMINI_API_KEY": "configured-gemini-key",
+            "GROQ_API_KEY": "configured-groq-key",
+        }
+        with mock.patch.dict("os.environ", env, clear=True), mock.patch.object(
+            key_audit.requests, "post", side_effect=AssertionError("network request must not be sent")
+        ):
+            with mock.patch("builtins.print") as output:
+                self.assertEqual(key_audit.main(["--config-only"]), 0)
+        rendered = "\\n".join(str(call) for call in output.call_args_list)
+        self.assertIn("no provider requests sent", rendered)
+        self.assertIn("groq: configured", rendered)
+        self.assertNotIn("configured-gemini-key", rendered)
+
+    def test_config_only_audit_requires_gemini_but_never_calls_api(self):
+        with mock.patch.dict("os.environ", {}, clear=True), mock.patch.object(
+            key_audit.requests, "post", side_effect=AssertionError("network request must not be sent")
+        ), mock.patch("builtins.print"):
+            self.assertEqual(key_audit.main(["--config-only"]), 2)
+
+
 class OutputCheckTests(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
