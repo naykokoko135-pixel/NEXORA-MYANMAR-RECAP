@@ -44,6 +44,37 @@ class KeyAuditTests(unittest.TestCase):
         self.assertEqual(self.run_audit({}, mock.Mock())[0], 2)
 
 
+    def test_text_audit_checks_each_configured_key_slot_and_every_model(self):
+        env = {"CLOUDFLARE_ACCOUNT_ID": "account-id"}
+        expected = 0
+        for name, meta in key_audit.providers.CATALOG.items():
+            if name == "gemini":
+                continue
+            slots = ("CLOUDFLARE_API_TOKEN",) if name == "cloudflare" else meta["env"]
+            for index, slot in enumerate(slots):
+                env[slot] = f"test-key-{name}-{index}"
+                expected += len(meta["models"])
+        calls = []
+        def fake_call(provider, prompt, system, json_mode, model, api_key=None):
+            calls.append((provider, model, api_key))
+            return "OK"
+        lines = []
+        with mock.patch.dict("os.environ", env, clear=True), mock.patch.object(key_audit.providers, "_call", side_effect=fake_call):
+            self.assertTrue(key_audit.audit_text_providers(lines.append))
+        self.assertEqual(len(calls), expected)
+        self.assertTrue(all(key for _, _, key in calls))
+        self.assertTrue(any("OPENAI_API_KEY_1" in line for line in lines))
+        self.assertTrue(any("OPENAI_API_KEY_2" in line for line in lines))
+        self.assertTrue(any("GROQ_API_KEY" in line for line in lines))
+
+    def test_text_audit_fails_a_configured_key_when_no_model_works(self):
+        env = {"GROQ_API_KEY": "groq-key", "CLOUDFLARE_ACCOUNT_ID": ""}
+        lines = []
+        with mock.patch.dict("os.environ", env, clear=True), mock.patch.object(key_audit.providers, "_call", side_effect=key_audit.providers.ProviderError("groq", "auth", "bad key")):
+            self.assertFalse(key_audit.audit_text_providers(lines.append))
+        self.assertTrue(any("no model passed" in line for line in lines))
+
+
 class OutputCheckTests(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
