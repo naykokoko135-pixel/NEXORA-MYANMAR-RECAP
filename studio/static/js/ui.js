@@ -208,9 +208,14 @@ export function emptyState({ icon: ic = 'info', title, text, action }) {
   return h('div', { class: 'empty' }, h('div', { class: 'empty-ic' }, icon(ic, 26)), h('h3', {}, title), text ? h('p', {}, text) : null, action || null);
 }
 export function errorState(err, retry) {
-  return h('div', { class: 'empty err-state', role: 'alert' }, h('div', { class: 'empty-ic bad' }, icon('alert', 26)), h('h3', {}, 'Could not load this view'),
-    h('p', {}, err?.message || 'Unknown error'), err?.code ? h('p', { class: 'mono faint' }, `code: ${err.code}`) : null,
+  const notice = h('div', { class: 'empty err-state transient-error', role: 'status' },
+    h('div', { class: 'empty-ic bad' }, icon('alert', 22)),
+    h('h3', {}, 'Temporarily unavailable'),
+    h('p', {}, 'Something went wrong while loading this section. Please try again.'),
     retry ? h('button', { class: 'btn', onclick: retry }, icon('refresh', 16), 'Retry') : null);
+  toastErr(err);
+  setTimeout(() => { if (notice.isConnected) notice.remove(); }, 8000);
+  return notice;
 }
 
 /** Shows skeleton, runs loader, renders result into box; error state with Retry. */
