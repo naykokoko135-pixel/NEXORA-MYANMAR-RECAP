@@ -16,7 +16,9 @@ const ROUTES = [
   { id: 'analytics', label: 'Analytics', icon: 'chart' },
   { id: 'settings', label: 'Settings', icon: 'settings' },
 ];
-const BOTTOM = ['dashboard', 'recap-studio', 'projects', 'renderer'];
+const PRIMARY = ['dashboard', 'recap-studio', 'projects', 'renderer'];
+const MORE = ROUTES.filter((r) => !PRIMARY.includes(r.id));
+const BOTTOM = PRIMARY;
 const app = document.getElementById('app');
 
 let shell = null, current = null, poller = null, dirtyFn = null, lastHash = '', navToken = 0;
@@ -83,7 +85,12 @@ function buildShell() {
   const logoutBtn = h('button', { class: 'btn ghost', onclick: logout }, icon('logout', 19), h('span', { class: 'lbl' }, 'Sign out'));
   const sidebar = h('aside', { class: 'sidebar', id: 'sidebar', 'aria-label': 'Main navigation' },
     h('div', { class: 'brand' }, h('div', { class: 'brand-mark' }, 'N'), h('div', { class: 'brand-t' }, h('b', {}, 'NEXORA'), h('span', {}, 'Recap Studio'))),
-    h('nav', { class: 'nav' }, ROUTES.map(navLink)), h('div', { class: 'side-foot' }, collapse, logoutBtn));
+    h('nav', { class: 'nav' },
+      h('div', { class: 'nav-primary' }, PRIMARY.map((id) => navLink(ROUTES.find((r) => r.id === id)))),
+      h('details', { class: 'nav-more' },
+        h('summary', {}, icon('more', 18), h('span', { class: 'lbl' }, 'More tools'), icon('chevron-down', 14)),
+        h('div', { class: 'nav-more-links' }, MORE.map(navLink)))),
+    h('div', { class: 'side-foot' }, collapse, logoutBtn));
   const menuBtn = h('button', { class: 'icon-btn top-only-mobile', 'aria-label': 'Open menu', 'aria-controls': 'sidebar', onclick: () => shell.classList.add('drawer-open') }, icon('menu', 22));
   const topbar = h('header', { class: 'topbar' }, menuBtn, h('div', { class: 'crumb', id: 'crumb' }), h('div', { class: 'spacer' }),
     state.readOnly ? h('span', { class: 'ro-badge', title: 'Viewer role: write actions are disabled' }, icon('eye', 14), 'Read-only') : h('span', { class: 'badge b-gold' }, 'Admin'),
@@ -138,11 +145,14 @@ async function route() {
   } catch (e) {
     if (token !== navToken) return;
     console.error(e);
-    clear(root).append(h('div', { class: 'banner error', role: 'alert' }, icon('alert'), h('div', {}, `Page failed to load: ${e.message}`)));
+    clear(root);
+    toastErr(e);
   }
 }
 function markNav(id) {
-  $$('[data-route]').forEach((a) => (a.dataset.route === id ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  $('[data-route]').forEach((a) => (a.dataset.route === id ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  const more = $('.nav-more');
+  if (more) more.open = MORE.some((r) => r.id === id);
 }
 
 window.addEventListener('hashchange', route);
