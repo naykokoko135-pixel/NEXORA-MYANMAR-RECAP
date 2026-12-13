@@ -186,10 +186,10 @@ def _call_openai(prompt, system, model, timeout=120):  # kept for callers/tests 
     return _call_chat("openai", prompt, system, model, timeout)
 
 
-def _call_cloudflare(prompt, system, model, timeout=120):
+def _call_cloudflare(prompt, system, model, timeout=120, api_key=None):
     acct = _env("CLOUDFLARE_ACCOUNT_ID")
     msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
-    r = _post("cloudflare", f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/run/{model}", {"Authorization": f"Bearer {_env('CLOUDFLARE_API_TOKEN')}"},
+    r = _post("cloudflare", f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/run/{model}", {"Authorization": f"Bearer {api_key or _env('CLOUDFLARE_API_TOKEN')}"},
               {"messages": msgs, "max_tokens": 4096}, timeout)
     if r.status_code != 200:
         raise _err("cloudflare", r, None)
@@ -202,9 +202,9 @@ def _call_cloudflare(prompt, system, model, timeout=120):
     return out if isinstance(out, str) else str(out)
 
 
-def _call_cohere(prompt, system, model, timeout=120):
+def _call_cohere(prompt, system, model, timeout=120, api_key=None):
     msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
-    r = _post("cohere", CATALOG["cohere"]["url"], {"Authorization": f"Bearer {key_for('cohere')}"}, {"model": model, "messages": msgs}, timeout)
+    r = _post("cohere", CATALOG["cohere"]["url"], {"Authorization": f"Bearer {api_key or key_for('cohere')}"}, {"model": model, "messages": msgs}, timeout)
     if r.status_code != 200:
         raise _err("cohere", r, None)
     try:
@@ -255,9 +255,9 @@ def _call(provider, prompt, system, json_mode, model, api_key=None):
     if kind == "gemini":
         return _call_gemini(prompt, system, model, json_mode, api_key=api_key)
     if kind == "cloudflare":
-        return _call_cloudflare(prompt, system, model)
+        return _call_cloudflare(prompt, system, model, api_key=api_key)
     if kind == "cohere":
-        return _call_cohere(prompt, system, model)
+        return _call_cohere(prompt, system, model, api_key=api_key)
     return _call_chat(provider, prompt, system, model, api_key=api_key)
 
 
