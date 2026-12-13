@@ -88,7 +88,7 @@ function buildShell() {
     h('nav', { class: 'nav' },
       h('div', { class: 'nav-primary' }, PRIMARY.map((id) => navLink(ROUTES.find((r) => r.id === id)))),
       h('details', { class: 'nav-more' },
-        h('summary', {}, icon('more', 18), h('span', { class: 'lbl' }, 'More tools'), icon('chevron-down', 14)),
+        h('summary', {}, icon('more', 18), h('span', { class: 'lbl' }, 'More tools'), icon('down', 14)),
         h('div', { class: 'nav-more-links' }, MORE.map(navLink)))),
     h('div', { class: 'side-foot' }, collapse, logoutBtn));
   const menuBtn = h('button', { class: 'icon-btn top-only-mobile', 'aria-label': 'Open menu', 'aria-controls': 'sidebar', onclick: () => shell.classList.add('drawer-open') }, icon('menu', 22));
