@@ -61,33 +61,51 @@ def audit_gemini(out=print) -> int:
     return 0
 
 
-def audit_text_providers(out=print):
-    """Optional providers used for script writing; their results never fail the audit and none replaces Gemini video analysis."""
+def audit_text_providers(out=print) -> bool:
+    """Exercise every configured text-provider credential against its model fallbacks.
+
+    Missing optional credentials are reported but do not fail. A configured credential must pass at least one
+    supported model. These providers generate text only; none substitutes for Gemini's full-video analysis.
+    """
+    all_ok = True
     for name, meta in providers.CATALOG.items():
         if name == "gemini":
             continue
         slots = ("CLOUDFLARE_API_TOKEN",) if name == "cloudflare" else meta["env"]
+        models = list(dict.fromkeys(meta["models"]))
         for slot in slots:
             key = resilience.clean_secret(os.getenv(slot, ""))
             if not key or (name == "cloudflare" and not os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()):
                 out(f"{slot} | {name} | MISSING")
                 continue
-            model = meta["models"][0]
-            try:
-                if meta["kind"] == "chat":
-                    answer = providers._call_chat(name, PROMPT, "", model, timeout=35, api_key=key)
-                else:
-                    answer = {"cohere": providers._call_cohere, "cloudflare": providers._call_cloudflare}[name](PROMPT, "", model, timeout=35)
-                status = "PASS" if answer.strip() else "EMPTY"
-            except providers.ProviderError as exc:
-                status = f"HTTP_{exc.status}" if exc.status else f"ERROR_{exc.kind}"
-            out(f"{slot} | {name} | {model} | {status}")
-
+            passed = []
+            for model in models:
+                try:
+                    answer = providers._call(name, PROMPT, "", False, model, api_key=key)
+                    status = "PASS" if answer.strip() else "EMPTY"
+                except providers.ProviderError as exc:
+                    status = f"HTTP_{exc.status}" if exc.status else f"ERROR_{exc.kind}"
+                except Exception as exc:
+                    status = f"ERROR_{type(exc).__name__}"
+                out(f"{slot} | {name} | {model} | {status}")
+                if status == "PASS":
+                    passed.append(model)
+            if passed:
+                out(f"{slot} SUMMARY: {len(passed)}/{len(models)} models passed")
+            else:
+                all_ok = False
+                out(f"{slot} SUMMARY: no model passed")
+    return all_ok
 
 def main() -> int:
     code = audit_gemini()
-    audit_text_providers()
-    return code
+    text_ok = audit_text_providers()
+    if code:
+        return code
+    if not text_ok:
+        print("Configured text-provider credentials failed every available model; remove stale keys or repair the provider settings.")
+        return 3
+    return 0
 
 
 if __name__ == "__main__":
